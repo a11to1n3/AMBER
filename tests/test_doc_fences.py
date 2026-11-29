@@ -78,10 +78,7 @@ FRAGMENT_ALLOWLIST = {
 
 # Fences that are complete but too heavy for every CI matrix cell.
 # Still syntax-checked; execution is opt-in via AMBER_DOC_FENCE_FULL=1.
-HEAVY_ALLOWLIST = {
-    "README.md:5",  # 1M agents sample
-    "README.md:2",  # 100k + Drift (ok but slower)
-}
+HEAVY_ALLOWLIST: set[str] = set()
 
 
 def _extract_md(text: str) -> list[str]:
