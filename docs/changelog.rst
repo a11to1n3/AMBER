@@ -9,6 +9,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.7.0] - 2026-11-29
+--------------------
+
 * :func:`ambr.gpu.make_keyed_device_rng` creates a counter-based GPU
   generator. Each draw depends on the seed, step, event, agent ID, and
   stream. The four timed GPU benchmark models use it on their fast paths.

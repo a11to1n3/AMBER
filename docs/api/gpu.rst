@@ -56,8 +56,45 @@ Mode defaults to ``vectorized``. You can also write
 :meth:`~ambr.model.Model.run` (``run`` overrides fluent placement when both
 are given).
 
-For many short replicate runs (calibration), use the ensemble path instead:
-:doc:`gpu_ensemble`.
+For many short replicate runs (calibration), see :doc:`gpu_ensemble`.
+
+With CuPy 13.6, GPU scatter reductions can reject signed 64-bit columns.
+The 0.7.0 CUDA release checks passed with CuPy 14.1.1 on an RTX 3090.
+
+Keyed random draws
+------------------
+
+.. versionadded:: 0.7.0
+
+:func:`~ambr.gpu.make_keyed_device_rng` creates a counter-based generator for
+custom GPU code. The four timed GPU benchmark models use it internally.
+Each draw depends on the seed, logical step, event, agent identity, and
+stream. Setup draws use a separate step from logical step zero.
+
+Pass agent IDs to ``set_agent_keys`` to attach each draw to an identity.
+Supply one ID per value, or one ID per candidate for
+``choice(..., replace=False)``. Without a binding, draws use array positions.
+Equal sampling priorities retain input order.
+
+The example uses the NumPy reference backend and repeats the same step with
+the IDs reversed. On CUDA, omit ``xp`` to get a generator that returns CuPy
+arrays for bulk draws.
+
+.. code-block:: python
+
+   import numpy as np
+   from ambr.gpu import make_keyed_device_rng
+
+   rng = make_keyed_device_rng(seed=42, xp=np)
+   ids = np.array([10, 20, 30])
+
+   rng.begin_step(0)
+   rng.set_agent_keys(ids)
+   draws = rng.random(ids.size)
+
+   rng.begin_step(0)
+   rng.set_agent_keys(ids[::-1])
+   np.testing.assert_array_equal(rng.random(ids.size), draws[::-1])
 
 Array module
 ------------

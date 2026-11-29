@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0 - 2026-11-29
+
 - `ambr.gpu.make_keyed_device_rng` returns a counter-based GPU generator.
   Each draw is a SplitMix64 function of seed, step, event, agent ID and
   stream, the rule the SIR infection kernel already uses, so its values do not
