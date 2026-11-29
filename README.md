@@ -664,11 +664,11 @@ A replay runs agent code again. It puts back the agent frame, the model's and
 the global `random` and `numpy.random` streams, and the state held on the
 model and its agents (see the [contract API](docs/api/contract.rst) for the
 exact list), so `check` gives the same results as `off` for such models. It
-does not undo changes to module-level variables, class attributes outside the
-model, files, or other external state, or changes inside objects it keeps by
-identity; a model whose activations have such effects should not rely on
-replay, because `check` can then change its forward run and a witness can be
-wrong.
+skips the swap when that state, or a public agent attribute, holds an object
+whose internal state it cannot record. It does not undo changes to module-level variables, class attributes
+outside the model, files, or other external state; a model whose activations
+have such effects should not rely on replay, because `check` can then change
+its forward run and a witness can be wrong.
 
 The monitor watches **two write paths** (and combinations):
 

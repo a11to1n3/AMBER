@@ -31,19 +31,29 @@
   restored through the array that owns its memory, with its shape),
   dataclass instances, `SimpleNamespace` objects, Polars frames and series,
   `random.Random` and NumPy generators, functions and classes with their own
-  state, and slot attributes. Immutable values such as enum members, dates
+  state, and slot attributes. Immutable values such as enum members (with
+  immutable values and attributes), dates
   and times, `Decimal`, `Fraction`, and paths need no restore. Any other
   object, for example a `GridEnvironment` or a `Logger`, is kept by
   identity; for a class written in Python its own attributes are restored
-  too. A replay whose state reaches a container it cannot restore without
-  running user code (a container or array subclass, a `bytearray`, a module)
-  is not run, and `divergence_reason` names the attribute. A model whose
-  activations change only this state gives the same results under
-  `contract="check"` or `"warn"` as under `contract="off"`. A replay runs
-  agent code again and does not undo changes to module-level variables,
-  class attributes outside the model, files, or the inside of objects kept
-  by identity; for a model with such effects, `check` can change the forward
-  run and a witness can be wrong. Private state is part of the
+  too. A read-only array whose memory a Polars series owns, such as one
+  returned by `agents.numpy(...)`, is compared by value and never written by
+  a restore. A replay whose state reaches a container it cannot restore
+  without running user code (a container or array subclass, a `bytearray`, a
+  module), or an object whose internal state the snapshot does not record
+  (an object that a plain object's attributes refer to, an instance of a
+  class not written in Python, a class with a custom metaclass, an enum
+  member with a mutable value or attribute, or a Polars frame with a mutable
+  object in an Object column; logging objects and locks excepted), is not
+  run, and `divergence_reason` names the attribute. Neither is a replay
+  whose agent frame holds a mutable object in an Object column (a public
+  agent attribute such as a `deque` or an instance of your own class): the
+  frame restore puts back the references, not the objects' contents. A model whose activations change only this state
+  gives the same results under `contract="check"` or `"warn"` as under
+  `contract="off"`. A replay runs agent code again and does not undo changes
+  to module-level variables, class attributes outside the model, logging
+  state, or files; for a model with such effects, `check` can change the
+  forward run and a witness can be wrong. Private state is part of the
   swapped-order comparison, so a swap that changes only private state is a
   witness.
 - Snapshot comparison is exact and type-aware: a value changed from `1` to

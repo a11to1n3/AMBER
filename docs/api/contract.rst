@@ -145,29 +145,47 @@ back the forward state, so the replay leaves no trace in this state:
   functions (code, defaults, attributes, and closure cells), plain classes
   (namespace and bases), bound methods, and slot attributes (``__slots__``).
   Containers are updated in place, so aliases are kept. Immutable values
-  (numbers, strings, bytes, ``None``, enum members, dates, times, time
-  deltas, ``Decimal``, ``Fraction``, ``range``, paths, and tuples or
-  frozensets of these) are kept as they are.
+  (numbers, strings, bytes, ``None``, enum members with immutable values and
+  attributes, dates, times, time deltas, ``Decimal``, ``Fraction``,
+  ``range``, paths, and tuples or frozensets of these) are kept as they are.
 
 Any other object reached this way, for example a ``GridEnvironment``, a
 ``Logger``, a lock, a file, or an instance of your own class, is kept by
 identity. When its class is written in Python (logging objects excepted),
 its own attributes are also recorded one level deep and put back, with the
 containers listed above that they hold; the other objects they refer to are
-kept by identity only. Containers are matched by exact type. The swap is not
-run, ``divergence_reason`` names the attribute, and the certificate is
-withheld, when this state reaches a container that cannot be restored
-without calling user code or at all: a subclass of ``list``, ``dict``,
-``set``, ``deque``, or ``ndarray``, a ``bytearray`` or ``memoryview``, an
-array that does not own its memory or holds Python objects, a set item or
-dict key that is not an immutable value, or a module.
+kept by identity only. A read-only array whose memory a Polars series or a
+``bytes`` object owns, such as one returned by ``agents.numpy(...)`` or
+``Series.to_numpy()``, is compared by value and never written by a restore;
+when it shares memory with a writable array that the snapshot holds, that
+array is restored first. Containers
+are matched by exact type. The swap is not run, ``divergence_reason`` names
+the attribute, and the certificate is withheld, when this state reaches a
+container that cannot be restored without calling user code or at all: a
+subclass of ``list``, ``dict``, ``set``, ``deque``, or ``ndarray``, a
+``bytearray`` or ``memoryview``, any other array that does not own its
+memory, an array that holds Python objects, a set item or dict key that is
+not an immutable value, or a module.
+
+The swap is also not run, and ``divergence_reason`` names the attribute,
+when the state reaches an object kept by identity whose internal state is
+not recorded: an object that a plain object's attributes refer to, an
+instance of a class not written in Python, a class with a custom
+metaclass, an enum member with a mutable value or attribute, or a Polars
+frame with a mutable object in an Object column. A restore could not undo
+the replay's changes inside such an object. For the same reason the swap is
+not run when the agent frame holds a mutable object in an Object column,
+which is where a public agent attribute such as a ``deque`` or an instance
+of your own class is stored: the frame restore puts back the references,
+not the objects' contents. Logging objects and locks are the exception: they are kept by
+identity and the swap still runs. These objects do not withhold the certificate; its
+assumptions name them.
 
 A replay does not restore module-level variables (including those a stored
 function reads or writes), class attributes of classes reached only through
-``type(obj)`` or not held by the model, the internal state of objects kept by
-identity beyond the attributes described above, files, network connections,
-printed or logged output, or any other effect outside the state listed
-above. When a replayed activation changes such state, the change happens
+``type(obj)`` or not held by the model, logging state, files, network
+connections, printed or logged output, or any other effect outside the state
+listed above. When a replayed activation changes such state, the change happens
 again in the forward run, so ``contract="check"`` can then give different
 results from ``contract="off"``, and a witness can be wrong because the
 replay started from changed state. Do not rely on replay for a model whose

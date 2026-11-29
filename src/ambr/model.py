@@ -28,6 +28,7 @@ import logging
 import math
 import pathlib
 import random
+import threading
 import types
 from secrets import randbits
 import polars as pl
@@ -146,6 +147,22 @@ _REPLAY_OPAQUE_TYPES = (
     logging.Manager,
     logging.PlaceHolder,
 )
+
+try:
+    # The object that owns the memory of ``Series.to_numpy()`` arrays.
+    _POLARS_SERIES_BACKING: Optional[type] = type(pl.Series("_", [0])._s)
+except Exception:  # pragma: no cover - a Polars without ``Series._s``
+    _POLARS_SERIES_BACKING = None
+
+# Objects kept by identity that hold no model state, so a swapped replay can
+# run while the state reaches them: logging objects and locks.
+_REPLAY_STATELESS_TYPES = _REPLAY_OPAQUE_TYPES + (
+    type(threading.Lock()),
+    type(threading.RLock()),
+)
+
+# Attributes every enum member has; the member's own state is the rest.
+_ENUM_MEMBER_INTERNALS = frozenset({"_name_", "__objclass__", "_sort_order_"})
 
 # Metaclasses whose classes the snapshot treats as plain classes.
 _REPLAY_PLAIN_METACLASSES = (type, abc.ABCMeta)
@@ -972,6 +989,25 @@ class Model(BaseModel):
             return _ReplayOutcome(None, (
                 reason or "step-entry model or agent state could not be captured"
             ) + "; the swap was not run")
+        # An object kept by identity whose state is not recorded cannot be
+        # put back after the swapped run, so the swap would change the
+        # forward run there. Skip it instead.
+        inexact = next(
+            (world[4][0] for world in (entry_world, post_world) if len(world) > 4 and world[4]),
+            None,
+        )
+        if inexact is not None:
+            return _ReplayOutcome(None, inexact + "; the swap was not run")
+        # Public agent attributes that hold mutable objects live in Object
+        # columns; the frame restore puts back the references, not the state
+        # inside the objects.
+        for frame in (pre, self._agents_frame()):
+            cell = self._replay_mutable_object_cell(frame)
+            if cell is not None:
+                return _ReplayOutcome(None, (
+                    f"agent column {cell[0]!r} holds a {cell[1]} object whose state "
+                    "the replay cannot restore; the swap was not run"
+                ))
         entry_globals = getattr(self, "_pre_step_globals", None)
         forward_globals = self._capture_global_random()
 
@@ -1600,7 +1636,53 @@ class Model(BaseModel):
             return True
         if kind in _REPLAY_VALUE_KEYS:
             return kind not in (_datetime.datetime, _datetime.time) or _replay_tz_ok(value)
-        return isinstance(kind, enum.EnumMeta)
+        if isinstance(kind, enum.EnumMeta):
+            return Model._is_replay_enum_leaf(value)
+        return False
+
+    @staticmethod
+    def _replay_mutable_object_cell(frame: Any) -> Optional[Tuple[str, str]]:
+        """The first Object column cell of ``frame`` that holds a mutable object.
+
+        ``frame`` is a Polars DataFrame or Series. Returns the column name and
+        the type name of the object, or None when every Object cell holds an
+        immutable value or None. A frame clone shares these objects, so a
+        restore cannot undo a change made inside one.
+        """
+        columns = [frame] if isinstance(frame, pl.Series) else frame.get_columns()
+        for column in columns:
+            if column.dtype != pl.Object:
+                continue
+            for value in column.to_list():
+                if value is None or Model._is_replay_leaf(value):
+                    continue
+                return column.name, type(value).__name__
+        return None
+
+    @staticmethod
+    def _is_replay_enum_leaf(member: Any) -> bool:
+        """An enum member whose value and own attributes are immutable values.
+
+        A member is a singleton shared by every run, so a mutable value or
+        attribute on it (for example a list set in ``__init__``) is state a
+        replay can change and a restore would not put back.
+        """
+        try:
+            attrs = object.__getattribute__(member, "__dict__")
+        except AttributeError:
+            return True
+        for name, item in list(attrs.items()):
+            if name in _ENUM_MEMBER_INTERNALS:
+                continue
+            if type(item) in Model._REPLAY_SCALAR_TYPES:
+                continue
+            if isinstance(type(item), enum.EnumMeta):
+                # Another member: compared by identity, its state checked
+                # where it is reached on its own.
+                continue
+            if not Model._is_replay_leaf(item):
+                return False
+        return True
 
     @staticmethod
     def _is_replay_tuple(value: Any) -> bool:
@@ -1618,6 +1700,33 @@ class Model(BaseModel):
     def _ndarray_replay_supported(value: np.ndarray) -> bool:
         dtype = value.dtype
         return not dtype.hasobject and dtype.kind in "biufcmMUS"
+
+    @classmethod
+    def _is_replay_frozen_array(cls, value: np.ndarray) -> bool:
+        """A read-only array whose memory a Polars series or ``bytes`` owns.
+
+        The array cannot be written through NumPy, so the snapshot compares
+        it by value and a restore never writes it. Its memory can still be
+        shared with a writable array (a series built from a NumPy array
+        without a copy); that array is restored first, and a frozen array
+        whose contents still differ is reported as not restored. Arrays from
+        ``Series.to_numpy()`` and ``agents.numpy(...)`` are of this kind.
+        """
+        if type(value) is not np.ndarray or value.flags.writeable:
+            return False
+        owner = value.base
+        while isinstance(owner, np.ndarray):
+            if owner.flags.writeable:
+                return False
+            owner = owner.base
+        if owner is None:
+            return False
+        owner_type = type(owner)
+        if owner_type is not bytes and (
+            _POLARS_SERIES_BACKING is None or owner_type is not _POLARS_SERIES_BACKING
+        ):
+            return False
+        return cls._ndarray_replay_supported(value)
 
     @classmethod
     def _replay_array_root(cls, value: np.ndarray) -> np.ndarray:
@@ -1824,7 +1933,9 @@ class Model(BaseModel):
         remembered: Optional[Dict[int, Any]] = None,
         reasons: Optional[List[str]] = None,
         remembered_from: Any = None,
-    ) -> Optional[Tuple[Any, Dict[int, Any], Tuple[Any, ...], Dict[Any, List[int]]]]:
+    ) -> Optional[
+        Tuple[Any, Dict[int, Any], Tuple[Any, ...], Dict[Any, List[int]], Tuple[str, ...]]
+    ]:
         """Snapshot the user state a swapped replay can change.
 
         The snapshot covers the model's public and user-owned private
@@ -1841,7 +1952,10 @@ class Model(BaseModel):
         it holds are followed, other objects it refers to are kept by
         identity); otherwise its internal state is not recorded. These
         objects are listed in the fourth item of the result, so the
-        certificate can name them.
+        certificate can name them. The fifth item names every attribute
+        that reaches an object whose state is not recorded (logging objects
+        and locks excepted); a swapped replay is not run while it is non-empty,
+        because the restore could not undo the replay's changes there.
 
         Returns None when the state reaches a mutable container the replay
         cannot restore (a container or array subclass, a ``bytearray``, an
@@ -1862,6 +1976,9 @@ class Model(BaseModel):
         slots_cache: Dict[int, Any] = {}
         # (on the model, attribute, type name, mode) -> [count, first owner].
         identity_notes: Dict[Tuple[bool, str, str, str], List[int]] = {}
+        # Objects whose state a restore cannot put back, naming the attribute
+        # that reaches each; a swapped replay is not run while there are any.
+        inexact: List[str] = []
         current: List[Any] = [None]
 
         def note(value: Any, mode: str) -> None:
@@ -1874,6 +1991,17 @@ class Model(BaseModel):
             )
             entry[0] += 1
 
+        def external(value: Any) -> Tuple[str, Any]:
+            """Keep ``value`` by identity and record that its state is not restored."""
+            if len(inexact) < 8 and not isinstance(value, _REPLAY_STATELESS_TYPES):
+                key = current[0]
+                where = label(key) if key is not None else "model or agent state"
+                inexact.append(
+                    f"{where} reaches a {type(value).__name__} object whose state "
+                    f"the replay cannot restore"
+                )
+            return ("external", value)
+
         def capture_child(child: Any) -> Tuple[str, Any]:
             """Capture an attribute of an object kept by identity."""
             mark = len(nodes)
@@ -1883,7 +2011,7 @@ class Model(BaseModel):
                 if len(nodes) > mark:
                     for oid in list(nodes)[mark:]:
                         del nodes[oid]
-                return ("external", child)
+                return external(child)
 
         def capture(value: Any, opaque: bool = False) -> Tuple[str, Any]:
             kind = type(value)
@@ -1931,6 +2059,12 @@ class Model(BaseModel):
                 nodes[oid] = ("tuple", value, ())
                 nodes[oid] = ("tuple", value, tuple(capture(item, opaque) for item in value))
             elif isinstance(value, np.ndarray):
+                if Model._is_replay_frozen_array(value):
+                    # Read-only memory owned by a Polars series or a bytes
+                    # object cannot change, so the array is a value: its
+                    # contents are compared, and a restore only rebinds it.
+                    nodes[oid] = ("ndarray", value, self._array_snapshot(value))
+                    return ("node", oid)
                 root = self._replay_array_root(value)
                 if root is value:
                     nodes[oid] = ("ndarray", value, self._array_snapshot(value))
@@ -1983,7 +2117,7 @@ class Model(BaseModel):
                 if type(value) is not type:
                     if not opaque:
                         note(value, "identity")
-                    return ("external", value)
+                    return external(value)
                 nodes[oid] = ("class", value, ((), ("leaf", ()), "", ""))
                 namespace = tuple(
                     (name, capture(item, opaque)) for name, item in list(value.__dict__.items())
@@ -2000,9 +2134,15 @@ class Model(BaseModel):
                 if stream is not None:
                     nodes[oid] = ("stream", value, (stream, Model._replay_stream_state(value, stream)))
                 elif kind is pl.DataFrame or kind is pl.Series:
+                    if Model._replay_mutable_object_cell(value) is not None:
+                        # A clone shares the objects in Object columns, so a
+                        # restore could not undo changes made inside them.
+                        if not opaque:
+                            note(value, "identity")
+                        return external(value)
                     nodes[oid] = ("frame", value, value.clone())
                 elif opaque:
-                    return ("external", value)
+                    return external(value)
                 else:
                     items = (
                         None if issubclass(kind, _REPLAY_OPAQUE_TYPES)
@@ -2010,7 +2150,7 @@ class Model(BaseModel):
                     )
                     if items is None:
                         note(value, "identity")
-                        return ("external", value)
+                        return external(value)
                     if Model._is_replay_record(kind):
                         # Dataclasses and namespaces are values: their fields
                         # are snapshotted like the fields of any container.
@@ -2083,7 +2223,8 @@ class Model(BaseModel):
                                 f"step entry that now holds {exc or 'state nested too deeply'}"
                             ) from None
             return (
-                tuple(sorted(bindings, key=lambda item: item[0])), nodes, owners, identity_notes
+                tuple(sorted(bindings, key=lambda item: item[0])), nodes, owners, identity_notes,
+                tuple(inexact),
             )
         except _ReplayUnsupported as exc:
             if reasons is not None:
@@ -2164,7 +2305,12 @@ class Model(BaseModel):
         slots_cache: Dict[int, Any] = {}
         # Views go last: their contents come back with the owning array, and
         # a view's write flag can only be set once its owner is writable.
-        ordered = sorted(nodes.items(), key=lambda item: item[1][0] == "view")
+        # Arrays whose memory a Polars series owns go last too: they are only
+        # checked, and a writable array that shares their memory is restored
+        # before them.
+        ordered = sorted(nodes.items(), key=lambda item: item[1][0] == "view" or (
+            item[1][0] == "ndarray" and Model._is_replay_frozen_array(item[1][1])
+        ))
         for oid, node in ordered:
             kind, obj, payload = node
             try:
@@ -2188,7 +2334,11 @@ class Model(BaseModel):
                     obj.clear()
                     obj.update(payload)
                 elif kind == "ndarray":
-                    if not self._restore_array_in_place(obj, payload):
+                    if Model._is_replay_frozen_array(obj):
+                        if not self._replay_values_equal(obj, payload):
+                            ok = False
+                            fail(oid)
+                    elif not self._restore_array_in_place(obj, payload):
                         ok = False
                         fail(oid)
                 elif kind == "view":

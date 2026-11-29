@@ -1,5 +1,6 @@
 import pickle
 from collections import Counter, OrderedDict, defaultdict, deque
+from enum import Enum
 
 import numpy as np
 import polars as pl
@@ -804,3 +805,222 @@ def test_an_untouched_nan_in_private_state_is_not_a_divergence():
     race, = [v for v in result["contract"][0].violations if v.kind == "activation_race"]
     # Both activations write the same value, so the swap changes nothing.
     assert race.divergence_witness is False
+
+
+class _Cell:
+    def __init__(self):
+        self.log = []
+
+
+class _CellGrid:
+    def __init__(self, n):
+        self.cells = [_Cell() for _ in range(n)]
+
+
+class _CellAppender(am.Agent):
+    def step(self):
+        cell = self.model.grid.cells[self.id]
+        cell.log.append(self.model.t)
+        self.y = len(cell.log)
+        self.model.agents.by_id(0).flag = 1  # a same-value write race
+
+
+class _NestedObjectModel(am.Model):
+    def setup(self):
+        self.add_agents(3, agent_class=_CellAppender, y=0, flag=0)
+        self.grid = _CellGrid(3)
+
+    def step(self):
+        self.agents.step()
+
+
+def test_objects_below_a_plain_object_skip_the_swap_and_keep_the_forward_run():
+    """A restore cannot undo a replay's changes inside objects kept by identity."""
+    params = {**PARAMETERS, "steps": 3, "seed": 1}
+    plain = _NestedObjectModel(params).run(contract="off")
+    checked = _NestedObjectModel(params).run(contract="check")
+    assert checked.agents.sort("id")["y"].to_list() == plain.agents.sort("id")["y"].to_list()
+    races = [
+        violation
+        for cert in checked["contract"]
+        for violation in cert.violations
+        if violation.kind == "activation_race"
+    ]
+    assert races
+    for race in races:
+        assert race.divergence_witness is None
+        assert "model attribute 'grid'" in race.divergence_reason
+        assert "_Cell object" in race.divergence_reason
+        assert "the swap was not run" in race.divergence_reason
+
+
+class _PolarsArrayInc(am.Agent):
+    def step(self):
+        self.x += 1
+
+
+class _PolarsArrayRacer(am.Agent):
+    def step(self):
+        self.model.agents.by_id(0).x = self.id
+
+
+def _polars_array_model(agent_class):
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(3, agent_class=agent_class, x=0)
+            self.snapshot = self.agents.numpy("x")
+
+        def step(self):
+            self.agents.step()
+
+    return Model
+
+
+def test_a_read_only_array_from_a_polars_column_is_compared_by_value():
+    snapshot = _polars_array_model(_PolarsArrayInc)(PARAMETERS)
+    snapshot._ensure_setup()
+    assert not snapshot.snapshot.flags.writeable and not snapshot.snapshot.flags.owndata
+
+    cert = _polars_array_model(_PolarsArrayInc)(PARAMETERS).cpu(mode="oop").run(
+        contract="check"
+    )["contract"][0]
+    assert cert.conditional_guarantee == "established"
+
+    result = _polars_array_model(_PolarsArrayRacer)(PARAMETERS).run(contract="check")
+    races = [v for v in result["contract"][0].violations if v.kind == "activation_race"]
+    assert races and all(race.divergence_witness is not None for race in races)
+
+
+def _race_records(result):
+    return [
+        violation
+        for cert in result["contract"]
+        for violation in cert.violations
+        if violation.kind == "activation_race"
+    ]
+
+
+class _DequeAgent(am.Agent):
+    def step(self):
+        self.mem.append(1)
+        self.n_mem = len(self.mem)
+        self.model.agents.by_id(0).x = self.id  # a write race
+
+
+class _DequeModel(am.Model):
+    def setup(self):
+        self.add_agents(3, agent_class=_DequeAgent, x=0, n_mem=0)
+        for agent in self.agents:
+            agent.mem = deque()
+
+    def step(self):
+        self.agents.step()
+
+
+def test_a_mutable_object_in_an_agent_column_skips_the_swap():
+    params = {**PARAMETERS, "steps": 3, "seed": 7}
+    plain = _DequeModel(params).run(contract="off")
+    checked = _DequeModel(params).run(contract="check")
+    assert checked.agents.sort("id")["n_mem"].to_list() == plain.agents.sort("id")["n_mem"].to_list()
+    races = _race_records(checked)
+    assert races
+    for race in races:
+        assert race.divergence_witness is None
+        assert "agent column 'mem' holds a deque object" in race.divergence_reason
+
+
+class _Bucket(Enum):
+    A = 1
+
+    def __init__(self, *_args):
+        self.items = []
+
+
+class _EnumAgent(am.Agent):
+    def step(self):
+        self.model.kind.items.append(self.id)
+        self.cnt = len(self.model.kind.items)
+        self.model.agents.by_id(0).x = self.id
+
+
+class _EnumModel(am.Model):
+    def setup(self):
+        _Bucket.A.items.clear()
+        self.kind = _Bucket.A
+        self.add_agents(3, agent_class=_EnumAgent, x=0, cnt=0)
+
+    def step(self):
+        self.agents.step()
+
+
+def test_an_enum_member_with_mutable_state_skips_the_swap():
+    params = {**PARAMETERS, "steps": 3, "seed": 7}
+    plain = _EnumModel(params).run(contract="off").agents.sort("id")["cnt"].to_list()
+    checked = _EnumModel(params).run(contract="check")
+    assert checked.agents.sort("id")["cnt"].to_list() == plain
+    assert all(race.divergence_witness is None for race in _race_records(checked))
+
+
+class _FrameObjectAgent(am.Agent):
+    def step(self):
+        self.model.table["log"][self.id].append(self.id)
+        self.size = len(self.model.table["log"][self.id])
+        self.model.agents.by_id(0).x = self.id
+
+
+class _FrameObjectModel(am.Model):
+    def setup(self):
+        self.add_agents(3, agent_class=_FrameObjectAgent, x=0, size=0)
+        self.table = pl.DataFrame({"log": pl.Series([[], [], []], dtype=pl.Object)})
+
+    def step(self):
+        self.agents.step()
+
+
+def test_a_polars_frame_with_mutable_objects_skips_the_swap():
+    params = {**PARAMETERS, "steps": 3, "seed": 7}
+    plain = _FrameObjectModel(params).run(contract="off").agents.sort("id")["size"].to_list()
+    checked = _FrameObjectModel(params).run(contract="check")
+    assert checked.agents.sort("id")["size"].to_list() == plain
+    races = _race_records(checked)
+    assert races and all(race.divergence_witness is None for race in races)
+
+
+class _SharedBufferAgent(am.Agent):
+    def step(self):
+        self.model.buf[self.id] += 1.0
+        self.model.agents.by_id(0).x = float(self.id)
+
+
+def _shared_buffer_model(snapshot_first):
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(3, agent_class=_SharedBufferAgent, x=0.0, y=0.0)
+            buf = np.zeros(3)
+            self.agents.y = buf  # the column can share buf's memory
+            if snapshot_first:
+                self.snap = self.agents.numpy("y")
+                self.buf = buf
+            else:
+                self.buf = buf
+                self.snap = self.agents.numpy("y")
+
+        def step(self):
+            self.agents.step()
+
+    return Model
+
+
+@pytest.mark.parametrize("snapshot_first", [True, False])
+def test_a_polars_backed_array_sharing_a_buffer_does_not_depend_on_attribute_order(
+    snapshot_first,
+):
+    params = {**PARAMETERS, "steps": 2, "seed": 7}
+    plain = _shared_buffer_model(snapshot_first)(params)
+    plain.run(contract="off")
+    checked = _shared_buffer_model(snapshot_first)(params)
+    result = checked.run(contract="check")
+    assert checked.buf.tolist() == plain.buf.tolist()
+    assert checked.snap.tolist() == plain.snap.tolist()
+    races = _race_records(result)
+    assert races and all(race.divergence_witness is not None for race in races)
