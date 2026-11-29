@@ -264,6 +264,61 @@ def test_host_value_leaves_host_values_unchanged():
     assert host_value(None) is None
 
 
+@pytest.mark.parametrize("kind,value", [
+    ("int64", 4), ("int32", 4), ("uint8", 4), ("float32", 1.5), ("float64", 2.5), ("bool", True),
+])
+def test_host_value_unwraps_zero_d_numpy_arrays(kind, value):
+    scalar = host_value(np.asarray(value, dtype=kind))
+    assert isinstance(scalar, np.generic) and not isinstance(scalar, np.ndarray)
+    assert scalar.dtype == np.dtype(kind) and scalar == value
+
+
+def _zero_d(kind):
+    return np.asarray(True if kind == "bool" else 3, dtype=kind)
+
+
+class ZeroDNumpyWriter(am.Model):
+    """Writes a 0-d NumPy array to column ``c`` through one vectorized route."""
+
+    def setup(self):
+        self.add_agents(N, c=np.zeros(N, dtype=self.p.kind), w=np.arange(N, dtype=np.int64))
+
+    def step_vectorized(self):
+        value = _zero_d(self.p.kind)
+        if self.p.route == "assign":
+            self.agents.c = value
+        elif self.p.route == "set":
+            self.agents.set(c=value)
+        elif self.p.route == "subview":
+            self.agents.where(self.agents.w >= 0).c = value
+
+
+class ZeroDNumpyAgentWriter(am.Model):
+    """Writes a 0-d NumPy array to column ``c`` through agent objects."""
+
+    def setup(self):
+        self.add_agents(N, agent_class=am.Agent, c=np.zeros(N, dtype=self.p.kind))
+
+    def step(self):
+        for agent in self.agents:
+            agent.c = _zero_d(self.p.kind)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("kind", KINDS + NARROW_KINDS)
+@pytest.mark.parametrize("route", ["assign", "set", "subview", "agent"])
+def test_zero_d_numpy_value_is_written_to_every_row(route, kind, device):
+    if route == "agent":
+        model = ZeroDNumpyAgentWriter({"seed": 1, "kind": kind})
+        (model.gpu() if device == "gpu" else model.cpu()).run(steps=1)
+    else:
+        model = ZeroDNumpyWriter({"seed": 1, "kind": kind, "route": route})
+        (model.gpu() if device == "gpu" else model.cpu(mode="vectorized")).run(steps=1)
+    frame = model.agents_df
+    assert str(frame.schema["c"]) == DTYPE_NAMES[kind]
+    np.testing.assert_array_equal(frame["c"].to_numpy(), np.full(N, _zero_d(kind), dtype=kind))
+
+
 @pytest.mark.skipif(not GPU_AVAILABLE, reason="needs CuPy and a CUDA device")
 def test_host_value_copies_device_arrays():
     import cupy as cp

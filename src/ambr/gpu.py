@@ -57,13 +57,16 @@ def host_value(value):
 
     Returns a NumPy array, or a NumPy scalar of the same dtype for a 0-d
     array (``np.float32`` stays ``np.float32``), which is what the same code
-    produces under ``cpu()``. Any other value is returned unchanged. Without
-    this, host write paths that accept lists and NumPy arrays treat a device
-    array as one scalar value.
+    produces under ``cpu()``. A 0-d NumPy array also becomes its NumPy
+    scalar, so it is written as one value per row. Any other value is
+    returned unchanged. Without this, host write paths that accept lists and
+    NumPy arrays treat a device array as one scalar value.
     """
     if GPU_AVAILABLE and isinstance(value, _cp.ndarray):
         host = _cp.asnumpy(value)
         return host[()] if host.ndim == 0 else host
+    if isinstance(value, _np.ndarray) and value.ndim == 0:
+        return value[()]
     return value
 
 
