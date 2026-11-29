@@ -1187,8 +1187,8 @@ class ContractMonitor:
         # Extra pairs in the order they are tried, with their cell.
         priority: List[Tuple[Any, Any, Tuple[str, Any]]] = []
         # Cells with three or more writers: (writer count, distinct recorded
-        # values, unrecorded values, candidate writers, writers swapped).
-        write_groups: Dict[Tuple[str, Any], Tuple[int, int, int, int, int]] = {}
+        # values, unrecorded values, candidate writers, pairs swapped).
+        write_groups: Dict[Tuple[str, Any], Tuple[int, int, int, int, List[Any]]] = {}
         # Candidate pairs left out of a cell's coverage, by cell and kind.
         uncovered: Dict[Tuple[Tuple[str, Any], str], Tuple[int, int]] = {}
 
