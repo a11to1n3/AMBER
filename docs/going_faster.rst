@@ -78,6 +78,32 @@ and methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
+
+A condition can also compare a keyed draw with a constant, such as
+``self.draw("move", index=2) < 0.45``; AMBER generates the same keyed draws
+on the host for CPU and GPU runs. Bounded random walks batch as well when the
+positions are Float64 columns. The two axes below use independent draw keys:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Walker(am.Agent):
+       def step(self):
+           self.x = max(0.0, min(100.0, self.x + (self.draw("x") * 2.0 - 1.0)))
+           self.y = max(0.0, min(100.0, self.y + (self.draw("y") * 2.0 - 1.0)))
+
+   class Walk(am.Model):
+       def setup(self):
+           self.add_agents(1_000, agent_class=Walker, x=50.0, y=50.0)
+
+       def step(self):
+           self.agents.step()
+
+   model = Walk({"seed": 42, "steps": 50})
+   results = (model.gpu() if am.GPU_AVAILABLE else model.vectorize()).run()
+   print(results.info["auto_batch"])
+
 Use the same model with ``gpu().run()`` on NVIDIA with CuPy. AMBER keeps
 batched columns on the device across steps until a host read, an agent-state
 snapshot, or teardown needs the data.

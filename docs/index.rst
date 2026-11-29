@@ -102,6 +102,7 @@ Table of Contents
    installation
    quickstart
    from_agentpy
+   comparison
    going_faster
    environments_schelling
    tutorial
