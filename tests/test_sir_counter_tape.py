@@ -140,7 +140,7 @@ def test_seed_and_step_do_not_alias():
 def test_cuda_source_documents_counter_tape_and_pair_key():
     """Regression guard: production module source must keep pair-keyed SplitMix."""
     root = Path(__file__).resolve().parents[1]
-    src = (root / "benchmarks" / "models" / "amber_gpu_scale_models.py").read_text()
+    src = (root / "benchmarks" / "models" / "amber_gpu_scale_models.py").read_text(encoding="utf-8")
     assert "counter_u01" in src
     assert "SplitMix64" in src or "mix64" in src
     assert "min(i,j)" in src or "id < jid" in src
@@ -166,7 +166,7 @@ def test_sir_kernel_step_accepts_global_seed():
 def test_vectorized_sir_model_wires_global_seed_in_source():
     """AMBERVectorizedSIRModel must pass p.seed into sir_kernel_step."""
     root = Path(__file__).resolve().parents[1]
-    src = (root / "benchmarks" / "models" / "amber_models.py").read_text()
+    src = (root / "benchmarks" / "models" / "amber_models.py").read_text(encoding="utf-8")
     assert "global_seed" in src
     assert "sir_kernel_step" in src
     # seed from parameters (either quote style)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.1 - 2026-11-29
+
 - Column assignment, `agents.set(...)`, writes through `where(...)` views,
   `agents.commit(...)`, `add_agents(...)` attribute arrays and agent-object
   writes accept CuPy arrays. `agents.col = ...` with a Boolean array, `set`,
