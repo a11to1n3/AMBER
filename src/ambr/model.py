@@ -40,7 +40,7 @@ from .base import AttrDict, BaseModel
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
-from .gpu import DeviceRNG
+from .gpu import DeviceRNG, _is_cupy_array, to_host
 from .contract import (
     ContractCertificate,
     ContractMonitor,
@@ -2459,7 +2459,13 @@ class Model(BaseModel):
         NaT, and ``-0.0`` differs from ``0.0``, so an untouched value is
         never a change. Enum members compare by identity, and the immutable
         standard-library values by an exact key, so no user ``__eq__`` runs.
+        CuPy arrays compare by value on the host, and a CuPy array differs
+        from any value that is not one.
         """
+        if _is_cupy_array(left) or _is_cupy_array(right):
+            if not (_is_cupy_array(left) and _is_cupy_array(right)):
+                return False
+            return _replay_arrays_same(to_host(left), to_host(right))
         if isinstance(left, np.ndarray) or isinstance(right, np.ndarray):
             if not isinstance(left, np.ndarray) or not isinstance(right, np.ndarray):
                 return False
