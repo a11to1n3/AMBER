@@ -8,7 +8,7 @@
 
 AMBER is a Python framework for agent-based modeling that uses Polars for
 efficient columnar population state. Write ordinary Python agent methods and
-choose CPU or NVIDIA GPU at the run call. AMBER 0.6.0 automatically batches
+choose CPU or NVIDIA GPU at the run call. AMBER automatically batches
 supported rules and uses the Python loop for other rules. Use `Experiment`,
 `ParallelRunner`, or `GPUEnsembleRunner` to run multiple simulations in parallel.
 
@@ -129,9 +129,9 @@ optimized GPU loops require an explicit
 checks presence of the label, not the evidence content) and
 `contract="off"` — see [`docs/going_faster.rst`](https://ambr.readthedocs.io/en/latest/going_faster.html).
 
-The 0.6.0 release workflow passed its Linux, macOS, and Windows CPU
-matrix. Native CUDA verification ran separately on an RTX 5090.
-[Release workflow run](https://github.com/a11to1n3/AMBER/actions/runs/44301675006)
+The 0.6.1 release candidate passed the CPU test matrix on Linux, macOS, and
+Windows with Python 3.10 to 3.13, and the full test suite with CuPy on an
+RTX 3090. [CI run](https://github.com/a11to1n3/AMBER/actions/runs/46257208230)
 
 ## 🚀 Quick Start
 
@@ -168,7 +168,7 @@ print(results.info.get("mode"), results.info.get("execution_lane"))
 
 ### Automatic CPU and GPU batching
 
-This AMBER 0.6.0 example starts with 1,000 people at age zero. Half are active.
+This example starts with 1,000 people at age zero. Half are active.
 In each of three steps, a person ages by one if active.
 
 ```python
