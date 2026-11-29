@@ -9,10 +9,16 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* :func:`ambr.gpu.make_keyed_device_rng` creates a counter-based GPU
+  generator. Each draw depends on the seed, step, event, agent ID, and
+  stream. The four timed GPU benchmark models use it on their fast paths.
 * Keyed GPU draws use separate streams for scalar and bulk calls. When a
   draw uses bound agent keys, the array must contain exactly one key per
   value drawn. Scalar draws require one key, and ``choice(..., replace=False)``
   requires one key per candidate. ``set_agent_keys(None)`` clears the binding.
+* Keyed draws made before the first ``begin_step`` use a separate step.
+  Equal sampling priorities retain input order on NumPy and CuPy. Integer
+  draws validate the requested dtype and support its full range.
 * Keyed draws support ``float32`` and ``float64`` as floating dtypes. A
   ``float32`` result that would round up to 1.0 is clamped to the largest
   ``float32`` below 1. This applies to ``random`` and to ``uniform`` over a

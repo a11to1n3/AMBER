@@ -61,7 +61,7 @@ def test_bulk_draws_equal_scalar_reference():
 
 def test_draws_before_first_step_use_init_event():
     rng = host()
-    assert rng.random(3).tolist() == [keyed_u01(SEED, 0, EVT_INIT, i) for i in range(3)]
+    assert rng.random(3).tolist() == [keyed_u01(SEED, -1, EVT_INIT, i) for i in range(3)]
 
 
 def test_begin_step_resets_stream_and_keys():
@@ -72,6 +72,20 @@ def test_begin_step_resets_stream_and_keys():
     rng.random(4)
     rng.begin_step(5, 0)
     np.testing.assert_array_equal(rng.random(4), a)
+
+
+@pytest.mark.parametrize("method", ["random", "permutation"])
+@pytest.mark.parametrize("event", [None, EVT_INIT, 0])
+def test_step_zero_draws_are_separate_from_setup(xp, method, event):
+    rng = make_keyed_device_rng(SEED, xp=xp)
+    draw = getattr(rng, method)
+    setup = draw(32).tolist()
+    args = () if event is None else (event,)
+    rng.begin_step(0, *args)
+    first = draw(32).tolist()
+    assert first != setup
+    rng.begin_step(0, *args)
+    assert draw(32).tolist() == first
 
 
 def test_agent_keys_make_draws_follow_identity_not_position():
@@ -102,8 +116,8 @@ def test_scalar_draws_require_one_key_when_bound(xp):
     with pytest.raises(ValueError, match="agent keys.*draw size"):
         rng.random()
     rng.set_agent_keys([5])
-    assert rng.random() == keyed_u01(7, 0, EVT_INIT, 5, draw=0)
-    assert rng.random() == keyed_u01(7, 0, EVT_INIT, 5, draw=1)
+    assert rng.random() == keyed_u01(7, -1, EVT_INIT, 5, draw=0)
+    assert rng.random() == keyed_u01(7, -1, EVT_INIT, 5, draw=1)
 
 
 def test_uniform_is_affine_map_of_u01():
@@ -127,6 +141,7 @@ def test_float32_is_rounded_float64_draw():
 @pytest.mark.parametrize("method, args", [("random", ()), ("uniform", ()), ("uniform", (0.5, 1))])
 def test_float32_clamps_rounded_unit_endpoint(xp, size, method, args):
     rng = make_keyed_device_rng(5042506492838628837, xp=xp)
+    rng.begin_step(0, EVT_INIT)
     actual = getattr(rng, method)(*args, size=size, dtype=xp.float32)
     expected = np.nextafter(np.float32(1), np.float32(0))
     assert actual.dtype == np.float32
@@ -135,7 +150,7 @@ def test_float32_clamps_rounded_unit_endpoint(xp, size, method, args):
 
 @pytest.mark.parametrize("size", [None, 4])
 @pytest.mark.parametrize("dtype", ["float16", np.longdouble])
-@pytest.mark.parametrize("method, args", [("random", ()), ("uniform", ()), ("integers", (10,))])
+@pytest.mark.parametrize("method, args", [("random", ()), ("uniform", ())])
 def test_draws_reject_unsupported_floating_dtypes(xp, size, dtype, method, args):
     rng = make_keyed_device_rng(7, xp=xp)
     with pytest.raises(TypeError, match="float32 or float64"):
@@ -144,7 +159,9 @@ def test_draws_reject_unsupported_floating_dtypes(xp, size, dtype, method, args)
 
 def test_float32_clamp_preserves_numpy_byte_order():
     dtype = np.dtype(np.float32).newbyteorder("S")
-    actual = host(5042506492838628837).random(1, dtype=dtype)
+    rng = host(5042506492838628837)
+    rng.begin_step(0, EVT_INIT)
+    actual = rng.random(1, dtype=dtype)
     assert actual.dtype == dtype
     assert actual[0] == np.nextafter(np.float32(1), np.float32(0))
 
@@ -165,6 +182,58 @@ def test_integers_and_choice_reduce_modulo_range():
     assert rng.integers(2, 2, size=3, endpoint=True).tolist() == [2, 2, 2]
     with pytest.raises(ValueError):
         rng.integers(3, 3)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64, np.longdouble])
+def test_integer_draw_requires_integral_dtype(xp, dtype):
+    with pytest.raises(TypeError, match="requires an integer or boolean dtype"):
+        make_keyed_device_rng(SEED, xp=xp).integers(10, dtype=dtype)
+
+
+@pytest.mark.parametrize("size", [None, 8])
+@pytest.mark.parametrize("low, high", [(-1, 4), (256, 260)])
+def test_integer_draw_rejects_bounds_outside_dtype(xp, size, low, high):
+    rng = make_keyed_device_rng(SEED, xp=xp)
+    with pytest.raises(ValueError, match="out of bounds"):
+        rng.integers(low, high, size=size, dtype=np.uint8)
+    assert rng.integers(10, size=8).tolist() == host().integers(10, size=8).tolist()
+
+
+@pytest.mark.parametrize("dtype, low, high, endpoint", [
+    (np.int64, -(1 << 63), (1 << 63) - 1, True),
+    (np.uint64, 0, 1 << 64, False),
+    (np.uint64, 1 << 63, 1 << 64, False),
+    (np.int8, -128, 127, True),
+    (np.uint8, 0, 256, False),
+    (np.bool_, 0, 2, False),
+])
+def test_integer_draw_covers_requested_dtype_range(xp, dtype, low, high, endpoint):
+    rng = make_keyed_device_rng(SEED, xp=xp)
+    rng.begin_step(3, 0)
+    span = high - low + endpoint
+    expected = [low + keyed_rng64(SEED, 3, 0, key) % span for key in range(16)]
+    draws = rng.integers(low, high, size=16, dtype=dtype, endpoint=endpoint)
+    assert draws.dtype == np.dtype(dtype)
+    assert draws.tolist() == expected
+    rng.begin_step(3, 0)
+    scalar = rng.integers(low, high, dtype=dtype, endpoint=endpoint)
+    assert scalar.dtype == np.dtype(dtype)
+    assert int(scalar) == expected[0]
+
+
+def test_equal_choice_priorities_keep_input_order(xp):
+    rng = make_keyed_device_rng(SEED, xp=xp)
+    rng.set_agent_keys(xp.full(32, 7, dtype=xp.int64))
+    pool = xp.arange(32)[::-1]
+    assert rng.choice(pool, size=5, replace=False).tolist() == pool[:5].tolist()
+
+
+def test_schelling_priorities_keep_input_order_on_ties(xp):
+    from benchmarks.models._schelling_core import _perm
+
+    rng = make_keyed_device_rng(SEED, xp=xp)
+    rng.set_agent_keys(xp.full(32, 7, dtype=xp.int64))
+    assert _perm(rng, 32, xp).tolist() == list(range(32))
 
 
 def test_choice_without_replacement_and_errors():

@@ -155,6 +155,7 @@ def make_device_rng(seed=None) -> DeviceRNG:
 # values on every GPU and on the NumPy reference below.
 
 _MASK64 = (1 << 64) - 1
+_SETUP_STEP = -1
 _SPLITMIX_GOLDEN = 0x9E3779B97F4A7C15
 _SPLITMIX_M1 = 0xBF58476D1CE4E5B9
 _SPLITMIX_M2 = 0x94D049BB133111EB
@@ -257,8 +258,8 @@ def _keyed_kernel(kind: str, clamp_float32: bool):
         )
     elif kind == "int":
         kernel = _cp.ElementwiseKernel(
-            _KEYED_INPUTS + ", int64 low, uint64 span", "int64 out",
-            _KEYED_KEY + "out = low + (long long)(r % span);",
+            _KEYED_INPUTS + ", uint64 low, uint64 span", "uint64 out",
+            _KEYED_KEY + "out = low + (span ? r % span : r);",
             "ambr_keyed_int", preamble=_KEYED_PREAMBLE,
         )
     else:  # pragma: no cover - internal misuse
@@ -307,7 +308,7 @@ class KeyedDeviceRNG(DeviceRNG):
         self._rng = None
         self.global_seed = int(seed) & _MASK64
         self._xp = _cp if xp is None else xp
-        self.step = 0
+        self.step = _SETUP_STEP
         self._event = EVT_INIT
         self._stream = 0
         self._scalar_stream = None
@@ -319,10 +320,13 @@ class KeyedDeviceRNG(DeviceRNG):
 
     # --- step and key control ----------------------------------------------
 
-    def begin_step(self, step: int, event: int = EVT_INIT) -> None:
-        """Start the draws of logical step ``step`` under event tag ``event``."""
-        self.step = int(step)
-        self._event = int(event)
+    def begin_step(self, step: int, event: int = 0) -> None:
+        """Start a logical step in ``[0, 2**64 - 1)`` under the given event tag."""
+        step, event = int(step), int(event)
+        if not 0 <= step < _MASK64:
+            raise ValueError("step must be in [0, 2**64 - 1)")
+        self.step = step
+        self._event = event
         self._stream = 0
         self._scalar_stream = None
         self._cursor = 0
@@ -392,7 +396,7 @@ class KeyedDeviceRNG(DeviceRNG):
         r = _keyed64_np(n, keys, prefix, partner, draw)
         if kind == "int":
             low, span = extra
-            out = low + (r % _np.uint64(span)).astype(_np.int64)
+            out = low + (r % span if span else r)
         else:
             u = (r >> _np.uint64(11)).astype(_np.float64) * _TWO_POW_M53
             if kind == "uniform":
@@ -439,22 +443,38 @@ class KeyedDeviceRNG(DeviceRNG):
         return out
 
     def integers(self, low, high=None, size=None, dtype=None, endpoint=False):
-        if dtype is not None:
-            dtype = _keyed_draw_dtype(dtype)
+        """Draw integers with bounds representable in the requested dtype."""
+        dtype = _np.dtype(_np.int64 if dtype is None else dtype)
+        if dtype.kind not in "iub":
+            raise TypeError(f"integers requires an integer or boolean dtype, got {dtype}")
         if high is None:
             low, high = 0, low
-        low, high = int(low), int(high) + (1 if endpoint else 0)
+        low, high = int(low), int(high) + int(bool(endpoint))
         if high <= low:
             raise ValueError("high must be greater than low")
+        if dtype.kind == "b":
+            minimum, maximum = 0, 1
+        else:
+            limits = _np.iinfo(dtype)
+            minimum, maximum = limits.min, limits.max
+        if low < minimum or high - 1 > maximum:
+            raise ValueError(f"bounds [{low}, {high}) out of bounds for {dtype}")
         span = high - low
         if size is None:
             key, stream = self._next_scalar_counter()
             r = keyed_rng64(self.global_seed, self.step, self._event, key, 0, stream)
-            return low + r % span
+            return dtype.type(low + r % span)
         shape = _size_tuple(size)
-        out = self._launch("int", shape, _np.int64, extra=(low, _np.uint64(span)))
+        # Zero encodes a full-width span. Unsigned addition preserves the
+        # two's-complement bits across the entire signed and unsigned ranges.
+        out = self._launch(
+            "int", shape, _np.uint64,
+            extra=(_np.uint64(low & _MASK64), _np.uint64(span & _MASK64)),
+        )
         self._advance(out.size)
-        return out if dtype is None else out.astype(dtype, copy=False)
+        if dtype.kind == "i":
+            out = out.view(_np.int64)
+        return out.astype(dtype, copy=False)
 
     def choice(self, a, size=None, replace=True, p=None):
         """Sample from ``a`` using one key per draw or candidate.
@@ -474,7 +494,7 @@ class KeyedDeviceRNG(DeviceRNG):
         if not replace:
             if size > n:
                 raise ValueError(f"cannot sample {size} unique items from {n}")
-            order = self._xp.argsort(self.random(n))
+            order = self._xp.argsort(self.random(n), kind="stable")
             return pool[order[:size]]
         return pool[self.integers(0, n, size=size)]
 
@@ -483,7 +503,7 @@ class KeyedDeviceRNG(DeviceRNG):
         m = int(x) if isinstance(x, (int, _np.integer)) else int(len(x))
         u = self._launch("u01", (m,), _np.float64, event=EVT_PRIORITY)
         self._advance(0)
-        order = self._xp.argsort(u)
+        order = self._xp.argsort(u, kind="stable")
         if isinstance(x, (int, _np.integer)):
             return order
         return self._xp.asarray(x)[order]

@@ -577,12 +577,13 @@ class AMBERVectorizedSIRModel(am.Model):
 
     def _setup_gpu_fast(self):
         import cupy as cp
-        from ambr.gpu import make_keyed_device_rng
+        from ambr.gpu import EVT_INIT, make_keyed_device_rng
 
         n = int(self.p.get('n', 100))
         world_size = float(self.p.get('world_size', 100))
         initial_infected = int(self.p.get('initial_infected', 5))
         rng = make_keyed_device_rng(self.p.get('seed'))
+        rng.begin_step(0, EVT_INIT)
         status = cp.zeros(n, dtype=cp.int8)
         status[:initial_infected] = 1
         self.population.replace_frame(
@@ -767,11 +768,12 @@ class AMBERVectorizedRandomWalk(am.Model):
 
     def _setup_gpu_fast(self):
         import cupy as cp
-        from ambr.gpu import make_keyed_device_rng
+        from ambr.gpu import EVT_INIT, make_keyed_device_rng
 
         n = int(self.p.get('n', 100))
         world_size = float(self.p.get('world_size', 100))
         rng = make_keyed_device_rng(self.p.get('seed'))
+        rng.begin_step(0, EVT_INIT)
         self.population.replace_frame(
             pl.DataFrame({
                 'id': np.arange(n, dtype=np.int64),
@@ -928,10 +930,11 @@ class AMBERVectorizedSchelling(am.Model):
 
     def _setup_gpu_fast(self):
         import cupy as cp
-        from ambr.gpu import make_keyed_device_rng
+        from ambr.gpu import EVT_INIT, make_keyed_device_rng
 
         n = int(self.p.get('n', 100))
         rng = make_keyed_device_rng(self.p.get('seed'))
+        rng.begin_step(0, EVT_INIT)
         x, y, t, self.G = schelling_setup(
             n,
             self.p.get('density', 0.8),
