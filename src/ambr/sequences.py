@@ -5,8 +5,9 @@ Architecture
 * ``model.agents`` is an :class:`AgentList` — the full population view.
 * Filtered / scatter views come from ``agents.where(...)``, ``agents[mask]``,
   and ``agents.at[ids]``.
-* All column reads/writes go through ``model.agents_df`` / ``model._set_frame``
-  so Polars remains the single source of truth.
+* All column reads/writes go through ``model._agents_frame()`` /
+  ``model._set_frame`` so Polars remains the single source of truth. Views
+  record the reads and writes they expose to the contract monitor.
 
 Write path (DRY)
 ----------------
@@ -29,6 +30,7 @@ from .agent import Agent
 from .model import Model
 from ._auto_batch import try_batch
 from .performance import apply_scatter_add, apply_scatter_write
+from .gpu import host_value
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -82,6 +84,7 @@ def _normalize_delta(name: str, value: Any, n: int, xp=np) -> Any:
 
 def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
     """Coerce assignment value to a Polars Series of length ``n``."""
+    value = host_value(value)
     if isinstance(value, pl.Series):
         series = value
     else:
@@ -161,7 +164,7 @@ class _BaseView:
     """Attribute/assignment protocol shared by every view type.
 
     Subclasses implement :meth:`_ids_series` (the agents this view covers).
-    Reads join against ``model.agents_df``; writes go through
+    Reads join against the model's agent frame; writes go through
     :meth:`_write_column` / :meth:`set` / :meth:`scatter_add`.
     """
 
@@ -257,7 +260,7 @@ class _BaseView:
 
         # --- expression path ------------------------------------------------
         if isinstance(value, pl.Expr):
-            df = model.agents_df
+            df = model._agents_frame()
             _record_expression_reads(model, df, value)
             sub = df.filter(pl.col("id").is_in(ids.to_list())).select(
                 pl.col("id"), value.alias("__new__")
@@ -337,7 +340,7 @@ class _BaseView:
                         target_ids=ids,
                     )
                     return
-                df = model.agents_df
+                df = model._agents_frame()
                 base = df[name].to_numpy()
                 # Object / mixed columns fall through to the join path.
                 if base.dtype != object and vals.dtype != object:
@@ -354,7 +357,7 @@ class _BaseView:
                 pass
 
         # --- general update join --------------------------------------------
-        df = model.agents_df
+        df = model._agents_frame()
         df = _ensure_columns(df, [name])
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
         model._set_frame(
@@ -381,7 +384,7 @@ class _BaseView:
                 )
             new_ids = base_ids.filter(predicate)
         elif isinstance(predicate, pl.Expr):
-            df = model.agents_df
+            df = model._agents_frame()
             sub = df.filter(pl.col("id").is_in(base_ids.to_list())).filter(predicate)
             _record_expression_reads(model, df, predicate)
             new_ids = sub["id"]
@@ -602,7 +605,7 @@ class _BaseView:
         model._flush_pending_writes()
         ids = self._ids_series()
         n = ids.len()
-        df = model.agents_df
+        df = model._agents_frame()
         full, _ = _ordinary_targets(model, ids, df)
 
         series_by_name: Dict[str, pl.Series] = {
@@ -620,19 +623,24 @@ class _BaseView:
                 written_columns=names,
                 target_ids=ids,
             )
-            return
-
-        # Subset: ensure columns exist, then hash-join update.
-        df = _ensure_columns(df, names)
-        update_df = pl.DataFrame(
-            [ids.rename("id")]
-            + [s.rename(name) for name, s in series_by_name.items()]
-        )
-        model._set_frame(
-            df.update(update_df, on="id", how="left"),
-            written_columns=names,
-            target_ids=ids,
-        )
+        else:
+            # Subset: ensure columns exist, then hash-join update.
+            df = _ensure_columns(df, names)
+            update_df = pl.DataFrame(
+                [ids.rename("id")]
+                + [s.rename(name) for name, s in series_by_name.items()]
+            )
+            model._set_frame(
+                df.update(update_df, on="id", how="left"),
+                written_columns=names,
+                target_ids=ids,
+            )
+        monitor = model._contract
+        if monitor.active and monitor._current_activation is not None and n <= 64:
+            # Lets the race check choose replays by the written values.
+            monitor._record_commit_values(
+                {name: host_value(value) for name, value in columns.items()}, ids.to_list()
+            )
 
     def update_where(self, predicate, **columns: Any) -> None:
         """Filter then write — one-liner sugar for the vectorized lane.
@@ -747,7 +755,7 @@ class _BaseView:
             self._record_scatter_targets(values, operator)
             return
 
-        df = model.agents_df
+        df = model._agents_frame()
         # A mixed reduction can include columns that lack a device buffer.
         # The host fold must see current values for its resident inputs.
         from .execution import active_execution
@@ -1078,7 +1086,10 @@ class AgentList(_BaseView):
         """Atomically write back derived columns (the tensor-lane commit path).
 
         ``agents.commit(x=nx, y=ny)``. Routes through ``commit_columns`` so the
-        snapshot-view contract observes the writes.
+        snapshot-view contract observes the writes. Each value is an array,
+        list or Series with one value per agent, or a scalar or 0-d value that
+        is repeated for every agent. Values written to an existing column are
+        cast to that column's dtype.
         """
         from .tensor_lane import commit_columns
         commit_columns(self.model, **columns)
