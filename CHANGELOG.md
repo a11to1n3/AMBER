@@ -14,7 +14,10 @@
   column stores `2`); for a new column the dtype is inferred from the value.
   `TensorLane.commit` and `write_result` accept device arrays. A 0-d device
   value written with `agents.c = value` or through an agent object gives the
-  column dtype that the same NumPy value gives under `cpu()`.
+  column dtype that the same NumPy value gives under `cpu()`. Under
+  `contract="check"` the race check records the host value of a device scalar
+  written through an agent object or `agents.at[ids].set(...)`, as it does for
+  the NumPy value under `cpu()`.
 - Contract checking treats a read of `model.agents_df`, `Agent.get_data()`, or
   `Agent.get_neighbors(...)` inside an activation as a read of every column,
   so `activation_race` covers these accessors.
