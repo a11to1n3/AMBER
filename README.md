@@ -12,9 +12,9 @@ choose CPU or NVIDIA GPU at the run call. AMBER 0.6.0 automatically batches
 supported rules and uses the Python loop for other rules. Use `Experiment`,
 `ParallelRunner`, or `GPUEnsembleRunner` to run multiple simulations in parallel.
 
-Install [AMBER 0.6.0](https://pypi.org/project/ambr/0.6.0/) with
+Install [AMBER 0.6.1](https://pypi.org/project/ambr/0.6.1/) with
 `python -m pip install --upgrade ambr`. See the
-[release notes](https://github.com/a11to1n3/AMBER/releases/tag/v0.6.0)
+[release notes](https://github.com/a11to1n3/AMBER/releases/tag/v0.6.1)
 and the [same-model CPU and GPU example](#automatic-cpu-and-gpu-batching).
 
 ## 🚀 Performance
@@ -791,7 +791,7 @@ derivative-free calibration at scale.
 
 ## 📦 Installation
 
-The examples on this page use AMBER 0.6.0. AMBER is tested and supported on
+The examples on this page use AMBER 0.6.1. AMBER is tested and supported on
 Python 3.10 through 3.13.
 
 ```bash

@@ -22,6 +22,9 @@
   snapshot and restore already worked. The sweep RNG check became
   inconclusive because it caught an error from `_replay_values_equal`
   when comparing device arrays.
+
+## v0.6.1 - 2026-11-29
+
 - Column assignment, `agents.set(...)`, writes through `where(...)` views,
   `agents.commit(...)`, `add_agents(...)` attribute arrays and agent-object
   writes accept CuPy arrays. `agents.col = ...` with a Boolean array, `set`,

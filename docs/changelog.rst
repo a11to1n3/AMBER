@@ -22,6 +22,12 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   snapshot and restore already worked. The sweep RNG check became
   inconclusive because it caught an error from ``_replay_values_equal``
   when comparing device arrays.
+
+[0.6.1] - 2026-11-29
+--------------------
+
+Patch over 0.6.0. Full item list: ``CHANGELOG.md``.
+
 * Column writes, ``set()``, view writes, ``commit()`` and ``add_agents()`` accept
   CuPy arrays and write one value per agent; Boolean device arrays and
   ``set()`` previously stored the whole array in every row. ``commit()`` repeats
@@ -31,6 +37,21 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   value assigned to a column or written through an agent object gives the same
   column dtype as the NumPy value under ``cpu()``. A 0-d NumPy array is written
   as its scalar; most routes raised before.
+* Contract checking no longer reports a false ``read_after_write`` when an
+  activation reads a column that an earlier phase of the step committed.
+  Reads of ``agents_df``, ``get_data()`` and ``get_neighbors()`` inside an
+  activation count as reads of every column.
+* Swapped-order replay restores the model's and agents' private state, the
+  containers it reaches and the global random streams, so
+  ``contract="check"`` gives the same results as ``contract="off"`` for state
+  held on the model and its agents. It skips the swap when that state, or a
+  public agent attribute, holds an object whose internal state it cannot
+  restore.
+* With three or more writers to one cell, the race check replays each
+  report's own pair first, then pairs that cover the written values, within
+  the five-replay budget. Race reports do not depend on ``PYTHONHASHSEED``.
+* The order-independence certificate is withheld when the step changes
+  columns, model state or private agent state outside the verified sweep.
 
 [0.6.0] - 2026-11-18
 --------------------
