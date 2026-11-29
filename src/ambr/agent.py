@@ -145,10 +145,13 @@ class Agent(BaseAgent):
         queue_write = getattr(model, "_queue_write", None)
         if queue_write is not None:
             agent_id = self.id
-            queue_write(name, agent_id, host_value(value))
+            # One host value for the queue and the monitor, so the race check
+            # sees the written value of a device scalar, not an opaque array.
+            written = host_value(value)
+            queue_write(name, agent_id, written)
             monitor = getattr(model, "_contract", None)
             if monitor is not None and monitor.active:
-                monitor.record_activation_write(name, agent_id)
+                monitor.record_activation_write(name, agent_id, written)
 
     def setup(self):
         """Override in subclasses to initialize agent attributes."""

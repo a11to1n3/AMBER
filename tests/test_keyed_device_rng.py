@@ -275,7 +275,8 @@ def test_replay_compares_device_arrays_by_shape_dtype_and_value(xp, monkeypatch)
     values = np.array([1.0, np.nan])
     original = {"state": (0, asarray(values))}
     assert model._replay_values_equal(original, {"state": (0, asarray(values.copy()))})
-    assert model._replay_values_equal(original, {"state": (0, values)})
+    # A device array and a host array are different types, so they differ.
+    assert not model._replay_values_equal(original, {"state": (0, values)})
     for other in (values.astype(np.float32), values.reshape(1, 2), [0.0, np.nan]):
         assert not model._replay_values_equal(original, {"state": (0, asarray(other))})
 

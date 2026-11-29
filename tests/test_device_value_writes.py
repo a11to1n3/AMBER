@@ -330,3 +330,37 @@ def test_host_value_copies_device_arrays():
         scalar = host_value(cp.asarray(value, dtype=kind))
         assert isinstance(scalar, np.generic) and not isinstance(scalar, np.ndarray)
         assert scalar.dtype == np.dtype(kind) and scalar == value
+
+
+class _ScalarRacer(am.Agent):
+    """Every agent writes a 0-d value to agent 0's ``c``: a write race."""
+
+    def step(self):
+        xp = get_array_module(prefer_gpu=self.model.p.device == "gpu")
+        self.model.agents.by_id(0).c = xp.asarray(self.id % 2)
+
+
+class _ScalarRaceModel(am.Model):
+    def setup(self):
+        self.add_agents(12, agent_class=_ScalarRacer, c=np.zeros(12, dtype=np.int64))
+
+    def step(self):
+        self.agents.step()
+
+
+def _race_summary(device):
+    model = _ScalarRaceModel({"seed": 1, "device": device, "show_progress": False})
+    runner = model.gpu() if device == "gpu" else model.cpu()
+    cert = runner.run(steps=1, contract="check")["contract"][0]
+    return [
+        (v.ids, v.divergence_witness)
+        for v in cert.violations
+        if v.kind == "activation_race"
+    ]
+
+
+@pytest.mark.skipif(not GPU_AVAILABLE, reason="needs CuPy and a CUDA device")
+def test_monitor_sees_the_host_value_of_a_device_scalar_write():
+    # The race check chooses replays by the written values; a CuPy scalar must
+    # count as its value, as the NumPy scalar does under cpu().
+    assert _race_summary("gpu") == _race_summary("cpu")
