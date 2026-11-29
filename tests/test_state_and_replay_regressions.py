@@ -876,7 +876,9 @@ def _polars_array_model(agent_class):
     return Model
 
 
-def test_a_read_only_array_from_a_polars_column_is_compared_by_value():
+def test_a_read_only_array_from_a_polars_column_is_compared_by_value(monkeypatch):
+    # The CI coverage tool observes Python execution without changing the model.
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
     snapshot = _polars_array_model(_PolarsArrayInc)(PARAMETERS)
     snapshot._ensure_setup()
     assert not snapshot.snapshot.flags.writeable and not snapshot.snapshot.flags.owndata
