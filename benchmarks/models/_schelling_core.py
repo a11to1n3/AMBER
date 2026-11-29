@@ -15,9 +15,8 @@ import math
 
 
 def _perm(rng, m, xp):
-    """A random permutation of range(m), backend-agnostic (CuPy's Generator has
-    no .permutation, so we argsort random keys -- works for NumPy and CuPy)."""
-    return xp.argsort(rng.random(m))
+    """Rank cells by random priority, preserving input order on ties."""
+    return xp.argsort(rng.random(m), kind="stable")
 
 
 def schelling_setup(n, density, fraction_a, rng, xp):

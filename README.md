@@ -83,7 +83,9 @@ executes:
   independence for supported CPU sweeps
   ([contract](https://ambr.readthedocs.io/en/latest/api/contract.html)).
 - **Reproducible randomness**: a seeded `self.rng` and keyed
-  `self.draw("event")` values that do not depend on activation order.
+  `self.draw("event")` values that do not depend on activation order. The four
+  timed GPU benchmark models use a counter-based generator internally
+  ([keyed GPU draws](https://ambr.readthedocs.io/en/latest/api/gpu.html#keyed-random-draws)).
 - **Many runs**: `Experiment`, `ParallelRunner`, grid, random and SMAC search,
   and `GPUEnsembleRunner` for many small runs in one GPU pass.
 - **Spaces**: grid, continuous and network environments.
