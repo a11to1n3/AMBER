@@ -81,6 +81,13 @@ from .gpu_ensemble import (
     smac_batch_calibrate,
 )
 from .results import RunResults
+from .compare import (
+    ColumnDifference,
+    ModeComparison,
+    ModeComparisonReport,
+    StepDifference,
+    compare_modes,
+)
 from .lanes import ArrayKernelModel, status, print_status, recommend
 from .scheduling import (
     ACTIVATION_MODES,
@@ -139,6 +146,12 @@ __all__ = [
     'ContractViolationError',
     'ContractMonitor',
     'CONTRACT_MODES',
+    # Step-by-step comparison of execution modes
+    'compare_modes',
+    'ModeComparisonReport',
+    'ModeComparison',
+    'StepDifference',
+    'ColumnDifference',
     'BaseModel',
     'BaseAgent',
     'AgentList',
