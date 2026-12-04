@@ -158,6 +158,8 @@ class TestPackageInitialization:
             # Step-by-step comparison of execution modes (0.7.x)
             'compare_modes', 'ModeComparisonReport', 'ModeComparison',
             'StepDifference', 'ColumnDifference',
+            # Agent networks stored as CSR arrays (0.8)
+            'Network',
             # Tensor lane / GPU (0.4)
             'TensorLane', 'borrow_numeric', 'commit_columns',
             'GPU_AVAILABLE', 'get_array_module', 'to_device', 'to_host',

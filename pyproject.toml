@@ -153,4 +153,5 @@ files = [
     "src/ambr/base.py",
     "src/ambr/agent.py",
     "src/ambr/tensor_lane.py",
+    "src/ambr/network.py",
 ]

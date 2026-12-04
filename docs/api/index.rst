@@ -13,6 +13,7 @@ Core Components
    agent
    population
    environments
+   network
    sequences
    scheduling
    viz

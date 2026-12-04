@@ -9,6 +9,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``ambr.Network`` stores edges between agents as compressed sparse row
+  arrays. ``sum``, ``mean``, ``min``, ``max`` and ``count`` aggregate a column
+  over each agent's neighbours in a pass over those arrays on the CPU or a
+  CUDA kernel during ``model.gpu().run()``, and return one value per agent. The CPU and
+  GPU give the result of the Python loop over the neighbours in networkx
+  order, bit for bit; integer sums are exact or raise ``OverflowError``.
+
 [0.7.1] - 2026-12-04
 --------------------
 
