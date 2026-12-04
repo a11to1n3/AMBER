@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Calling an agent method such as `self.agents.step()` on a population that
+  has no agents, because none were added (`add_agents(0, agent_class=...)`)
+  or all were removed, calls nothing and returns an empty array. It returned
+  the `step` column, so the run failed with "'Series' object is not
+  callable".
+
 ## v0.7.0 - 2026-11-29
 
 - `ambr.gpu.make_keyed_device_rng` returns a counter-based GPU generator.

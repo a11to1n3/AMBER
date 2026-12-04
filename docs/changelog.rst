@@ -9,6 +9,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``self.agents.step()`` and other agent-method calls on a population with no
+  agents call nothing, instead of failing.
+
 [0.7.0] - 2026-11-29
 --------------------
 
