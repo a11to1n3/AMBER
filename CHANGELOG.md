@@ -44,6 +44,22 @@
   `StringDType`, a slice or getter that holds a mutable value, an enum
   member with a mutable value, attribute, or slot, and an object with attributes held below
   a plain object, also through a dataclass.
+- `results.info["auto_batch"]["fallbacks"]` lists each agent method that ran in
+  the Python loop: its class, name, source file and first line, a reason
+  category (`kind`), a one-sentence reason, the line of the construct that
+  kept it out of a batch when there is one (`reason_line`), and how many
+  sweeps and agent calls it covered. Recording the reasons does not change
+  which sweeps batch. `results.save()` and `RunResults.load()` keep the list.
+- On CPU, a bounded keyed random walk called through `activate_agents()` or
+  `agents.call()` batches on every step. It used to batch on the first step
+  only, because it refused the writes its own batch had queued until something
+  read the agent table; it now reads queued writes as each agent would, like
+  the integer rules. Results are unchanged.
+- Calling an agent method such as `self.agents.step()` on a population that
+  has no agents, because none were added (`add_agents(0, agent_class=...)`)
+  or all were removed, calls nothing and returns an empty array. It returned
+  the `step` column, so the run failed with "'Series' object is not
+  callable".
 
 ## v0.7.0 - 2026-11-29
 
