@@ -1089,6 +1089,18 @@ def _fresh_member():
     return Enum("Colour", "RED BLUE").RED
 
 
+def _fresh_slotted_member():
+    class Colour(Enum):
+        __slots__ = ("extra",)
+        RED = 1
+
+    return Colour.RED
+
+
+def _rebind_member_value(member, agent_id):
+    member._value_ = member._value_ * 10 + agent_id + 1
+
+
 def _deep_record():
     def hook():
         pass
@@ -1169,6 +1181,12 @@ _HELD_VALUES = {
         _deep_record, _use_deep_record, _observe_deep_record,
     ),
     "enum member": (_fresh_member, _order, lambda value: getattr(value, "order", None)),
+    "enum member slot": (
+        _fresh_slotted_member,
+        lambda value, agent_id: _order(value, agent_id, "extra"),
+        lambda value: getattr(value, "extra", None),
+    ),
+    "enum member value": (_fresh_member, _rebind_member_value, lambda value: value._value_),
     "enum member in a tuple": (
         lambda: (_fresh_member(), 1),
         lambda value, agent_id: _order(value[0], agent_id),
@@ -1339,19 +1357,64 @@ def test_rebinding_a_value_to_an_equal_new_one_is_not_a_change(name, monkeypatch
     ]
 
 
-def _set_member_count(model):
-    member = model.val
-    member.count = getattr(member, "count", 0) + 1
-
-
-def test_an_enum_member_attribute_set_outside_the_sweep_is_a_change(monkeypatch):
+@pytest.mark.parametrize("make, change", [
+    (_fresh_member, lambda model: _order(model.val, model.t, "count")),
+    (_fresh_slotted_member, lambda model: _order(model.val, model.t, "extra")),
+    (_fresh_member, lambda model: setattr(model.val, "_value_", 10 + model.t)),
+], ids=["attribute", "slot", "value"])
+def test_an_enum_member_changed_outside_the_sweep_is_a_change(make, change, monkeypatch):
     monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
     params = {**PARAMETERS, "steps": 2, "seed": 7}
-    for cert in _rebinding_model(_fresh_member, _set_member_count)(params).run(
-        contract="check"
-    )["contract"]:
+    for cert in _rebinding_model(make, change)(params).run(contract="check")["contract"]:
         assert cert.conditional_guarantee == "not_established"
         assert "(model attribute 'val')" in cert.certification_reason
+
+
+class _TagUser(am.Agent):
+    """Changes the enum member in its public ``tag`` attribute."""
+
+    def step(self):
+        _order(self.tag[0], self.id)
+        self.model.agents.by_id(0).x = self.id  # a write race
+
+
+def _tagged_model(retag):
+    # Outside model state: the members are reachable only through the frame.
+    members = [_fresh_member(), _fresh_member()]
+
+    def tag_all(model, member):
+        for agent in model.agents:
+            agent.tag = (member, agent.id)  # an Object column
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(3, agent_class=_TagUser, x=0)
+            tag_all(self, members[0])
+
+        def step(self):
+            if retag and self.t == 0:
+                tag_all(self, members[1])  # not in the step-entry frame
+            self.agents.step()
+
+        def observed(self):
+            return [getattr(member, "order", None) for member in members]
+
+    return Model
+
+
+@pytest.mark.parametrize("retag", [False, True], ids=["held at entry", "new in the step"])
+def test_an_enum_member_in_an_agent_column_is_restored(retag):
+    plain_result, plain_seen, result, checked_seen = _run_off_and_check(
+        lambda params: _tagged_model(retag)(params),
+        lambda model: model.observed(),
+        {**PARAMETERS, "steps": 2, "seed": 5},
+    )
+    assert plain_result.agents["tag"].dtype == pl.Object
+    races = _race_records(result)
+    assert races and all(race.divergence_witness is True for race in races), [
+        race.divergence_reason for race in races
+    ]
+    assert checked_seen == plain_seen
 
 
 _UDF_CALLS = []

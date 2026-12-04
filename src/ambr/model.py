@@ -34,6 +34,7 @@ import random
 import sys
 import threading
 import types
+import weakref
 from secrets import randbits
 import polars as pl
 import warnings
@@ -167,6 +168,11 @@ _REPLAY_STATELESS_TYPES = _REPLAY_OPAQUE_TYPES + (
 
 # Attributes every enum member has; the member's own state is the rest.
 _ENUM_MEMBER_INTERNALS = frozenset({"_name_", "__objclass__", "_sort_order_"})
+
+# Slot descriptors of enum classes, by class ID, with a weak reference that
+# drops the entry when the class goes away. Members are checked often, and
+# a class's slots are fixed when it is created.
+_ENUM_SLOTS: Dict[int, Tuple[Any, Tuple[Tuple[str, Any], ...]]] = {}
 
 try:
     # Polars data type classes (``pl.Float64``) have a Python metaclass that
@@ -924,7 +930,18 @@ class Model(BaseModel):
                     self._pre_step_state = self._agents_frame().clone()
                     self._pre_step_rng = self._capture_rng_state()
                     entry_reasons: List[str] = []
-                    self._pre_step_world = self._capture_replay_world(None, entry_reasons)
+                    # Enum members in the agent frame's Object columns are
+                    # recorded with the rest of the step-entry state.
+                    entry_members: Dict[int, Any] = {}
+                    try:
+                        self._replay_mutable_object_cell(self._pre_step_state, entry_members)
+                    except Exception:
+                        # The swap-time scan of the same cells fails too, so
+                        # no swap runs on this partial record.
+                        pass
+                    self._pre_step_world = self._capture_replay_world(
+                        None, entry_reasons, frame_members=entry_members.values()
+                    )
                     self._pre_step_world_reason = entry_reasons[0] if entry_reasons else None
                     self._pre_step_roster = self._snapshot_replay_roster()
                     self._pre_step_globals = self._capture_global_random()
@@ -1028,14 +1045,30 @@ class Model(BaseModel):
             return _ReplayOutcome(None, inexact + "; the swap was not run")
         # Public agent attributes that hold mutable objects live in Object
         # columns; the frame restore puts back the references, not the state
-        # inside the objects.
+        # inside the objects. The same scan finds the enum members there,
+        # whose own state the snapshot records.
+        frame_members: Dict[int, Any] = {}
         for frame in (pre, self._agents_frame()):
-            cell = self._replay_mutable_object_cell(frame)
+            cell = self._replay_mutable_object_cell(frame, frame_members)
             if cell is not None:
                 return _ReplayOutcome(None, (
                     f"agent column {cell[0]!r} holds a {cell[1]} object whose state "
                     "the replay cannot restore; the swap was not run"
                 ))
+        if any(oid not in post_world[1] for oid in frame_members):
+            # A member the snapshot did not reach: take it again with them.
+            post_world = self._capture_replay_world(
+                self._replay_world_objects(entry_world), reasons, entry_world,
+                frame_members.values(),
+            )
+            if post_world is None or post_world[4]:
+                reason = next(
+                    (text for text in (*reasons, *(post_world[4] if post_world else ())) if text),
+                    None,
+                )
+                return _ReplayOutcome(None, (
+                    reason or "forward model or agent state could not be captured"
+                ) + "; the swap was not run")
         entry_globals = getattr(self, "_pre_step_globals", None)
         forward_globals = self._capture_global_random()
 
@@ -1113,7 +1146,8 @@ class Model(BaseModel):
                         reason = "replay changed the population or agent roster"
                     else:
                         witness, reason = self._replay_compare(
-                            original_post, post_world, entry_world, recorded
+                            original_post, post_world, entry_world, recorded,
+                            frame_members.values(),
                         )
         finally:
             self._current_step_data = forward_step_data
@@ -1663,7 +1697,7 @@ class Model(BaseModel):
         )
 
     @staticmethod
-    def _is_replay_leaf(value: Any) -> bool:
+    def _is_replay_leaf(value: Any, members: Optional[Dict[int, Any]] = None) -> bool:
         """True when ``value`` is immutable and compared by value.
 
         Covers exact built-in scalars, NumPy scalars other than void and
@@ -1673,24 +1707,33 @@ class Model(BaseModel):
         types accepted by :meth:`_is_replay_dtype`, and slices, tuples and
         frozensets made only of such values. Leaves need no restore, and
         their hashing and ``==`` compare by value without running user code,
-        so they can also be set items and dict keys.
+        so they can also be set items and dict keys. Enum members found on
+        the way are added to ``members``, by ID, when it is given.
         """
         kind = type(value)
-        if kind in Model._REPLAY_SCALAR_TYPES:
+        scalar_types = Model._REPLAY_SCALAR_TYPES
+        if kind in scalar_types:
             return True
         if kind is tuple or kind is frozenset:
-            return all(Model._is_replay_leaf(item) for item in value)
+            for item in value:
+                if type(item) not in scalar_types and not Model._is_replay_leaf(item, members):
+                    return False
+            return True
         if Model._is_numpy_scalar(value):
             return True
         if kind in _REPLAY_VALUE_KEYS:
             return kind not in (_datetime.datetime, _datetime.time) or _replay_tz_ok(value)
         if isinstance(kind, enum.EnumMeta):
-            return Model._is_replay_enum_leaf(value)
+            if not Model._is_replay_enum_leaf(value):
+                return False
+            if members is not None:
+                members[id(value)] = value
+            return True
         if kind is slice:
             return (
-                Model._is_replay_leaf(value.start)
-                and Model._is_replay_leaf(value.stop)
-                and Model._is_replay_leaf(value.step)
+                Model._is_replay_leaf(value.start, members)
+                and Model._is_replay_leaf(value.stop, members)
+                and Model._is_replay_leaf(value.step, members)
             )
         if isinstance(value, np.dtype):
             return Model._is_replay_dtype(value)
@@ -1718,7 +1761,7 @@ class Model(BaseModel):
         )
 
     @staticmethod
-    def _is_replay_value(value: Any) -> bool:
+    def _is_replay_value(value: Any, members: Optional[Dict[int, Any]] = None) -> bool:
         """True for an immutable value compared by value that is not a leaf.
 
         Covers ``operator.itemgetter`` and ``operator.attrgetter`` objects
@@ -1728,24 +1771,30 @@ class Model(BaseModel):
         """
         kind = type(value)
         if kind in _REPLAY_GETTER_TYPES:
-            return all(Model._is_replay_leaf(arg) for arg in kind.__reduce__(value)[1])
+            return all(Model._is_replay_leaf(arg, members) for arg in kind.__reduce__(value)[1])
         return False
 
     @staticmethod
-    def _replay_mutable_object_cell(frame: Any) -> Optional[Tuple[str, str]]:
+    def _replay_mutable_object_cell(
+        frame: Any, members: Optional[Dict[int, Any]] = None
+    ) -> Optional[Tuple[str, str]]:
         """The first Object column cell of ``frame`` that holds a mutable object.
 
         ``frame`` is a Polars DataFrame or Series. Returns the column name and
         the type name of the object, or None when every Object cell holds an
         immutable value or None. A frame clone shares these objects, so a
-        restore cannot undo a change made inside one.
+        restore cannot undo a change made inside one. Enum members in the
+        cells read before that are added to ``members``, by ID, when it is
+        given.
         """
         columns = [frame] if isinstance(frame, pl.Series) else frame.get_columns()
+        is_leaf = Model._is_replay_leaf
+        is_value = Model._is_replay_value
         for column in columns:
             if column.dtype != pl.Object:
                 continue
             for value in column.to_list():
-                if value is None or Model._is_replay_leaf(value) or Model._is_replay_value(value):
+                if value is None or is_leaf(value, members) or is_value(value, members):
                     continue
                 return column.name, type(value).__name__
         return None
@@ -1758,13 +1807,7 @@ class Model(BaseModel):
         attribute on it (for example a list set in ``__init__``) is state a
         replay can change and a restore would not put back.
         """
-        try:
-            attrs = object.__getattribute__(member, "__dict__")
-        except AttributeError:
-            return True
-        for name, item in list(attrs.items()):
-            if name in _ENUM_MEMBER_INTERNALS:
-                continue
+        for _key, item in Model._replay_member_items(member):
             if type(item) in Model._REPLAY_SCALAR_TYPES:
                 continue
             if isinstance(type(item), enum.EnumMeta):
@@ -1776,27 +1819,84 @@ class Model(BaseModel):
         return True
 
     @staticmethod
-    def _replay_member_items(member: Any) -> Tuple[Tuple[str, Any], ...]:
-        """An enum member's own attributes, without the ones enum sets.
+    def _replay_member_slots(cls: type) -> Tuple[Tuple[str, Any], ...]:
+        """``(name, member descriptor)`` for each slot of an enum class."""
+        key = id(cls)
+        entry = _ENUM_SLOTS.get(key)
+        if entry is not None and entry[0]() is cls:
+            return entry[1]
 
-        ``_value_`` is left out with the other enum internals: the member
-        must have an immutable value to be a leaf, and enum never changes it.
+        def forget(ref: Any, key: int = key) -> None:
+            if _ENUM_SLOTS.get(key, (None,))[0] is ref:
+                del _ENUM_SLOTS[key]
+
+        slots = Model._replay_slots(cls)
+        _ENUM_SLOTS[key] = (weakref.ref(cls, forget), slots)
+        return slots
+
+    @staticmethod
+    def _replay_member_items(member: Any) -> Tuple[Tuple[Tuple[str, str], Any], ...]:
+        """An enum member's state: ``((place, name), value)`` for its value
+        (``_value_``), the other attributes in its ``__dict__`` except the
+        ones enum sets (``_name_``, ``__objclass__``, ``_sort_order_``), and
+        the slots its class declares.
         """
+        kind = type(member)
+        items: List[Tuple[Tuple[str, str], Any]] = []
         try:
             attrs = object.__getattribute__(member, "__dict__")
         except AttributeError:
-            return ()
-        return tuple(
-            (name, item) for name, item in attrs.items()
-            if name not in _ENUM_MEMBER_INTERNALS and name != "_value_"
-        )
+            attrs = None
+        if attrs is not None:
+            items.extend(
+                (("dict", name), item) for name, item in attrs.items()
+                if name not in _ENUM_MEMBER_INTERNALS
+            )
+        for name, descriptor in Model._replay_member_slots(kind):
+            try:
+                item = descriptor.__get__(member, kind)
+            except AttributeError:
+                continue
+            items.append((("slot", name), item))
+        return tuple(items)
 
     def _replay_member_same(self, live: Any, recorded: Any) -> bool:
-        """Whether two lists of member attributes hold the same values."""
-        return len(live) == len(recorded) and all(
-            name == other and type(item) is type(value) and self._replay_values_equal(item, value)
-            for (name, item), (other, value) in zip(live, recorded)
-        )
+        """Whether two records of a member's state hold the same values."""
+        if len(live) != len(recorded):
+            return False
+        current = dict(live)
+        for key, value in recorded:
+            if key not in current:
+                return False
+            item = current[key]
+            if type(item) is not type(value) or not self._replay_values_equal(item, value):
+                return False
+        return True
+
+    @staticmethod
+    def _restore_member_items(member: Any, recorded: Any) -> None:
+        """Put back the state :meth:`_replay_member_items` recorded.
+
+        Attributes are written in place through the member's ``__dict__``
+        and its slot descriptors, so no ``__setattr__`` runs.
+        """
+        wanted = dict(recorded)
+        kind = type(member)
+        for key, item in Model._replay_member_items(member):
+            place, name = key
+            if key in wanted:
+                if item is wanted[key]:
+                    del wanted[key]
+                continue
+            if place == "dict":
+                dict.__delitem__(object.__getattribute__(member, "__dict__"), name)
+            else:
+                dict(Model._replay_member_slots(kind))[name].__delete__(member)
+        for (place, name), value in wanted.items():
+            if place == "dict":
+                dict.__setitem__(object.__getattribute__(member, "__dict__"), name, value)
+            else:
+                dict(Model._replay_member_slots(kind))[name].__set__(member, value)
 
     @staticmethod
     def _is_replay_tuple(value: Any) -> bool:
@@ -2108,6 +2208,7 @@ class Model(BaseModel):
         remembered: Optional[Dict[int, Any]] = None,
         reasons: Optional[List[str]] = None,
         remembered_from: Any = None,
+        frame_members: Iterable[Any] = (),
     ) -> Optional[
         Tuple[Any, Dict[int, Any], Tuple[Any, ...], Dict[Any, List[int]], Tuple[str, ...]]
     ]:
@@ -2145,9 +2246,11 @@ class Model(BaseModel):
 
         Enum members are compared by identity, but a step can set attributes
         on one. Every member the state reaches, also inside an immutable
-        value, a dict key, a set, or an Object column of a Polars frame, gets
-        a ``"member"`` node recording its own attributes, so a restore puts
-        them back and a comparison sees them.
+        value, a dict key, a set, or an Object column of a Polars frame, and
+        every member in ``frame_members`` (found in the agent frame's Object
+        columns by the caller), gets a ``"member"`` node recording its value,
+        attributes, and slots, so a restore puts them back and a comparison
+        sees them.
         """
         nodes: Dict[int, Any] = {}
         anchors = self._replay_anchors()
@@ -2226,14 +2329,6 @@ class Model(BaseModel):
             elif kind in _REPLAY_GETTER_TYPES:
                 for item in kind.__reduce__(value)[1]:
                     register_members(item)
-
-        def register_frame_members(table: Any) -> None:
-            columns = [table] if isinstance(table, pl.Series) else table.get_columns()
-            for column in columns:
-                if column.dtype == pl.Object:
-                    for item in column.to_list():
-                        if item is not None and is_leaf(item):
-                            register_members(item)
 
         def capture(value: Any, opaque: bool = False) -> Tuple[str, Any]:
             kind = type(value)
@@ -2388,14 +2483,16 @@ class Model(BaseModel):
                 if stream is not None:
                     nodes[oid] = ("stream", value, (stream, Model._replay_stream_state(value, stream)))
                 elif kind is pl.DataFrame or kind is pl.Series:
-                    if Model._replay_mutable_object_cell(value) is not None:
+                    found: Dict[int, Any] = {}
+                    if Model._replay_mutable_object_cell(value, found) is not None:
                         # A clone shares the objects in Object columns, so a
                         # restore could not undo changes made inside them.
                         if not opaque:
                             note(value, "identity")
                         return external(value)
                     nodes[oid] = ("frame", value, value.clone())
-                    register_frame_members(value)
+                    for member in found.values():
+                        register_members(member)
                 else:
                     items = (
                         None if issubclass(kind, _REPLAY_OPAQUE_TYPES)
@@ -2478,6 +2575,8 @@ class Model(BaseModel):
                             continue
                         bind((index, "slot", name), value)
             current[0] = None
+            for member in frame_members:
+                register_members(member)
             if remembered:
                 for oid, obj in remembered.items():
                     if oid not in nodes:
@@ -2668,18 +2767,7 @@ class Model(BaseModel):
                     if any(a is not b for a, b in zip(current, state)):
                         functools.partial.__setstate__(obj, state)
                 elif kind == "member":
-                    # Put back the member's own attributes after enum's
-                    # internal ones, in their recorded order.
-                    live = self._replay_member_items(obj)
-                    if len(live) != len(payload) or any(
-                        name != other or item is not value
-                        for (name, item), (other, value) in zip(live, payload)
-                    ):
-                        attrs = object.__getattribute__(obj, "__dict__")
-                        for name, _item in live:
-                            dict.__delitem__(attrs, name)
-                        for name, value in payload:
-                            dict.__setitem__(attrs, name, value)
+                    self._restore_member_items(obj, payload)
                 elif kind not in ("tuple", "method", "wrapper", "callable"):
                     ok = False
                     fail(oid)
@@ -2821,6 +2909,7 @@ class Model(BaseModel):
         post_world: Any,
         entry_world: Any,
         recorded: Any,
+        frame_members: Iterable[Any] = (),
     ) -> Tuple[Optional[bool], Optional[str]]:
         try:
             frame_differs = not bool(original_post.equals(self._agents_frame()))
@@ -2828,7 +2917,7 @@ class Model(BaseModel):
             return None, _replay_failure_reason(exc)
         reasons: List[str] = []
         replay_world = self._capture_replay_world(
-            self._replay_world_objects(entry_world), reasons, entry_world
+            self._replay_world_objects(entry_world), reasons, entry_world, frame_members
         )
         if replay_world is None:
             return None, "replay state could not be captured" + (
