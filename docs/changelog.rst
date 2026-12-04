@@ -14,12 +14,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   They build a fresh model for every mode from one model class and
   parameters, run the reference mode ``'oop'`` (every agent method in Python,
   automatic batching off) and candidate modes from the same seed, and compare
-  the agent tables after setup and after every step, pairing agents by id. Integer, Boolean,
-  string and other non-float values must be equal, including integers above
-  2**53; float columns accept ``atol`` and ``rtol`` and report a maximum
-  error. A column stored with another dtype or present in one table only, and
-  an agent present in one table only, make the step differ. See
-  :doc:`api/compare`.
+  the agent tables after setup and after every step, pairing agents by id.
+  Integer, Boolean, string and other non-float values must be equal,
+  including integers above 2**53; float columns and lists of floats accept
+  ``atol`` and ``rtol`` and report a maximum error. Object cells compare by
+  value and are copied when the reference reads them. A column stored with
+  another dtype or present in one table only, and an agent present in one
+  table only, make the step differ. See :doc:`api/compare`.
 
 [0.7.0] - 2026-11-29
 --------------------

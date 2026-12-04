@@ -8,14 +8,18 @@
   a reference mode (`'oop'`: every agent method in Python, automatic batching
   off) and candidate modes (`'vectorized'`, `'gpu'`, or a dict of `device`,
   `mode` and `auto_batch`) from the same seed, and compare the agent tables
-  after setup and after every step, pairing agents by id. Integer, Boolean, string and other
-  non-float values must be equal, including integers above 2**53 and
-  integers of another width or sign; float columns accept `atol` and `rtol`,
-  and only they report a maximum error. NaN matches NaN and a null matches
-  only a null. A column stored with another dtype or present in one table
+  after setup (step 0) and after every step, pairing agents by id. Integer,
+  Boolean, string and other non-float values must be equal, including
+  integers above 2**53 and integers of another width or sign; float columns,
+  and lists and arrays of floats element by element, accept `atol` and
+  `rtol`, and only they report a maximum error. NaN matches NaN and a null
+  matches only a null. Object cells compare by value: agents by class and
+  id, objects without `__eq__` by their attributes; the reference copies
+  them when it reads them, so a later change in place does not alter an
+  earlier step. A column stored with another dtype or present in one table
   only, and an agent present in one table only, make the step differ. The
   report gives, for each candidate, the steps that agree and the first
-  differing step with example agents. `state=` compares extra arrays, and
+  differing step with example agents. `state=` compares extra values, and
   `check=True` runs the reference under `contract="check"` and attaches its
   violations. `ModeComparisonReport`, `ModeComparison`, `StepDifference` and
   `ColumnDifference` are exported from `ambr`.
