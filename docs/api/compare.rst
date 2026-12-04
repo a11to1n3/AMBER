@@ -67,9 +67,23 @@ Rows are paired by agent id, whatever their order in each table.
 * A column present in one table only, and an agent present in one table only,
   make the step differ.
 * Cells of ``Object`` columns, and columns whose types are unrelated, are
-  compared value by value with ``==`` (arrays element-wise).
+  compared by value: an agent matches the agent with the same class and id
+  in the other run, arrays and Polars frames compare element by element,
+  lists, tuples and dicts item by item, an object whose class does not
+  define ``__eq__`` by its type and attributes, and every other value with
+  ``==``.
 * ``state=`` arrays must have the same shape and dtype. Float arrays use the
-  tolerance; other arrays must be equal.
+  tolerance; other arrays must be equal. Numbers count as 0-d arrays and
+  lists of numbers as arrays; other values (dicts, ragged lists, objects)
+  are compared by value as above.
+
+The reference's tables are compared after the candidate's steps, so its
+``Object`` cells and ``state=`` values that are not arrays of numbers are
+deep-copied when read: a later step that changes an object in place does not
+change the value kept for an earlier step. The copies keep the model, its
+agents and its random streams by identity. A value that cannot be copied
+(for example a lock) is kept as it is, and ``report.notes`` names it. A table
+without ``Object`` columns is not copied.
 
 ``columns=`` restricts the comparison to the listed columns (and ``id``).
 

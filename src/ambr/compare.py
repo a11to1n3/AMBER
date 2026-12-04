@@ -16,6 +16,7 @@ method in Python, so comparisons belong to small and medium configurations.
 
 from __future__ import annotations
 
+import copy
 import random as _random
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -25,6 +26,7 @@ import numpy as np
 import polars as pl
 
 from ._auto_batch import _interpreter_instrumented
+from .base import BaseAgent, BaseModel
 from .execution import ExecutionConfig
 from .gpu import GPU_AVAILABLE, _is_cupy_array, to_host
 
@@ -205,25 +207,95 @@ def _is_array(value: Any) -> bool:
     return isinstance(value, np.ndarray) or _is_cupy_array(value)
 
 
-def _cells_equal(x: Any, y: Any) -> bool:
-    """Equality of two cells of an Object column, or of columns of unrelated types."""
-    if x is None or y is None:
-        return x is None and y is None
-    if _is_array(x) or _is_array(y):
-        hx, hy = _host_value(x), _host_value(y)
-        try:
-            return bool(np.array_equal(hx, hy, equal_nan=True))
-        except TypeError:  # equal_nan needs a numeric dtype
-            try:
-                return bool(np.array_equal(hx, hy))
-            except Exception:
-                return False
-    if isinstance(x, float) and isinstance(y, float) and x != x and y != y:
+def _is_float(value: Any) -> bool:
+    return isinstance(value, (float, np.floating))
+
+
+def _arrays_equal(x: Any, y: Any, seen: set) -> bool:
+    hx, hy = _host_value(x), _host_value(y)
+    if hx.shape != hy.shape:
+        return False
+    if hx.dtype.kind in "biufc" and hy.dtype.kind in "biufc":
+        return bool(np.array_equal(hx, hy, equal_nan=hx.dtype.kind in "fc" or hy.dtype.kind in "fc"))
+    return all(_values_equal(p, q, seen) for p, q in zip(hx.ravel().tolist(), hy.ravel().tolist()))
+
+
+def _values_equal(x: Any, y: Any, seen: Optional[set] = None) -> bool:
+    """Equality of Python values from two runs (Object cells, ``state=`` values).
+
+    The runs build separate objects, so identity cannot decide. Agents are
+    equal when they have the same class and id, the models of the two runs
+    are equal when they have the same class, arrays and Polars frames compare
+    by value, NaN matches NaN, lists, tuples and dicts compare item by item,
+    and an object whose class does not define ``__eq__`` compares its type
+    and attributes. Every other value uses ``==``.
+    """
+    if x is y:
         return True
+    if x is None or y is None:
+        return False
+    if isinstance(x, BaseAgent) or isinstance(y, BaseAgent):
+        return type(x) is type(y) and getattr(x, "id", None) == getattr(y, "id", None)
+    if isinstance(x, BaseModel) or isinstance(y, BaseModel):
+        return type(x) is type(y)
+    if _is_array(x) or _is_array(y):
+        return _is_array(x) and _is_array(y) and _arrays_equal(x, y, seen if seen is not None else set())
+    if isinstance(x, (pl.DataFrame, pl.Series)) or isinstance(y, (pl.DataFrame, pl.Series)):
+        return type(x) is type(y) and x.equals(y)
+    if _is_float(x) and _is_float(y) and x != x and y != y:
+        return True
+    seen = set() if seen is None else seen
+    pair = (id(x), id(y))
+    if pair in seen:  # a cycle: equal unless another part differs
+        return True
+    if type(x) is type(y) and isinstance(x, (list, tuple)):
+        seen.add(pair)
+        return len(x) == len(y) and all(_values_equal(p, q, seen) for p, q in zip(x, y))
+    if type(x) is type(y) and isinstance(x, dict):
+        seen.add(pair)
+        return x.keys() == y.keys() and all(_values_equal(x[k], y[k], seen) for k in x)
+    cls = type(x)
+    if cls is type(y) and cls.__eq__ is object.__eq__ and hasattr(x, "__dict__"):
+        seen.add(pair)
+        return _values_equal(vars(x), vars(y), seen)
     try:
         return bool(x == y)
     except Exception:
         return False
+
+
+class _Copier:
+    """Deep copies of values that a later step could change in place.
+
+    A copy keeps the model, its agents and its random streams by identity,
+    so a value that refers to an agent does not copy the model. A value that
+    cannot be copied is kept as it is and named in ``notes``.
+    """
+
+    def __init__(self, notes: Dict[str, None]):
+        self.notes = notes
+        self._model: Any = None
+        self._memo: Optional[Dict[int, Any]] = None
+
+    def begin(self, model) -> None:
+        """Start an observation of ``model``; objects it holds are not copied."""
+        self._model, self._memo = model, None
+
+    def __call__(self, value: Any, where: str) -> Any:
+        if value is None or type(value) in (bool, int, float, complex, str, bytes):
+            return value
+        if self._memo is None:
+            model = self._model
+            self._memo = dict(model._replay_anchors()) if hasattr(model, "_replay_anchors") else {}
+        try:
+            return copy.deepcopy(value, self._memo)
+        except Exception as exc:
+            self.notes[(
+                f"{where} holds a {type(value).__name__} that cannot be copied "
+                f"({type(exc).__name__}: {exc}); the object itself is kept, so a change "
+                "made to it in a later step also changes the value kept for an earlier step."
+            )] = None
+            return value
 
 
 def _kind(dtype: Any) -> str:
@@ -313,7 +385,7 @@ def _column_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
             a_null, b_null = a.is_null().to_numpy(), b.is_null().to_numpy()
             same = _integers_equal(_integer_values(a), _integer_values(b))
             return (a_null ^ b_null) | (~a_null & ~b_null & ~same), None
-    differ = np.array([not _cells_equal(x, y) for x, y in zip(a.to_list(), b.to_list())], dtype=bool)
+    differ = np.array([not _values_equal(x, y) for x, y in zip(a.to_list(), b.to_list())], dtype=bool)
     return differ, None
 
 
@@ -347,8 +419,13 @@ def _align(ref: pl.DataFrame, cand: pl.DataFrame
     return ref[ref_rows], cand[cand_rows], _sorted(missing), _sorted(extra)
 
 
-def _compare_tables(ref: pl.DataFrame, cand: pl.DataFrame, atol: float, rtol: float, max_examples: int):
-    """Compare two agent tables after the same step, matching agents by id."""
+def _compare_tables(ref: pl.DataFrame, cand: pl.DataFrame, atol: float, rtol: float, max_examples: int,
+                    copy_value: Optional[Callable[[Any, str], Any]] = None):
+    """Compare two agent tables after the same step, matching agents by id.
+
+    ``copy_value`` copies the candidate's example values of Object columns, so
+    that a later step cannot change them.
+    """
     shared = [c for c in ref.columns if c in cand.columns]
     only_ref = tuple(c for c in ref.columns if c not in cand.columns)
     only_cand = tuple(c for c in cand.columns if c not in ref.columns)
@@ -365,7 +442,10 @@ def _compare_tables(ref: pl.DataFrame, cand: pl.DataFrame, atol: float, rtol: fl
         count = int(differ.sum())
         if count:
             pick = np.flatnonzero(differ)[:max_examples].tolist()
-            examples = tuple((ids[i], a[i], b[i]) for i in pick)
+            if copy_value is not None and b.dtype == pl.Object:
+                examples = tuple((ids[i], a[i], copy_value(b[i], f"column {name!r}")) for i in pick)
+            else:
+                examples = tuple((ids[i], a[i], b[i]) for i in pick)
             columns.append(ColumnDifference(name, count, error, examples))
     return tuple(columns), dtypes, only_ref, only_cand, missing, extra
 
@@ -378,18 +458,49 @@ def _arrays_differ(x: np.ndarray, y: np.ndarray, atol: float, rtol: float) -> bo
             return not np.allclose(y, x, rtol=rtol, atol=atol, equal_nan=True)
         return not np.array_equal(x, y, equal_nan=True)
     if x.dtype.kind == "O":
-        return not all(_cells_equal(p, q) for p, q in zip(x.ravel().tolist(), y.ravel().tolist()))
+        return not all(_values_equal(p, q) for p, q in zip(x.ravel().tolist(), y.ravel().tolist()))
     return not np.array_equal(x, y)
+
+
+def _state_value(value: Any, copier: Optional[_Copier], where: str) -> Any:
+    """A ``state=`` value as kept for comparison.
+
+    Arrays are kept on the host, numbers as 0-d arrays and lists of numbers or
+    strings as arrays. Other values (dicts, ragged lists, objects) are kept as
+    values; ``copier`` copies them for the reference, whose values are compared
+    after later steps have run.
+    """
+    if _is_cupy_array(value):
+        return np.asarray(to_host(value))
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind == "O":
+            return copier(value, where) if copier is not None else value
+        return value.copy() if copier is not None else value
+    if isinstance(value, (bool, int, float, complex, np.generic)):
+        return np.asarray(value)
+    if isinstance(value, (list, tuple)):
+        try:
+            array = np.asarray(value)
+        except (ValueError, TypeError):
+            array = None
+        if array is not None and array.dtype.kind in "biufcUSmM":
+            return array
+    return copier(value, where) if copier is not None else value
+
+
+def _state_differs(x: Any, y: Any, atol: float, rtol: float) -> bool:
+    if (isinstance(x, np.ndarray) and isinstance(y, np.ndarray)
+            and x.dtype.kind != "O" and y.dtype.kind != "O"):
+        return _arrays_differ(x, y, atol, rtol)
+    return not _values_equal(x, y)
 
 
 def _compare_state(ref: Mapping[str, Any], cand: Mapping[str, Any], atol: float, rtol: float) -> Tuple[str, ...]:
     """Keys of extra state that differ. Arrays of different shape or dtype differ;
-    float arrays use the tolerance and every other array must match exactly."""
+    float arrays use the tolerance and every other value must be equal."""
     differing = []
     for key in sorted(set(ref) | set(cand), key=str):
-        if key not in ref or key not in cand:
-            differing.append(key)
-        elif _arrays_differ(_host_value(ref[key]), _host_value(cand[key]), atol, rtol):
+        if key not in ref or key not in cand or _state_differs(ref[key], cand[key], atol, rtol):
             differing.append(key)
     return tuple(differing)
 
@@ -426,8 +537,18 @@ def _read_agents(model) -> pl.DataFrame:
     return frame
 
 
-def _snapshot(model, columns, state, mode: str, reference: bool
+def _snapshot(model, columns, state, mode: str, copier: Optional[_Copier] = None
               ) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
+    """The agent table (and ``state=`` values) after a step.
+
+    The reference passes a ``copier``: its tables are compared after later
+    steps have run, so Object cells and mutable state values are copied when
+    read. Polars columns of other types cannot be changed in place, so a table
+    without Object columns is kept without copying.
+    """
+    reference = copier is not None
+    if reference:
+        copier.begin(model)
     frame = _read_agents(model)
     if columns is not None:
         absent = [c for c in columns if c not in frame.columns]
@@ -437,9 +558,17 @@ def _snapshot(model, columns, state, mode: str, reference: bool
     else:
         keep = list(frame.columns)
     table = frame.select(keep)
+    if reference:
+        objects = [name for name, dtype in table.schema.items() if dtype == pl.Object]
+        if objects:
+            table = table.with_columns([
+                pl.Series(name, [copier(v, f"column {name!r}") for v in table[name].to_list()],
+                          dtype=pl.Object)
+                for name in objects
+            ])
     extra = None
     if state is not None:
-        extra = {k: _host_value(v).copy() for k, v in dict(state(model)).items()}
+        extra = {k: _state_value(v, copier, f"state {k!r}") for k, v in dict(state(model)).items()}
     return table, extra
 
 
@@ -503,7 +632,10 @@ def compare_modes(
       ``Int64`` and ``Float64``) differs even when its values are equal, and its
       values are compared as above;
     * a column present in one table only, and an agent present in one table
-      only, differ.
+      only, differ;
+    * cells of ``Object`` columns compare by value: agents by class and id,
+      objects without ``__eq__`` by their attributes. The reference's cells
+      are copied when read, so a later change in place does not alter them.
 
     Args:
         model: a :class:`~ambr.model.Model` subclass, called as ``model(parameters)``,
@@ -522,10 +654,11 @@ def compare_modes(
             candidate's table, that step differs.
         atol, rtol: absolute and relative tolerance for float columns and float
             arrays in ``state``.
-        state: optional ``callable(model) -> mapping`` of extra arrays to compare
+        state: optional ``callable(model) -> mapping`` of extra values to compare
             after every step, such as an environment grid held by model code.
             Arrays must have the same shape and dtype; float arrays use the
-            tolerance and other arrays must match exactly.
+            tolerance and other arrays must match exactly. Other values are
+            compared by value, and the reference's are copied when read.
         check: run the reference with ``contract='check'`` and attach the monitor's
             violations at the first differing step. A shared random stream in the
             reference is reported in ``notes``.
@@ -575,9 +708,11 @@ def compare_modes(
     report = ModeComparisonReport(ref_name, steps, seed)
     ref_tables: List[pl.DataFrame] = []
     ref_state: List[Optional[Dict[str, Any]]] = []
+    copy_notes: Dict[str, None] = {}
+    ref_copier = _Copier(copy_notes)
 
     def record_reference(m):
-        table, extra = _snapshot(m, columns, state, ref_name, reference=True)
+        table, extra = _snapshot(m, columns, state, ref_name, ref_copier)
         ref_tables.append(table)
         ref_state.append(extra)
 
@@ -600,6 +735,7 @@ def compare_modes(
                 "The reference draws from a shared random stream (premise P3). Modes that consume it "
                 "in a different order cannot agree; use Agent.draw for keyed draws.")
     violations_at = {c.step + 1: tuple(c.violations) for c in report.certificates}
+    cand_copier = _Copier(copy_notes)
 
     for name, cfg in resolved:
         comp = ModeComparison(reference=ref_name, candidate=name, steps=steps)
@@ -609,10 +745,14 @@ def compare_modes(
             k = len(comp.differing_steps) + comp.agreeing_steps
             if k >= len(ref_tables):
                 raise RuntimeError(f"mode {name!r} ran more steps than the reference")
-            table, extra = _snapshot(m, columns, state, name, reference=False)
+            table, extra = _snapshot(m, columns, state, name)
             seen_cols.update(table.columns)
+            copy_example = None
+            if comp.first_difference is None:
+                cand_copier.begin(m)
+                copy_example = cand_copier
             diffs, dtypes, only_ref, only_cand, missing, extra_ids = _compare_tables(
-                ref_tables[k], table, atol, rtol, max_examples)
+                ref_tables[k], table, atol, rtol, max_examples, copy_example)
             state_diff = _compare_state(ref_state[k], extra, atol, rtol) if state is not None else ()
             step_no = k + 1
             if diffs or dtypes or only_ref or only_cand or missing or extra_ids or state_diff:
@@ -632,4 +772,5 @@ def compare_modes(
         comp.columns_only_in_reference = tuple(sorted(ref_cols - seen_cols))
         comp.columns_only_in_candidate = tuple(sorted(seen_cols - ref_cols))
         report[name] = comp
+    report.notes.extend(copy_notes)
     return report

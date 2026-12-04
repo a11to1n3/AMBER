@@ -590,3 +590,134 @@ def test_reading_a_gpu_run_after_each_step_leaves_it_unchanged(untraced):
     assert observed.info["auto_batch"] == plain.info["auto_batch"]
     assert observed.info["auto_batch"]["batches"] == 3
     assert observed.agents.equals(plain.agents)
+
+
+class Bag:
+    def __init__(self, n=0):
+        self.n = n
+
+    def __eq__(self, other):
+        return isinstance(other, Bag) and self.n == other.n
+
+    def __repr__(self):
+        return f"Bag({self.n})"
+
+
+class PlainBag:
+    """No __eq__: two runs never share an instance, so compare attributes."""
+
+    def __init__(self, n=0):
+        self.items = [n]
+
+
+class Holder(am.Agent):
+    def setup(self):
+        self.bag = Bag(0)
+        self.plain = PlainBag(0)
+
+    def step(self):
+        bag = self.bag
+        bag.n += 1  # mutated in place, then published as the Agent docs ask
+        self.bag = bag
+        plain = self.plain
+        plain.items.append(self.model.t)
+        self.plain = plain
+        self.partner = self.model.agents.by_id((self.id + 1) % 3)
+
+
+class Holders(am.Model):
+    def setup(self):
+        self.add_agents(3, agent_class=Holder, w=0)
+        self.counts = {"a": 0}
+        self.grid = [[0], [0, 0]]  # ragged: not an array
+
+    def step(self):
+        self.agents.step()
+        self.counts["a"] += 1
+        self.grid[0][0] += 1
+
+
+def test_mutable_cells_and_state_are_copied_when_read():
+    def state(model):
+        return {"counts": model.counts, "grid": model.grid, "n": model.counts["a"]}
+
+    report = compare_modes(Holders, {"seed": 1}, "vectorized", steps=3, state=state)
+    assert report.agree, report.describe()
+    assert report.notes == [] or all("tracer" in n for n in report.notes)
+
+    def differs(model):
+        return {"counts": {"a": model.counts["a"] + (model.mode != "oop" and model.t == 2)}}
+
+    report = compare_modes(Holders, {"seed": 1}, "vectorized", steps=3, state=differs)
+    first = report["vectorized"].first_difference
+    assert first.step == 2 and first.state == ("counts",)
+
+
+def test_object_cells_keep_the_value_of_their_step():
+    class Drift(Holder):
+        def step(self):
+            super().step()
+            if self.model.mode != "oop" and self.model.t == 1 and self.id == 0:
+                self.bag.n += 10
+
+    class Drifts(Holders):
+        def setup(self):
+            self.add_agents(3, agent_class=Drift, w=0)
+            self.counts, self.grid = {"a": 0}, [[0]]
+
+    report = compare_modes(Drifts, {"seed": 1}, "vectorized", steps=3, columns=["bag"])
+    first = report["vectorized"].first_difference
+    assert first.step == 2
+    (bag,) = first.columns
+    # The examples keep each run's value after step 2, not after the last step.
+    assert bag.examples == ((0, Bag(2), Bag(12)),)
+
+
+def test_a_value_that_cannot_be_copied_is_compared_as_it_is_and_noted():
+    import threading
+
+    class Locked(am.Agent):
+        def setup(self):
+            self.lock = threading.Lock()
+
+    class Locks(am.Model):
+        def setup(self):
+            self.add_agents(2, agent_class=Locked, w=0)
+
+        def step(self):
+            self.agents.call("setup")
+
+    report = compare_modes(Locks, {"seed": 1}, "vectorized", steps=1)
+    assert any("column 'lock'" in n and "cannot be copied" in n for n in report.notes)
+
+
+def test_tables_without_object_columns_are_not_copied(monkeypatch):
+    import ambr.compare as compare
+
+    def fail(*args, **kwargs):
+        raise AssertionError("deepcopy called")
+
+    monkeypatch.setattr(compare.copy, "deepcopy", fail)
+    report = compare_modes(Boltzmann, STAGED, "vectorized", steps=2,
+                           state=lambda m: {"w": m.agents.array("wealth"), "t": m.t})
+    assert report.agree
+
+
+def test_values_from_two_runs_compare_by_value():
+    from ambr.compare import _values_equal
+
+    a, b = PlainBag(1), PlainBag(1)
+    a.self, b.self = a, b  # a cycle through the object itself
+    assert _values_equal(a, b)
+    b.items.append(2)
+    assert not _values_equal(a, b)
+    assert _values_equal({"f": pl.DataFrame({"x": [1.0]})}, {"f": pl.DataFrame({"x": [1.0]})})
+    assert not _values_equal(pl.Series([1]), pl.DataFrame({"x": [1]}))
+    assert _values_equal([np.float32("nan"), (1, [2])], [float("nan"), (1, [2])])
+    assert not _values_equal([1], (1,)) and not _values_equal(np.array([1]), [1])
+    assert _values_equal(np.array([{"k": [1]}], dtype=object), np.array([{"k": [1]}], dtype=object))
+    m1, m2 = Aging({"n": 1, "seed": 1}), Aging({"n": 1, "seed": 2})
+    assert _values_equal(m1, m2) and not _values_equal(m1, Boltzmann(dict(STAGED)))
+    m1.setup(), m2.setup()
+    first, other = m1.agents.by_id(0), m2.agents.by_id(0)
+    assert _values_equal(first, other) and not _values_equal(first, Person(m2, 7))
