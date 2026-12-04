@@ -83,6 +83,13 @@ def activate(
 
         if try_batch(agents, method):
             return
+    else:
+        from ._auto_batch import _RANDOM_ORDER, _SIMULTANEOUS_ORDER, note_unbatched
+
+        reason = _RANDOM_ORDER if mode == "random" else _SIMULTANEOUS_ORDER
+        note_unbatched(agents, method, reason)
+        if mode == "simultaneous":
+            note_unbatched(agents, "advance", reason)
     ordered = _agent_list(agents)
     if not ordered:
         return

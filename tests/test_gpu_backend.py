@@ -94,7 +94,9 @@ def test_keyed_draws_match_cpu_with_the_same_gpu_model_declaration(gpu_exports):
         result = model.run()
         assert result.info["device"] == device
         assert result.agents.equals(scalar.agents)
-        assert result.info["auto_batch"] == {"enabled": True, "batches": 4, "agent_calls": 384}
+        assert result.info["auto_batch"] == {
+            "enabled": True, "batches": 4, "agent_calls": 384, "fallbacks": [],
+        }
     assert gpu_exports == [(96,)] * 2
     monitored = Model(params).gpu().run(contract="check")
     assert monitored.agents.equals(scalar.agents)
@@ -146,7 +148,9 @@ def test_bounded_keyed_walk_batches_and_matches_every_step(gpu_exports):
         result = model.run()
         assert result.agent_vars.equals(scalar.agent_vars)
         assert result.agents.equals(scalar.agents)
-        assert result.info["auto_batch"] == {"enabled": True, "batches": 5, "agent_calls": 480}
+        assert result.info["auto_batch"] == {
+            "enabled": True, "batches": 5, "agent_calls": 480, "fallbacks": [],
+        }
 
 
 def test_bounded_keyed_walk_respects_custom_min(gpu_exports, monkeypatch):
@@ -214,7 +218,9 @@ def test_gpu_batches_ordinary_agent_methods_without_per_step_exports(dispatch, g
     gpu_model = _AgentModel(params)
     gpu = gpu_model.gpu().run()
     assert gpu.info["device"] == "gpu"
-    assert gpu.info["auto_batch"] == {"enabled": True, "batches": 6, "agent_calls": 576}
+    assert gpu.info["auto_batch"] == {
+        "enabled": True, "batches": 6, "agent_calls": 576, "fallbacks": [],
+    }
     assert gpu.agents.equals(cpu.agents)
     assert vars(gpu_model.agents.by_id(0))["age"] == 3
     # Each changed column and its assignment mask is downloaded once.

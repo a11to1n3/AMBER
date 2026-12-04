@@ -21,6 +21,20 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   value and are copied when the reference reads them. A column stored with
   another dtype or present in one table only, and an agent present in one
   table only, make the step differ. See :doc:`api/compare`.
+* ``results.info["auto_batch"]["fallbacks"]`` lists each agent method that
+  ran in the Python loop: its class, name, source file and first line, a
+  reason category (``kind``), a one-sentence reason, the line of the
+  construct that kept it out of a batch when there is one
+  (``reason_line``), and how many sweeps and agent calls it covered.
+  Recording the reasons does not change which sweeps batch.
+  ``results.save()`` and ``RunResults.load()`` keep the list.
+* On CPU, a bounded keyed random walk called through ``activate_agents()``
+  or ``agents.call()`` batches on every step. It used to batch on the first
+  step only, because it refused the writes its own batch had queued until
+  something read the agent table; it now reads queued writes as each agent
+  would, like the integer rules. Results are unchanged.
+* ``self.agents.step()`` and other agent-method calls on a population with no
+  agents call nothing, instead of failing.
 
 [0.7.0] - 2026-11-29
 --------------------
