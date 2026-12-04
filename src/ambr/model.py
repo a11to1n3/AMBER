@@ -307,6 +307,11 @@ class Model(BaseModel):
         self._auto_batch_enabled = False
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
+        # Callables that run() calls with the model once before the first step
+        # and after each completed step (used by :func:`ambr.compare.compare_modes`
+        # to read the agent table). run() reads the list once per run, not once
+        # per step.
+        self._step_observers: list = []
         # Methods that ran in the Python loop, keyed by class, method and reason.
         self._auto_batch_fallbacks = {}
         # Pre-step agent frame used by activation replay, and the order a
@@ -888,6 +893,26 @@ class Model(BaseModel):
         self._snapshot_agent_reporters()
         self.update()
         self._finalize_step_data()
+
+    def compare_modes(self, against: Any = ("vectorized",), **options: Any):
+        """Compare this model's execution modes step by step.
+
+        Builds fresh models from this model's class and parameters (this
+        instance is not run), runs the reference mode (by default ``'oop'``,
+        every agent method in Python) and each mode in ``against``, and
+        compares their agent tables after setup and after every step. See
+        :func:`ambr.compare.compare_modes` for the options and the report.
+
+        Example::
+
+            report = PopulationModel({"n": 1_000, "seed": 7}).compare_modes(
+                against=["vectorized", "gpu"], steps=20)
+            print(report)
+        """
+        if getattr(self, "_setup_done", False) or self.t:
+            raise RuntimeError("compare_modes needs a model that has not been set up or run")
+        from .compare import compare_modes
+        return compare_modes(type(self), dict(self.p), against, **options)
 
     def _record_initial_state(self) -> None:
         """Capture a ``t=0`` row of the declarative reporters (record_initial)."""
@@ -1560,6 +1585,7 @@ class Model(BaseModel):
         "_setup_done",
         "_show_progress",
         "_start_time",
+        "_step_observers",
     })
 
     def _is_replay_model_attr(self, name: str) -> bool:
@@ -3663,9 +3689,16 @@ class Model(BaseModel):
                 if self.record_initial:
                     self._record_initial_state()
 
+                observers = self._step_observers
+                if observers:
+                    for observer in observers:
+                        observer(self)
                 # Use run_step() to execute exactly one model step per loop iteration.
                 while self.t < max_steps:
                     self.run_step()
+                    if observers:
+                        for observer in observers:
+                            observer(self)
                     if self._show_progress:
                         self._print_progress(self.t, max_steps)
 

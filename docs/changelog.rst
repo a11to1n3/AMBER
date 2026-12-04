@@ -51,6 +51,18 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   ``StringDType``, a slice or getter that holds a mutable value, an enum
   member with a mutable value, attribute, or slot, and an object with attributes held below
   a plain object, also through a dataclass.
+* :func:`ambr.compare_modes` and :meth:`ambr.Model.compare_modes` check
+  automatic batching, a vectorised port or a GPU run against the Python loop.
+  They build a fresh model for every mode from one model class and
+  parameters, run the reference mode ``'oop'`` (every agent method in Python,
+  automatic batching off) and candidate modes from the same seed, and compare
+  the agent tables after setup and after every step, pairing agents by id.
+  Integer, Boolean, string and other non-float values must be equal,
+  including integers above 2**53; float columns and lists of floats accept
+  ``atol`` and ``rtol`` and report a maximum error. Object cells compare by
+  value and are copied when the reference reads them. A column stored with
+  another dtype or present in one table only, and an agent present in one
+  table only, make the step differ. See :doc:`api/compare`.
 * ``results.info["auto_batch"]["fallbacks"]`` lists each agent method that
   ran in the Python loop: its class, name, source file and first line, a
   reason category (``kind``), a one-sentence reason, the line of the
