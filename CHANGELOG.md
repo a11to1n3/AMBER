@@ -13,6 +13,11 @@
   only, because it refused the writes its own batch had queued until something
   read the agent table; it now reads queued writes as each agent would, like
   the integer rules. Results are unchanged.
+- Calling an agent method such as `self.agents.step()` on a population that
+  has no agents, because none were added (`add_agents(0, agent_class=...)`)
+  or all were removed, calls nothing and returns an empty array. It returned
+  the `step` column, so the run failed with "'Series' object is not
+  callable".
 
 ## v0.7.0 - 2026-11-29
 

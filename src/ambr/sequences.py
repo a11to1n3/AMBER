@@ -205,6 +205,13 @@ class _BaseView:
                         except (ValueError, TypeError):
                             return results
                     return _dispatch
+            elif agents is not None and callable(getattr(getattr(root, "agent_type", None), name, None)):
+                # A tracked population with no agents left (or none added):
+                # a method call reaches no agent, rather than reading the
+                # ``step`` column or failing.
+                def _dispatch_none(*args, **kwargs):
+                    return np.array([], dtype=object)
+                return _dispatch_none
         if not has_column:
             raise AttributeError(
                 f"{type(self).__name__!r} has no column {name!r}; "

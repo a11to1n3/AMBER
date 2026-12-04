@@ -3405,6 +3405,15 @@ class Model(BaseModel):
         # If an agent_class is given, create Python instances first so
         # setup() can write extra columns via record(), then merge those
         # columns into the batch-add call.
+        if (
+            agent_class is not None
+            and n == 0
+            and isinstance(self.agents, AgentList)
+            and self.agents.agent_type is None
+        ):
+            # Remember the class, so agents.step() on the empty population
+            # calls no agent instead of reading the ``step`` column.
+            self.agents.agent_type = agent_class
         if agent_class is not None and n > 0:
             agent_columns: Dict[str, Any] = dict(columns)
             extras: Dict[str, list] = {}
