@@ -26,7 +26,6 @@ import enum
 import fractions
 import functools
 import gc
-import json
 import logging
 import math
 import operator
@@ -170,25 +169,21 @@ _REPLAY_STATELESS_TYPES = _REPLAY_OPAQUE_TYPES + (
 _ENUM_MEMBER_INTERNALS = frozenset({"_name_", "__objclass__", "_sort_order_"})
 
 try:
-    # Polars data type classes (``pl.Float64``) and ``pl.Expr`` have Python
-    # metaclasses that only add class-level behaviour; an instance's state is
-    # still its ``__dict__``.
+    # Polars data type classes (``pl.Float64``) have a Python metaclass that
+    # only adds class-level behaviour; an instance's state is its ``__dict__``.
     _POLARS_DTYPE_META: Optional[type] = type(pl.Float64)
-    _POLARS_EXPR_META: Optional[type] = type(pl.Expr)
-    _POLARS_PYEXPR: Optional[type] = type(pl.col("_")._pyexpr)
-except Exception:  # pragma: no cover - a Polars without these internals
-    _POLARS_DTYPE_META = _POLARS_EXPR_META = _POLARS_PYEXPR = None
+except Exception:  # pragma: no cover - a Polars without data type classes
+    _POLARS_DTYPE_META = None
 
 # Metaclasses whose instances the snapshot treats as plain objects.
 _REPLAY_PLAIN_METACLASSES = tuple(
-    meta for meta in (type, abc.ABCMeta, _POLARS_DTYPE_META, _POLARS_EXPR_META)
-    if isinstance(meta, type)
+    meta for meta in (type, abc.ABCMeta, _POLARS_DTYPE_META) if isinstance(meta, type)
 )
 
 # The Polars classes whose instances are snapshotted field by field, like
-# dataclasses: data types, struct fields, and expressions.
+# dataclasses: data types and struct fields.
 _POLARS_RECORD_BASES = tuple(
-    cls for cls in (getattr(pl, "DataType", None), getattr(pl, "Field", None), pl.Expr)
+    cls for cls in (getattr(pl, "DataType", None), getattr(pl, "Field", None))
     if isinstance(cls, type)
 )
 
@@ -199,73 +194,6 @@ _REPLAY_GETTER_TYPES = (operator.itemgetter, operator.attrgetter)
 _NUMPY_FUNCTION_TYPE: Optional[type] = (
     type(np.sum) if type(np.sum) is not types.FunctionType else None
 )
-
-# The standard-library enum base classes. Like built-in types and AMBER's
-# own classes they are library code, not model state.
-_STDLIB_ENUM_BASES = tuple(
-    cls for cls in (
-        getattr(enum, name, None)
-        for name in ("Enum", "IntEnum", "Flag", "IntFlag", "StrEnum", "ReprEnum")
-    )
-    if isinstance(cls, type)
-)
-
-try:
-    # The C implementation of ``abc``; an ABC's registry of virtual
-    # subclasses lives in its ``_abc_impl`` object.
-    import _abc
-
-    _ABC_DATA_TYPE: Optional[type] = type(abc.ABC.__dict__["_abc_impl"])
-except Exception:  # pragma: no cover - Python's pure-Python abc fallback
-    _abc = None
-    _ABC_DATA_TYPE = None
-
-# Type flags ``register()`` copies onto a virtual subclass of a sequence or
-# mapping ABC. A restore cannot clear them.
-_TPFLAGS_SEQUENCE_OR_MAPPING = (1 << 5) | (1 << 6)
-
-
-def _replay_abc_registry_empty(cls: type) -> bool:
-    """Whether no class has been registered as a virtual subclass of ``cls``."""
-    return not _abc._get_dump(cls)[0]
-
-
-def _replay_json_has_bytes(node: Any) -> bool:
-    """Whether a serialized Polars expression holds a byte payload.
-
-    Polars serializes a Python function in an expression (``map_elements``,
-    ``map_batches``, ``fold``, ``rolling_map``) as pickled bytes, which JSON
-    shows as a list of integers. Literal values are data and are skipped.
-    """
-    stack = [node]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            for key, value in item.items():
-                if key != "Literal":
-                    stack.append(value)
-        elif isinstance(item, list):
-            if len(item) >= 6 and all(type(part) is int and 0 <= part < 256 for part in item):
-                return True
-            stack.extend(item)
-    return False
-
-
-def _replay_polars_expr_pure(value: Any) -> bool:
-    """Whether a Polars ``PyExpr`` holds no Python object.
-
-    An expression can hold a Python function or an Object literal, whose
-    state the snapshot cannot see. Polars cannot serialize an Object
-    literal, and serializes a Python function as bytes, so an expression
-    that serializes to JSON without a byte payload holds neither.
-    """
-    try:
-        expr = pl.Expr.__new__(pl.Expr)
-        expr._pyexpr = value
-        text = expr.meta.serialize(format="json")
-        return not _replay_json_has_bytes(json.loads(text))
-    except Exception:
-        return False
 
 
 def _replay_float_same(left: float, right: float) -> bool:
@@ -1366,6 +1294,11 @@ class Model(BaseModel):
                 seen = set()
                 while stack:
                     kind, payload = stack.pop()
+                    if kind == "leaf":
+                        # An enum member is referenced as a leaf.
+                        if id(payload) == oid:
+                            return self._replay_binding_label(world, key)
+                        continue
                     if kind != "node" or payload in seen:
                         continue
                     if payload == oid:
@@ -1514,8 +1447,8 @@ class Model(BaseModel):
                 elif kind == "partial":
                     if not all(map(matches, functools.partial.__reduce__(obj)[2], payload)):
                         return False
-                elif kind == "abc":
-                    if not _replay_abc_registry_empty(payload):
+                elif kind == "member":
+                    if not self._replay_member_same(self._replay_member_items(obj), payload):
                         return False
                 # Tuples, methods, descriptor wrappers, and NumPy callables
                 # cannot change; their mutable children are nodes of their own.
@@ -1639,17 +1572,14 @@ class Model(BaseModel):
 
         Built-in types such as ``int`` or ``list`` and built-in descriptors
         cannot be modified, a built-in function bound to no object or to a
-        module keeps no state of its own, and AMBER's own classes, Polars's
-        data type classes (``pl.Float64``, ``pl.List``) and the
-        standard-library enum base classes (``enum.Enum``, ``enum.IntFlag``)
-        are library code, not user state. Python functions and other classes
-        are snapshotted with their own state; modules are not supported.
+        module keeps no state of its own, and AMBER's own classes and
+        Polars's data type classes (``pl.Float64``, ``pl.List``) are library
+        code, not user state. Python functions and other classes are
+        snapshotted with their own state; modules are not supported.
         """
         if isinstance(value, type):
             flags = value.__flags__
             if not flags & _TPFLAGS_HEAPTYPE or flags & _TPFLAGS_IMMUTABLETYPE:
-                return True
-            if any(value is base for base in _STDLIB_ENUM_BASES):
                 return True
             module = value.__dict__.get("__module__")
             if not isinstance(module, str):
@@ -1792,16 +1722,13 @@ class Model(BaseModel):
         """True for an immutable value compared by value that is not a leaf.
 
         Covers ``operator.itemgetter`` and ``operator.attrgetter`` objects
-        whose arguments are leaves (compared by type and arguments), and the
-        ``PyExpr`` inside a Polars expression when it holds no Python object
-        (compared with ``meta_eq``). Their hashing and ``==`` do not compare
-        by value, so they are not accepted as set items or dict keys.
+        whose arguments are leaves, compared by type and arguments. Their
+        hashing and ``==`` do not compare by value, so they are not accepted
+        as set items or dict keys.
         """
         kind = type(value)
         if kind in _REPLAY_GETTER_TYPES:
             return all(Model._is_replay_leaf(arg) for arg in kind.__reduce__(value)[1])
-        if kind is _POLARS_PYEXPR:
-            return _replay_polars_expr_pure(value)
         return False
 
     @staticmethod
@@ -1847,6 +1774,29 @@ class Model(BaseModel):
             if not Model._is_replay_leaf(item):
                 return False
         return True
+
+    @staticmethod
+    def _replay_member_items(member: Any) -> Tuple[Tuple[str, Any], ...]:
+        """An enum member's own attributes, without the ones enum sets.
+
+        ``_value_`` is left out with the other enum internals: the member
+        must have an immutable value to be a leaf, and enum never changes it.
+        """
+        try:
+            attrs = object.__getattribute__(member, "__dict__")
+        except AttributeError:
+            return ()
+        return tuple(
+            (name, item) for name, item in attrs.items()
+            if name not in _ENUM_MEMBER_INTERNALS and name != "_value_"
+        )
+
+    def _replay_member_same(self, live: Any, recorded: Any) -> bool:
+        """Whether two lists of member attributes hold the same values."""
+        return len(live) == len(recorded) and all(
+            name == other and type(item) is type(value) and self._replay_values_equal(item, value)
+            for (name, item), (other, value) in zip(live, recorded)
+        )
 
     @staticmethod
     def _is_replay_tuple(value: Any) -> bool:
@@ -1913,21 +1863,6 @@ class Model(BaseModel):
         return root
 
     @staticmethod
-    def _replay_class_supported(cls: type) -> bool:
-        """Whether a class with a metaclass other than ``type`` is snapshotted.
-
-        An ABC (metaclass exactly ``abc.ABCMeta``) other than a sequence or
-        mapping ABC, whose virtual subclasses get type flags a restore cannot
-        clear, and an enum class (metaclass exactly ``enum.EnumMeta``). Their
-        namespaces are recorded and restored like a plain class's, with
-        ``type.__setattr__``, so the metaclass's own hooks do not run.
-        """
-        meta = type(cls)
-        if meta is abc.ABCMeta:
-            return _ABC_DATA_TYPE is not None and not cls.__flags__ & _TPFLAGS_SEQUENCE_OR_MAPPING
-        return meta is enum.EnumMeta
-
-    @staticmethod
     def _replay_callable_parts(value: Any) -> Optional[Tuple[Any, ...]]:
         """The state of a NumPy ufunc or public NumPy function, or None.
 
@@ -1970,8 +1905,7 @@ class Model(BaseModel):
         """The type of a value snapshotted field by field.
 
         ``SimpleNamespace``, dataclasses, and Polars data type instances
-        (``pl.Float64()``, ``pl.List(pl.Int64)``), struct fields, and
-        expressions (``pl.col("x") > 0``).
+        (``pl.Float64()``, ``pl.List(pl.Int64)``) and struct fields.
         """
         if kind is types.SimpleNamespace:
             return True
@@ -1982,7 +1916,7 @@ class Model(BaseModel):
     @staticmethod
     def _is_replay_value_record(kind: type) -> bool:
         """A record type whose instances are values: a frozen dataclass or a
-        Polars data type, struct field, or expression.
+        Polars data type or struct field.
 
         When every field holds a value, such a record is compared by its
         fields and not by identity. Its fields are still recorded and put
@@ -2182,8 +2116,8 @@ class Model(BaseModel):
         The snapshot covers the model's public and user-owned private
         attributes and the private attributes of every tracked agent (public
         agent attributes live in the frame), with the objects they reach.
-        Containers, dataclass instances, namespaces, Polars data types and
-        expressions, ``functools.partial`` objects, NumPy ufuncs and
+        Containers, dataclass instances, namespaces, Polars data types,
+        ``functools.partial`` objects, NumPy ufuncs and
         functions, random streams, and Polars frames are recorded as the live
         objects plus their state, so a later restore can update them in place
         and keep aliases. Immutable values are kept as they are. The model,
@@ -2208,6 +2142,12 @@ class Model(BaseModel):
         attribute, to ``reasons``. ``remembered`` holds the objects of an
         earlier snapshot ``remembered_from``, which are captured even when
         no attribute reaches them any more.
+
+        Enum members are compared by identity, but a step can set attributes
+        on one. Every member the state reaches, also inside an immutable
+        value, a dict key, a set, or an Object column of a Polars frame, gets
+        a ``"member"`` node recording its own attributes, so a restore puts
+        them back and a comparison sees them.
         """
         nodes: Dict[int, Any] = {}
         anchors = self._replay_anchors()
@@ -2258,21 +2198,42 @@ class Model(BaseModel):
                         del nodes[oid]
                 return external(child)
 
-        def capture_abc(impl: Any, owner: type) -> Tuple[str, Any]:
-            """Capture the ``_abc_impl`` of ABC ``owner``.
+        def register_members(value: Any) -> None:
+            """Record the enum members in an immutable value (see above)."""
+            kind = type(value)
+            if kind in scalar_types:
+                return
+            if isinstance(kind, enum.EnumMeta):
+                oid = id(value)
+                if oid in nodes:
+                    return
+                if not Model._is_replay_enum_leaf(value):
+                    # Reached through another member's attribute: its
+                    # mutable state cannot be put back.
+                    external(value)
+                    return
+                items = Model._replay_member_items(value)
+                nodes[oid] = ("member", value, items)
+                for _name, item in items:
+                    register_members(item)
+            elif kind is tuple or kind is frozenset:
+                for item in value:
+                    register_members(item)
+            elif kind is slice:
+                register_members(value.start)
+                register_members(value.stop)
+                register_members(value.step)
+            elif kind in _REPLAY_GETTER_TYPES:
+                for item in kind.__reduce__(value)[1]:
+                    register_members(item)
 
-            Its registry of virtual subclasses is the state a step can
-            change (with ``register()``); the rest is caches. While the
-            registry is empty a restore can empty it again without running
-            user code, so only then is the object recorded.
-            """
-            oid = id(impl)
-            if oid in nodes:
-                return ("node", oid)
-            if not _replay_abc_registry_empty(owner):
-                return external(impl)
-            nodes[oid] = ("abc", impl, owner)
-            return ("node", oid)
+        def register_frame_members(table: Any) -> None:
+            columns = [table] if isinstance(table, pl.Series) else table.get_columns()
+            for column in columns:
+                if column.dtype == pl.Object:
+                    for item in column.to_list():
+                        if item is not None and is_leaf(item):
+                            register_members(item)
 
         def capture(value: Any, opaque: bool = False) -> Tuple[str, Any]:
             kind = type(value)
@@ -2280,7 +2241,8 @@ class Model(BaseModel):
                 return ("leaf", value)
             oid = id(value)
             if oid in nodes:
-                return ("node", oid)
+                # An enum member is a leaf; its node records its attributes.
+                return ("leaf", value) if nodes[oid][0] == "member" else ("node", oid)
             if oid in anchors:
                 return ("anchor", value)
             # Containers are matched by exact type: a subclass can hold state
@@ -2300,6 +2262,8 @@ class Model(BaseModel):
                 for key, item in value.items():
                     if not is_leaf(key):
                         raise _ReplayUnsupported("a dict key that is not an immutable value")
+                    if type(key) not in scalar_types:
+                        register_members(key)
                     pairs.append((key, capture(item, opaque)))
                 factory = None
                 if kind is defaultdict:
@@ -2314,7 +2278,12 @@ class Model(BaseModel):
                 if not all(is_leaf(item) for item in value):
                     raise _ReplayUnsupported("a set with an item that is not an immutable value")
                 nodes[oid] = ("set", value, frozenset(value))
-            elif is_leaf(value) or is_code(value) or is_value(value):
+                for item in value:
+                    register_members(item)
+            elif is_leaf(value) or is_value(value):
+                register_members(value)
+                return ("leaf", value)
+            elif is_code(value):
                 return ("leaf", value)
             elif Model._is_replay_tuple(value):
                 nodes[oid] = ("tuple", value, ())
@@ -2397,24 +2366,18 @@ class Model(BaseModel):
                 nodes[oid] = ("callable", value, tuple(capture(part, opaque) for part in parts))
             elif isinstance(value, type):
                 # A class's own state: its namespace, bases, and names. Only
-                # plain classes, ABCs, and enum classes: another metaclass can
-                # keep state elsewhere or intercept the restore, so such a
-                # class is kept by identity.
-                meta = type(value)
-                if meta is not type and not Model._replay_class_supported(value):
+                # plain classes: a metaclass can keep state elsewhere or
+                # intercept the restore, so such a class is kept by identity.
+                if type(value) is not type:
                     if not opaque:
                         note(value, "identity")
                     return external(value)
                 nodes[oid] = ("class", value, ((), ("leaf", ()), "", ""))
-                namespace = []
-                for name, item in list(value.__dict__.items()):
-                    if name == "_abc_impl" and meta is abc.ABCMeta and type(item) is _ABC_DATA_TYPE:
-                        namespace.append((name, capture_abc(item, value)))
-                    else:
-                        namespace.append((name, capture(item, opaque)))
+                namespace = tuple(
+                    (name, capture(item, opaque)) for name, item in list(value.__dict__.items())
+                )
                 nodes[oid] = ("class", value, (
-                    tuple(namespace), capture(value.__bases__, opaque),
-                    value.__name__, value.__qualname__,
+                    namespace, capture(value.__bases__, opaque), value.__name__, value.__qualname__
                 ))
             elif isinstance(value, types.ModuleType):
                 raise _ReplayUnsupported("a module")
@@ -2432,6 +2395,7 @@ class Model(BaseModel):
                             note(value, "identity")
                         return external(value)
                     nodes[oid] = ("frame", value, value.clone())
+                    register_frame_members(value)
                 else:
                     items = (
                         None if issubclass(kind, _REPLAY_OPAQUE_TYPES)
@@ -2442,8 +2406,8 @@ class Model(BaseModel):
                             note(value, "identity")
                         return external(value)
                     if Model._is_replay_record(kind):
-                        # Dataclasses, namespaces, and Polars data types and
-                        # expressions are values: their fields are
+                        # Dataclasses, namespaces, and Polars data types are
+                        # values: their fields are
                         # snapshotted like the fields of any container, also
                         # below a plain object, where objects other than
                         # containers and records stay kept by identity.
@@ -2703,12 +2667,19 @@ class Model(BaseModel):
                     current = functools.partial.__reduce__(obj)[2]
                     if any(a is not b for a, b in zip(current, state)):
                         functools.partial.__setstate__(obj, state)
-                elif kind == "abc":
-                    # Only an ABC whose registry was empty is recorded, so
-                    # emptying it again needs no register() call.
-                    if not _replay_abc_registry_empty(payload):
-                        _abc._reset_registry(payload)
-                        _abc._reset_caches(payload)
+                elif kind == "member":
+                    # Put back the member's own attributes after enum's
+                    # internal ones, in their recorded order.
+                    live = self._replay_member_items(obj)
+                    if len(live) != len(payload) or any(
+                        name != other or item is not value
+                        for (name, item), (other, value) in zip(live, payload)
+                    ):
+                        attrs = object.__getattribute__(obj, "__dict__")
+                        for name, _item in live:
+                            dict.__delitem__(attrs, name)
+                        for name, value in payload:
+                            dict.__setitem__(attrs, name, value)
                 elif kind not in ("tuple", "method", "wrapper", "callable"):
                     ok = False
                     fail(oid)
@@ -2779,10 +2750,9 @@ class Model(BaseModel):
         never a change. Enum members and classes compare by identity, and the
         immutable standard-library values by an exact key, so no user
         ``__eq__`` runs. Slices compare by their parts, NumPy data types with
-        NumPy's ``==``, ``itemgetter`` and ``attrgetter`` objects by their
-        arguments, and Polars expressions with ``meta_eq`` (their ``==``
-        builds another expression). CuPy arrays compare by value on the host,
-        and a CuPy array differs from any value that is not one.
+        NumPy's ``==``, and ``itemgetter`` and ``attrgetter`` objects by their
+        arguments. CuPy arrays compare by value on the host, and a CuPy array
+        differs from any value that is not one.
         """
         if _is_cupy_array(left) or _is_cupy_array(right):
             if not (_is_cupy_array(left) and _is_cupy_array(right)):
@@ -2838,9 +2808,6 @@ class Model(BaseModel):
             return self._replay_values_equal(
                 kind.__reduce__(left)[1], kind.__reduce__(right)[1]
             )
-        if kind is _POLARS_PYEXPR:
-            # A Polars expression's == builds another expression.
-            return bool(left.meta_eq(right))
         if isinstance(left, type):
             return left is right
         compared = left == right
@@ -2975,9 +2942,8 @@ class Model(BaseModel):
             )
         if kind == "frame":
             return _replay_frames_same(left_node[2], right_node[2])
-        if kind == "abc":
-            # Recorded only while the registry is empty.
-            return True
+        if kind == "member":
+            return self._replay_member_same(left_node[2], right_node[2])
         if kind == "callable" and left_node[1] is not right_node[1]:
             # A NumPy ufunc or function is one object; another one differs.
             return False
