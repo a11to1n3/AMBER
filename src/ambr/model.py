@@ -273,8 +273,9 @@ class Model(BaseModel):
         self._auto_batch_enabled = False
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
-        # Callables run with the model after each completed step (used by
-        # :func:`ambr.compare.compare_modes` to read the agent table).
+        # Callables that run() calls with the model after each completed step
+        # (used by :func:`ambr.compare.compare_modes` to read the agent table).
+        # run() reads the list once per run, not once per step.
         self._step_observers: list = []
         # Pre-step agent frame used by activation replay, and the order a
         # replay asks stage_agents / activate to follow.
@@ -855,8 +856,6 @@ class Model(BaseModel):
         self._snapshot_agent_reporters()
         self.update()
         self._finalize_step_data()
-        for observer in self._step_observers:
-            observer(self)
 
     def compare_modes(self, against: Any = ("vectorized",), **options: Any):
         """Compare this model's execution modes step by step.
@@ -1509,6 +1508,7 @@ class Model(BaseModel):
         "_setup_done",
         "_show_progress",
         "_start_time",
+        "_step_observers",
     })
 
     def _is_replay_model_attr(self, name: str) -> bool:
@@ -3246,9 +3246,13 @@ class Model(BaseModel):
                 if self.record_initial:
                     self._record_initial_state()
 
+                observers = self._step_observers
                 # Use run_step() to execute exactly one model step per loop iteration.
                 while self.t < max_steps:
                     self.run_step()
+                    if observers:
+                        for observer in observers:
+                            observer(self)
                     if self._show_progress:
                         self._print_progress(self.t, max_steps)
 

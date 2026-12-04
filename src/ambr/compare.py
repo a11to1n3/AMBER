@@ -275,8 +275,31 @@ def _sorted(values) -> Tuple[Any, ...]:
         return tuple(sorted(values, key=str))
 
 
-def _snapshot(model, columns, state, mode: str) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
+def _read_agents(model) -> pl.DataFrame:
+    """Read the agent table as a step observer, without exposing it to the model.
+
+    ``_agents_frame`` flushes pending writes and copies changed GPU columns to
+    the host, as any read does. It also records the returned frame as exposed
+    to user code, so that later operations check it for in-place edits; the
+    observer does not edit it, so that record is put back and the observed run
+    continues as an unobserved one would.
+    """
+    execution = model._execution
+    exposed = execution.exposed_frame if execution is not None else None
+    state = model.__dict__
+    exposed_id = state.get("_exposed_agents_frame_id")
     frame = model._agents_frame()
+    if execution is not None:
+        execution.exposed_frame = exposed
+    if exposed_id is None:
+        state.pop("_exposed_agents_frame_id", None)
+    else:
+        state["_exposed_agents_frame_id"] = exposed_id
+    return frame
+
+
+def _snapshot(model, columns, state, mode: str) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
+    frame = _read_agents(model)
     if columns is not None:
         absent = [c for c in columns if c not in frame.columns]
         if absent:
@@ -302,12 +325,15 @@ def _run(factory: Callable[[], Any], cfg: Dict[str, Any], steps: int, contract: 
         raise RuntimeError(
             "This model approves an optimised GPU loop, which does not expose per-step state. "
             "Compare the general GPU path, which runs when no approval is given.")
-    model._step_observers.append(on_step)
     if cfg["device"] == "gpu":
         model.gpu(mode=cfg["mode"])
     else:
         model.cpu(mode=cfg["mode"])
-    results = model.run(steps=steps, contract=contract, auto_batch=cfg["auto_batch"])
+    model._step_observers.append(on_step)
+    try:
+        results = model.run(steps=steps, contract=contract, auto_batch=cfg["auto_batch"])
+    finally:
+        model._step_observers.remove(on_step)
     return model, results
 
 

@@ -121,6 +121,36 @@ class Aging(am.Model):
         self.agents.step()
 
 
+class Earner(am.Agent):
+    def step(self):
+        if self.draw("earn") < 0.25:
+            self.wealth += 1
+
+
+class Earnings(am.Model):
+    """A sweep the contract monitor can certify under ``contract='check'``."""
+
+    def setup(self):
+        self.add_agents(int(self.p.n), agent_class=Earner, wealth=1)
+
+    def step(self):
+        self.agents.step()
+
+
+def _state_with_module():
+    import math  # a closure cell holding a module, which a replay snapshot cannot represent
+
+    def state(model):
+        return {"t": np.array([math.floor(model.t)])}
+
+    return state
+
+
+def _verdicts(certificates):
+    return [(c.conditional_guarantee, c.certification_reason, [v.kind for v in c.violations])
+            for c in certificates]
+
+
 STAGED = {"n": 120, "seed": 3, "staged": True}
 LIVE = {"n": 120, "seed": 3, "staged": False}
 
@@ -190,6 +220,10 @@ def test_automatic_batching_is_compared_with_the_python_loop(monkeypatch):
     assert report.agree
     assert report.results["vectorized"].info["auto_batch"]["batches"] > 0
     assert report.results["oop"].info["auto_batch"]["batches"] == 0
+    # Reading the table after every step leaves the batched run as it was.
+    plain = Aging({"n": 200, "seed": 1}).cpu(mode="vectorized").run(steps=3)
+    assert report.results["vectorized"].info["auto_batch"] == plain.info["auto_batch"]
+    assert report.results["vectorized"].agents.equals(plain.agents)
 
 
 def test_agent_sets_and_extra_state_are_compared():
@@ -319,3 +353,49 @@ def test_comparison_helpers_cover_other_dtypes():
     gpu = {"device": "gpu", "mode": "vectorized", "auto_batch": True}
     with pytest.raises(RuntimeError, match="optimised GPU loop"):
         _run(approved, gpu, 1, "off", lambda m: None)
+
+
+@pytest.fixture
+def untraced(monkeypatch):
+    # CI runs the suite under coverage, whose tracer withholds certificates and
+    # switches automatic batching off; test the path a model takes without one.
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
+
+
+def test_step_observers_leave_contract_certificates_unchanged(untraced):
+    def run(observe):
+        model = Earnings({"n": 80, "seed": 7})
+        calls = []
+        if observe:
+            state = _state_with_module()
+            model._step_observers.append(lambda m: calls.append(state(m)))
+        results = model.cpu(mode="oop").run(steps=3, contract="check", auto_batch=False)
+        return _verdicts(results["contract"]), len(calls)
+
+    plain, _ = run(False)
+    observed, calls = run(True)
+    assert plain[0][0] == "established"
+    assert observed == plain and calls == 3
+
+
+def test_check_reports_the_certificates_of_a_plain_reference_run(untraced):
+    params = {"n": 80, "seed": 7}  # automatic batching needs at least 64 agents
+    report = compare_modes(Earnings, params, "vectorized", steps=3, check=True,
+                           state=_state_with_module())
+    plain = Earnings(dict(params)).cpu(mode="oop").run(steps=3, contract="check", auto_batch=False)
+    assert _verdicts(report.certificates) == _verdicts(plain["contract"])
+    assert report.certificates[0].conditional_guarantee == "established"
+    assert report.agree and report.results["vectorized"].info["auto_batch"]["batches"] == 3
+
+
+@pytest.mark.skipif(not GPU_AVAILABLE, reason="needs CuPy and a CUDA device")
+def test_reading_a_gpu_run_after_each_step_leaves_it_unchanged(untraced):
+    params = {"n": 200, "seed": 1}
+    report = compare_modes(Aging, params, "gpu", steps=3)
+    assert report.agree, report.describe()
+    plain = Aging(dict(params)).gpu().run(steps=3)
+    observed = report.results["gpu"]
+    assert observed.info["auto_batch"] == plain.info["auto_batch"]
+    assert observed.info["auto_batch"]["batches"] == 3
+    assert observed.agents.equals(plain.agents)
