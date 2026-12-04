@@ -73,4 +73,18 @@ Plus:
 * Importing AMBER does not alter Matplotlib configuration.
 * Intentional model/optimizer failures remain visible and diagnosable.
 
+conda-forge recipe
+------------------
+
+``packaging/conda-forge/recipe.yaml`` is the conda-forge recipe for the
+package ``ambr`` (``noarch: python``). It builds from the PyPI sdist, so its
+``version`` and ``sha256`` change after each PyPI release. It installs on
+the Python versions conda-forge supports from its ``python_min`` upward.
+``tests/test_package_metadata.py`` checks that its run requirements match
+``project.dependencies``. To build, test and lint it locally::
+
+   rattler-build build --recipe packaging/conda-forge/recipe.yaml \
+       -c conda-forge --variant python_min=3.11
+   conda-smithy recipe-lint --conda-forge packaging
+
 See also :doc:`contributing` and ``SECURITY.md``.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Package metadata, the citation file, the README and the documentation name
+  the project AMBER ABM, to set it apart from the Amber molecular dynamics
+  package. The PyPI name and the import name stay `ambr`.
+- A conda-forge recipe for `ambr` is in `packaging/conda-forge/recipe.yaml`.
+
 ## v0.7.1 - 2026-12-04
 
 - Swapped-order replay under `contract="check"` treats more model and

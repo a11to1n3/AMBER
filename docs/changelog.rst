@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* Package metadata, the citation file, the README and the documentation name
+  the project AMBER ABM, to set it apart from the Amber molecular dynamics
+  package. The PyPI name and the import name stay ``ambr``.
+* A conda-forge recipe for ``ambr`` is in ``packaging/conda-forge/recipe.yaml``.
+
 [0.7.1] - 2026-12-04
 --------------------
 

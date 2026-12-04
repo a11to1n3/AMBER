@@ -93,3 +93,35 @@ def test_local_only_paths_are_excluded_from_release_surface():
     assert "prune paper" in manifest
     assert "prune tests" in manifest
     assert "exclude paper.zip" in manifest
+
+
+def test_conda_forge_recipe_matches_project_dependencies():
+    """The conda-forge recipe requires what ``project.dependencies`` requires."""
+    import re
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    recipe = (ROOT / "packaging" / "conda-forge" / "recipe.yaml").read_text(encoding="utf-8")
+
+    block = re.search(r"^dependencies = \[(.*?)^\]", pyproject, re.M | re.S)
+    assert block
+    declared = {
+        re.sub(r"\s+", " ", re.sub(r"(>=|==|<)", r" \1", item)).strip()
+        for item in re.findall(r'^\s*"([^"]+)"', block.group(1), re.M)
+    }
+    run = re.search(r"^  run:\n((?:    - .*\n)+)", recipe, re.M)
+    assert run
+    required = {line.strip()[2:] for line in run.group(1).splitlines()}
+    assert required - {"python >=${{ python_min }}"} == declared
+    assert "noarch: python" in recipe
+    assert "license: BSD-3-Clause" in recipe
+
+
+def test_project_is_named_amber_abm_in_package_metadata():
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    recipe = (ROOT / "packaging" / "conda-forge" / "recipe.yaml").read_text(encoding="utf-8")
+
+    assert 'description = "AMBER ABM: ' in pyproject
+    assert 'title: "AMBER ABM: ' in citation
+    assert 'summary: "AMBER ABM: ' in recipe
+    assert 'name = "ambr"' in pyproject
