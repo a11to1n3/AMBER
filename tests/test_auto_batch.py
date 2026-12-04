@@ -1,7 +1,9 @@
+import functools
 import inspect
 import json
 import math
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -570,3 +572,154 @@ def test_fallbacks_survive_json_and_results_save(tmp_path):
     assert json.loads(json.dumps(fallbacks)) == fallbacks
     loaded = RunResults.load(result.save(tmp_path / "run"))
     assert loaded.info["auto_batch"] == result.info["auto_batch"]
+
+
+# --- Review fixes: speed, long methods, and version-independent reasons -----
+
+
+def _generated(name, body_lines, filename="generated_rules.py"):
+    namespace = {}
+    source = f"def {name}(self):\n" + "".join(f"    {line}\n" for line in body_lines)
+    exec(compile(source, filename, "exec"), namespace)
+    return namespace[name]
+
+
+def test_long_method_is_explained_in_linear_time():
+    method = _generated("long_rule", ["self.f0 += 1"] * 3000)
+    explain_method.cache_clear()
+    started = time.perf_counter()
+    reason = explain_method(method.__code__)
+    elapsed = time.perf_counter() - started
+    assert "updates f0 more than once" in reason.text and reason.line == 3
+    assert elapsed < 3.0
+
+
+def test_many_fields_keep_the_receiver_past_extended_arguments():
+    # 300 names need EXTENDED_ARG on every supported Python version.
+    method = _generated("many_fields", [f"self.f{i} += 1" for i in range(300)])
+    reason = explain_method(method.__code__)
+    assert reason.kind == "unsupported_operation"
+    assert "more than four fields" in reason.text
+    assert reason.line == method.__code__.co_firstlineno + 5
+
+
+def helper():
+    return 1
+
+
+class MoreShapes(Counter):
+    """More shapes; ``# offending`` marks the reported line."""
+
+    def super_call(self):
+        super().step()  # offending
+
+    def is_none(self):
+        if self.age is None:  # offending
+            self.age += 1
+
+    def two_cases(self):
+        match self.age:
+            case 1:  # offending
+                self.age += 1
+            case 2:
+                self.age -= 1
+
+    def class_case(self):
+        match self.age:
+            case int():  # offending
+                self.age += 1
+
+    def module_helper(self):
+        self.age += helper()  # offending
+
+    def model_counts(self):
+        self.model.counts[self.age] += 1  # offending
+
+    def model_grid(self):
+        self.model.grid[0] = 1  # offending
+
+    def own_container(self):
+        self.items[0] = 1  # offending
+
+    def nothing(self):
+        pass  # offending
+
+    def own_reduction(self):
+        self.scatter_add(age=1)  # offending
+
+
+@pytest.mark.parametrize("name, kind, words", [
+    ("super_call", "unsupported_operation", "super()"),
+    ("is_none", "unsupported_operation", "identity"),
+    ("two_cases", "unsupported_operation", "match statement"),
+    ("class_case", "unsupported_operation", "match statement"),
+    ("module_helper", "unsupported_operation", "calls helper()"),
+    ("model_counts", "write_outside_agent", "self.model.counts"),
+    ("model_grid", "write_outside_agent", "self.model.grid"),
+    ("own_container", "unsupported_operation", "self.items"),
+    ("nothing", "unsupported_operation", "updates no fields"),
+    ("own_reduction", "unsupported_operation", "calls self.scatter_add()"),
+])
+def test_reasons_agree_across_python_versions(name, kind, words):
+    method = getattr(MoreShapes, name)
+    reason = explain_method(method.__code__)
+    assert (reason.kind, reason.line) == (kind, _marked_line(method))
+    assert words in reason.text
+
+
+def test_too_long_method_points_at_the_first_line_past_the_limit():
+    walk = 'self.x{i} = max(0.0, min(1.0, self.x{i} + (self.draw("x{i}") * 2.0 - 1.0)))'
+    method = _generated("ten_walks", [walk.format(i=i) for i in range(10)])
+    reason = explain_method(method.__code__)
+    first = method.__code__.co_firstlineno
+    assert "longer than the batched forms allow" in reason.text
+    assert first + 1 < reason.line <= first + 10
+
+
+class Dynamic(Counter):
+    def __getattr__(self, name):  # offending
+        if name == "dynamic":
+            return lambda: None
+        return super().__getattr__(name)
+
+
+def _decorate(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        return function(*args, **kwargs)
+    return wrapper
+
+
+class Decorated(Counter):
+    @_decorate
+    def wrapped(self):
+        self.age += 1
+
+
+def test_dynamic_and_decorated_methods_are_reported_where_they_are_defined():
+    class DynamicModel(Counters):
+        def setup(self):
+            self.agents = am.AgentList(self, self.p.n, Dynamic)
+
+        def step(self):
+            self.agents.call("dynamic")
+
+    class DecoratedModel(Counters):
+        def setup(self):
+            self.agents = am.AgentList(self, self.p.n, Decorated)
+
+        def step(self):
+            self.agents.wrapped()
+
+    entry = _fallback(DynamicModel({"n": N, "steps": 1}).run())
+    assert (entry["class"], entry["method"], entry["kind"]) == ("Dynamic", "dynamic", "custom_attribute_access")
+    assert "__getattr__" in entry["reason"]
+    assert (entry["file"], entry["line"]) == (__file__, _marked_line(Dynamic.__getattr__))
+
+    result = DecoratedModel({"n": N, "steps": 1}).run()
+    entry = _fallback(result)
+    wrapped = Decorated.wrapped.__wrapped__
+    assert (entry["file"], entry["line"]) == (__file__, wrapped.__code__.co_firstlineno)
+    assert entry["kind"] == "unsupported_operation" and "_decorate" in entry["reason"]
+    assert entry["reason_line"] == wrapped.__code__.co_firstlineno
+    assert result.agents["age"].to_list() == list(range(1, N + 1))

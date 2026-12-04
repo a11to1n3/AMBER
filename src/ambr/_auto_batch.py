@@ -1,7 +1,7 @@
 """Batch a small, verified subset of ordinary Python agent methods."""
 
 import dis
-from functools import lru_cache
+from functools import lru_cache, partialmethod
 from inspect import CO_ASYNC_GENERATOR, CO_COROUTINE, CO_GENERATOR, CO_VARARGS, CO_VARKEYWORDS
 from inspect import getattr_static
 from itertools import islice, takewhile
@@ -150,6 +150,11 @@ _PENDING_OR_BORROWED = _Reason(
     "column_data",
     "A field of the random walk has pending writes or is borrowed from earlier in the step.",
 )
+_DYNAMIC_METHOD = _Reason(
+    "custom_attribute_access",
+    "The agent class provides the method through __getattr__. Batched methods are plain "
+    "functions defined in the class.",
+)
 _BORROWED = _Reason(
     "column_data", "A batched field is borrowed with agents.borrow() in this step.",
 )
@@ -198,6 +203,60 @@ def _method_reason(code):
     from ._auto_batch_reasons import explain_method
 
     return explain_method(code)
+
+
+def _wrapped(function):
+    """The innermost function behind ``functools.wraps`` wrappers, or ``None``."""
+    inner = None
+    seen = {id(function)}
+    while type(function) is FunctionType:
+        function = function.__dict__.get("__wrapped__")
+        if type(function) is not FunctionType or id(function) in seen:
+            break
+        seen.add(id(function))
+        inner = function
+    return inner
+
+
+@lru_cache(maxsize=256)
+def _decorated(wrapper):
+    """Name the decorator whose wrapper replaced a method.
+
+    ``functools.wraps`` copies the method's ``__qualname__`` onto the wrapper,
+    so the name comes from the wrapper's code (Python 3.11+) or from the
+    decorator line above the method (Python 3.10).
+    """
+    inner = _wrapped(wrapper)
+    line = inner.__code__.co_firstlineno if inner is not None else None
+    qualname = getattr(wrapper.__code__, "co_qualname", None)
+    if qualname is not None:
+        decorator = qualname.split(".<locals>.")[0]
+    else:
+        import linecache
+
+        text = linecache.getline(inner.__code__.co_filename, line).strip() if line else ""
+        decorator = text[1:].split("(")[0].strip() if text.startswith("@") else ""
+    return _Reason(
+        "unsupported_operation",
+        f"The decorator {decorator or wrapper.__code__.co_name} wraps the method, so each call "
+        "runs through its wrapper. Batched methods are plain functions without decorators.",
+        line,
+    )
+
+
+def _source_function(method):
+    """The function whose source defines a class attribute, without calling user code."""
+    if isinstance(method, (staticmethod, classmethod)):
+        method = method.__func__
+    elif isinstance(method, property):
+        method = method.fget
+    elif isinstance(method, partialmethod):
+        method = method.func
+    if type(method) is not FunctionType:
+        return None
+    return _wrapped(method) or method
+
+
 
 
 class _Condition(NamedTuple):
@@ -690,6 +749,8 @@ def _checked_sweep_method(agents, method_name):
         return None, _AGENT_ACCESS
     method = getattr_static(cls, method_name, None)
     if type(method) is not FunctionType:
+        if method is None and getattr_static(cls, "__getattr__", None) is not Agent.__getattr__:
+            return None, _DYNAMIC_METHOD
         return None, _NOT_FUNCTION
     return (state, cls, method), None
 
@@ -854,6 +915,8 @@ def _batch(agents, method_name):
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
     if plan is None and not clipped_plan:
+        if _wrapped(method) is not None:
+            return 0, _decorated(method)
         return 0, _method_reason(method.__code__)
     fields = _plan_fields(plan) if plan is not None else {update.field for update in clipped_plan}
     for field in fields:
@@ -966,10 +1029,16 @@ def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
         cls = type(agent)
         method = getattr_static(cls, method_name, None)
         if method is None:
-            return
-        if isinstance(method, (staticmethod, classmethod)):
-            method = method.__func__
-        code = method.__code__ if type(method) is FunctionType else None
+            # A method from the instance or from __getattr__ still runs in the loop.
+            method = object.__getattribute__(agent, "__dict__").get(method_name)
+            if not callable(method):
+                method = None
+            if method is None and reason is _DYNAMIC_METHOD:
+                method = getattr_static(cls, "__getattr__", None)
+            if method is None:
+                return
+        function = _source_function(method)
+        code = function.__code__ if function is not None else None
         key = (cls.__module__, cls.__qualname__, method_name, reason)
         entry = fallbacks.get(key)
         if entry is None:

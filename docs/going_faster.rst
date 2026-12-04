@@ -91,18 +91,21 @@ over 1,000 agents:
                only update the agent's own fields.",
     'reason_line': 18, 'sweeps': 3, 'agent_calls': 3000}
 
-``line`` is the first line of the method. ``reason_line`` is the line that
+``line`` is the first line of the method (of the decorated function when a
+decorator wraps it). ``reason_line`` is the line that
 kept it out of a batch, or ``None`` when the cause lies outside the method,
 such as the activation order. ``sweeps`` and ``agent_calls`` count the
 sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 
 * ``write_outside_agent``: the method sets a field of another agent, of the
-  model, or a global variable.
+  model, or a global variable, or assigns an item of a container held by the
+  model, such as ``self.model.counts[k] += 1``.
 * ``shared_random``: the method draws from a stream shared by all agents, such
   as ``self.model.random``; use keyed draws instead.
 * ``unsupported_operation``: the method contains a construct that no batched
-  form has, such as a function call, a loop, a local variable, an ``else``
-  branch, a float constant, or parameters besides ``self``.
+  form has, such as a function call, a loop, a ``match`` statement, a local
+  variable, an ``else`` branch, a float constant, or parameters besides
+  ``self``, or a decorator wraps it.
 * ``too_few_agents``: the sweep covers fewer than 64 agents.
 * ``activation_order``: random or simultaneous activation.
 * ``call_arguments``: the call passes arguments to the method.
@@ -111,8 +114,9 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``contract_check``: ``run(contract=...)`` records every call.
 * ``debugger``: a debugger, tracer, profiler or coverage tool is active.
 * ``custom_attribute_access``: the agent or model class changes attribute
-  access, an agent replaces the method, or the class itself defines an
-  updated field, for example as a class attribute.
+  access, the class provides the method through ``__getattr__``, an agent
+  replaces the method, or the class itself defines an updated field, for
+  example as a class attribute.
 * ``mixed_classes``: the sweep contains agents of more than one class.
 * ``agent_table``: the agent list and the agent table rows differ, for
   example after sorting the list.
