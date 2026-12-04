@@ -723,3 +723,34 @@ def test_dynamic_and_decorated_methods_are_reported_where_they_are_defined():
     assert entry["kind"] == "unsupported_operation" and "_decorate" in entry["reason"]
     assert entry["reason_line"] == wrapped.__code__.co_firstlineno
     assert result.agents["age"].to_list() == list(range(1, N + 1))
+
+
+class Walker(am.Agent):
+    def setup(self):
+        self.x = 50.0
+
+    def step(self):
+        self.x = max(0.0, min(100.0, self.x + (self.draw("x") * 2.0 - 1.0)))
+
+
+class Walk(am.Model):
+    def setup(self):
+        self.add_agents(N, agent_class=Walker)
+
+    def step(self):
+        if self.p.how == "activate":
+            self.activate_agents()
+        elif self.p.how == "call":
+            self.agents.call("step")
+        else:
+            self.agents.step()
+
+
+@pytest.mark.parametrize("how", ["activate", "call", "broadcast"])
+def test_bounded_walk_batches_every_step_without_a_host_read(how):
+    params = {"steps": 5, "seed": 3, "how": how}
+    result = Walk(params).run()
+    reference = Walk(params).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == 5
+    assert result.info["auto_batch"]["fallbacks"] == []
+    assert result.agents.equals(reference.agents)

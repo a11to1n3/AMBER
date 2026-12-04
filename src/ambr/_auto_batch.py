@@ -146,9 +146,13 @@ _STALE_POSITIONS = _Reason(
 _DEVICE_ROWS = _Reason(
     "agent_table", "The GPU run does not hold these agents' rows on the device with unchanged IDs.",
 )
-_PENDING_OR_BORROWED = _Reason(
+_WALK_BORROWED = _Reason(
+    "column_data", "A field of the random walk is borrowed with agents.borrow() in this step.",
+)
+_WALK_NOT_ON_DEVICE = _Reason(
     "column_data",
-    "A field of the random walk has pending writes or is borrowed from earlier in the step.",
+    "A field of the random walk has agent writes that are not yet on the GPU, for example "
+    "from a method that ran in the Python loop.",
 )
 _DYNAMIC_METHOD = _Reason(
     "custom_attribute_access",
@@ -175,6 +179,14 @@ def _not_int64(field):
 def _not_float64(field):
     return _Reason(
         "column_data", f"The field {field} is not a non-null Float64 column, which the random walk needs.",
+    )
+
+
+def _pending_not_float(field):
+    return _Reason(
+        "column_data",
+        f"The field {field} has a pending write in this step that is not a float, which the "
+        "random walk needs.",
     )
 
 
@@ -257,6 +269,27 @@ def _source_function(method):
     return _wrapped(method) or method
 
 
+def _float_column(frame, pending, ids, field):
+    """A Float64 column as each agent would read it, including pending writes.
+
+    Return the values, or ``None`` and the reason they cannot be batched.
+    """
+    if field not in frame.columns:
+        return None, _not_float64(field)
+    column = frame[field]
+    if column.dtype != pl.Float64 or column.null_count():
+        return None, _not_float64(field)
+    buffered = pending.get(field)
+    if not buffered:
+        return column.to_numpy(), None
+    values = column.to_numpy().copy()
+    positions = {aid: position for position, aid in enumerate(ids)}
+    for aid, value in buffered.items():
+        position = positions.get(aid)
+        if position is None or type(value) is not float:
+            return None, _pending_not_float(field)
+        values[position] = value
+    return values, None
 
 
 class _Condition(NamedTuple):
@@ -837,15 +870,24 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
     pending = state["_pending_writes"]
     device = execution.config.device == "gpu"
     fields = {update.field for update in plan}
-    if fields & pending.keys() or fields & execution.borrowed_columns:
-        return _PENDING_OR_BORROWED
+    if fields & execution.borrowed_columns:
+        return _WALK_BORROWED
+    # On CPU, read pending writes as each agent would, like the integer rules do;
+    # the walk's own writes from the previous step are pending until a host read.
+    if device and fields & pending.keys():
+        return _WALK_NOT_ON_DEVICE
     if device and (not execution.tracked_agents or "id" in execution.dirty_columns):
         return _DEVICE_ROWS
     columns = {}
     for field in fields:
-        if field not in frame.columns or frame[field].dtype != pl.Float64 or frame[field].null_count():
-            return _not_float64(field)
-        array = execution.device_columns.get(field) if device else frame[field].to_numpy()
+        if device:
+            if field not in frame.columns or frame[field].dtype != pl.Float64 or frame[field].null_count():
+                return _not_float64(field)
+            array = execution.device_columns.get(field)
+        else:
+            array, reason = _float_column(frame, pending, ids, field)
+            if reason is not None:
+                return reason
         if array is None or array.dtype != np.float64:
             return _not_float64(field)
         columns[field] = array

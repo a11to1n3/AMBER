@@ -16,6 +16,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   (``reason_line``), and how many sweeps and agent calls it covered.
   Recording the reasons does not change which sweeps batch.
   ``results.save()`` and ``RunResults.load()`` keep the list.
+* On CPU, a bounded keyed random walk called through ``activate_agents()``
+  or ``agents.call()`` batches on every step. It used to batch on the first
+  step only, because it refused the writes its own batch had queued until
+  something read the agent table; it now reads queued writes as each agent
+  would, like the integer rules. Results are unchanged.
 
 [0.7.0] - 2026-11-29
 --------------------
