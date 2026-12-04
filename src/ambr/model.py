@@ -273,6 +273,8 @@ class Model(BaseModel):
         self._auto_batch_enabled = False
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
+        # Methods that ran in the Python loop, keyed by class, method and reason.
+        self._auto_batch_fallbacks = {}
         # Pre-step agent frame used by activation replay, and the order a
         # replay asks stage_agents / activate to follow.
         self._pre_step_state = None
@@ -1486,6 +1488,7 @@ class Model(BaseModel):
         "_activation_override_order",
         "_agent_vars",
         "_auto_batch_enabled",
+        "_auto_batch_fallbacks",
         "_auto_batched_agent_calls",
         "_auto_batches",
         "_contract",
@@ -3201,11 +3204,14 @@ class Model(BaseModel):
                 Legacy alias: ``backend=``.
             auto_batch: batch eligible own-field integer updates on the selected device.
                 Set to ``False`` to execute every agent call in Python.
+                ``results.info["auto_batch"]["fallbacks"]`` lists each agent
+                method that ran in the Python loop and the reason.
         """
         self._contract.reset_run(contract)
         self._auto_batch_enabled = auto_batch
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
+        self._auto_batch_fallbacks = {}
 
         start_time = time.time()
         max_steps = steps if steps is not None else self.p.get('steps', 100)
@@ -3354,6 +3360,9 @@ class Model(BaseModel):
                     "enabled": self._auto_batch_enabled,
                     "batches": self._auto_batches,
                     "agent_calls": self._auto_batched_agent_calls,
+                    "fallbacks": [
+                        dict(entry) for entry in self._auto_batch_fallbacks.values()
+                    ],
                 },
             },
         )
@@ -3424,6 +3433,15 @@ class Model(BaseModel):
         # If an agent_class is given, create Python instances first so
         # setup() can write extra columns via record(), then merge those
         # columns into the batch-add call.
+        if (
+            agent_class is not None
+            and n == 0
+            and isinstance(self.agents, AgentList)
+            and self.agents.agent_type is None
+        ):
+            # Remember the class, so agents.step() on the empty population
+            # calls no agent instead of reading the ``step`` column.
+            self.agents.agent_type = agent_class
         if agent_class is not None and n > 0:
             agent_columns: Dict[str, Any] = dict(columns)
             extras: Dict[str, list] = {}

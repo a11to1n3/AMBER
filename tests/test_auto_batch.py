@@ -1,9 +1,16 @@
+import functools
+import inspect
+import json
+import math
 import sys
+import time
 
 import numpy as np
 import pytest
 
 import ambr as am
+from ambr._auto_batch_reasons import explain_method
+from ambr.results import RunResults
 
 
 N = 96
@@ -53,7 +60,9 @@ def test_default_run_batches_unmodified_methods_and_preserves_recorded_state(dis
     scalar = Counters(params)
     result = optimized.run()
     reference = scalar.run(auto_batch=False)
-    assert result.info["auto_batch"] == {"enabled": True, "batches": STEPS, "agent_calls": N * STEPS}
+    assert result.info["auto_batch"] == {
+        "enabled": True, "batches": STEPS, "agent_calls": N * STEPS, "fallbacks": [],
+    }
     assert reference.info["auto_batch"]["batches"] == 0
     assert result.agent_vars.equals(reference.agent_vars)
     assert result.agents.equals(reference.agents)
@@ -272,3 +281,476 @@ def test_null_in_condition_keeps_python_truthiness():
     result = NullCondition({"steps": 1}).run()
     assert result.info["auto_batch"]["batches"] == 0
     assert result.agents["age"].to_list() == [0, 2] + list(range(2, N))
+
+
+# --- Reasons for methods that run in the Python loop -----------------------
+
+
+def _marked_line(function, marker="# offending"):
+    lines, start = inspect.getsourcelines(function)
+    return start + next(i for i, text in enumerate(lines) if marker in text)
+
+
+def _fallback(result):
+    (entry,) = result.info["auto_batch"]["fallbacks"]
+    return entry
+
+
+def _assert_entry(entry, cls, method_name, kind):
+    function = getattr(cls, method_name)
+    assert entry["class"] == cls.__qualname__
+    assert entry["method"] == method_name
+    assert entry["file"] == function.__code__.co_filename == __file__
+    assert entry["line"] == function.__code__.co_firstlineno
+    assert entry["kind"] == kind
+    assert entry["reason"].endswith(".") and "LOAD_" not in entry["reason"]
+
+
+def test_batched_methods_report_no_fallbacks():
+    for method in ("active_only", "inactive_only", "once_below_limit", "every_sixteenth"):
+        result = ConditionalModel({"n": N, "steps": 1, "method": method}).run()
+        assert result.info["auto_batch"]["batches"] == 1
+        assert result.info["auto_batch"]["fallbacks"] == []
+
+
+def test_write_to_another_agent_names_the_method_and_line():
+    result = Transfer({"steps": STEPS}).run()
+    entry = _fallback(result)
+    _assert_entry(entry, Donor, "step", "write_outside_agent")
+    assert entry["reason_line"] == _marked_line(Donor.step, "by_id(1 - self.id)")
+    assert entry["sweeps"] == STEPS and entry["agent_calls"] == N * STEPS
+    assert "wealth" in entry["reason"]
+
+
+class Gambler(Counter):
+    def step(self):
+        if self.model.random.random() < 0.5:  # offending
+            self.age += 1
+
+
+class Gamblers(Counters):
+    def setup(self):
+        self.agents = am.AgentList(self, self.p.n, Gambler)
+
+    def step(self):
+        self.agents.step()
+
+
+def test_shared_random_draw_is_reported_at_its_line():
+    entry = _fallback(Gamblers({"n": N, "steps": 1}).run())
+    _assert_entry(entry, Gambler, "step", "shared_random")
+    assert entry["reason_line"] == _marked_line(Gambler.step)
+    assert "self.model.random" in entry["reason"] and "self.draw" in entry["reason"]
+
+
+class Shapes:
+    """Methods outside the batched forms; ``# offending`` marks the reported line."""
+
+    def model_state(self):
+        self.age += 1
+        self.model.total += 1  # offending
+
+    def helper_call(self):
+        self.age += abs(-1)  # offending
+
+    def module_call(self):
+        self.x = math.exp(self.x)  # offending
+
+    def loop(self):
+        for _ in range(2):  # offending
+            self.age += 1
+
+    def local_variable(self):
+        bonus = 1  # offending
+        self.age += bonus
+
+    def else_branch(self):
+        if self.active:
+            self.age += 1
+        else:
+            self.age -= 1  # offending
+
+    def two_tests(self):
+        if self.active and self.age > 3:  # offending
+            self.age += 1
+
+    def float_constant(self):
+        self.energy -= 0.5  # offending
+
+    def plain_assignment(self):
+        self.age = 5  # offending
+
+    def other_field(self):
+        self.age += self.energy  # offending
+
+    def global_constant(self):
+        self.age += N  # offending
+
+    def returns_value(self):
+        return self.age  # offending
+
+    def try_block(self):
+        try:
+            self.age += 1
+        except AttributeError:  # offending
+            pass
+
+    def parameters(self, step=1):  # offending
+        self.age += step
+
+
+@pytest.mark.parametrize("name, kind, words", [
+    ("model_state", "write_outside_agent", "self.model.total"),
+    ("helper_call", "unsupported_operation", "abs()"),
+    ("module_call", "unsupported_operation", "math.exp()"),
+    ("loop", "unsupported_operation", "loop"),
+    ("local_variable", "unsupported_operation", "local variable bonus"),
+    ("else_branch", "unsupported_operation", "else branch"),
+    ("two_tests", "unsupported_operation", "more than one condition"),
+    ("float_constant", "unsupported_operation", "non-integer constant"),
+    ("plain_assignment", "unsupported_operation", "assigns a new value to age"),
+    ("other_field", "unsupported_operation", "adds the field energy to age"),
+    ("global_constant", "unsupported_operation", "global name N"),
+    ("returns_value", "unsupported_operation", "returns a value"),
+    ("try_block", "unsupported_operation", "try"),
+    ("parameters", "unsupported_operation", "parameters besides self"),
+])
+def test_method_reasons_point_at_the_offending_line(name, kind, words):
+    method = getattr(Shapes, name)
+    reason = explain_method(method.__code__)
+    assert reason.kind == kind
+    assert words in reason.text
+    assert reason.line == _marked_line(method)
+
+
+def test_unsupported_method_in_a_run_points_at_its_line():
+    result = ConditionalModel({"n": N, "steps": 1, "method": "either_branch"}).run()
+    entry = _fallback(result)
+    _assert_entry(entry, ConditionalAgent, "either_branch", "unsupported_operation")
+    assert entry["reason_line"] == _marked_line(ConditionalAgent.either_branch, "self.age -= 1")
+
+
+def test_method_reason_is_computed_once_per_code_object():
+    explain_method.cache_clear()
+    Transfer({"steps": STEPS}).run()
+    info = explain_method.cache_info()
+    assert (info.misses, info.hits) == (1, STEPS - 1)
+
+
+class OrderedCounters(Counters):
+    def step(self):
+        self.activate_agents(mode=self.p.order, method="advance_age")
+
+
+@pytest.mark.parametrize("params, kind", [
+    ({"n": 10, "dispatch": "broadcast"}, "too_few_agents"),
+    ({"n": N, "order": "random"}, "activation_order"),
+    ({"n": N, "order": "simultaneous"}, "activation_order"),
+])
+def test_sweep_conditions_are_reported_without_a_source_line(params, kind):
+    model_type = OrderedCounters if "order" in params else Counters
+    result = model_type({**params, "steps": STEPS}).run()
+    reference = model_type({**params, "steps": STEPS}).run(auto_batch=False)
+    entry = _fallback(result)
+    _assert_entry(entry, Counter, "advance_age", kind)
+    assert entry["reason_line"] is None
+    assert entry["sweeps"] == STEPS and entry["agent_calls"] == params["n"] * STEPS
+    assert result.agents.equals(reference.agents)
+
+
+def test_contract_checking_is_reported_once_per_sweep():
+    result = Counters({"n": N, "steps": STEPS, "dispatch": "call"}).run(contract="check")
+    entry = _fallback(result)
+    _assert_entry(entry, Counter, "step", "contract_check")
+    assert entry["sweeps"] == STEPS
+
+
+def test_active_debugger_is_reported(monkeypatch):
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: object())
+    entry = _fallback(Counters({"n": N, "steps": 1, "dispatch": "broadcast"}).run())
+    _assert_entry(entry, Counter, "advance_age", "debugger")
+
+
+class WithArguments(Counters):
+    def step(self):
+        self.agents.call("advance_age_by", 2)
+        self.agents.advance_age_by(step=1)
+
+
+class ArgumentCounter(Counter):
+    def advance_age_by(self, step):
+        self.age += step
+
+
+def test_call_arguments_and_selections_are_reported():
+    class Arguments(WithArguments):
+        def setup(self):
+            self.agents = am.AgentList(self, self.p.n, ArgumentCounter)
+
+    class Selection(ConditionalModel):
+        def step(self):
+            self.agents.where(self.agents.active).advance_age()
+
+    entry = _fallback(Arguments({"n": N, "steps": 1}).run())
+    _assert_entry(entry, ArgumentCounter, "advance_age_by", "call_arguments")
+    assert entry["sweeps"] == 2
+    entry = _fallback(Selection({"n": N, "steps": 1}).run())
+    _assert_entry(entry, ConditionalAgent, "advance_age", "agent_selection")
+    assert entry["agent_calls"] == N // 2
+
+
+def test_data_and_class_conditions_are_reported():
+    expected = (
+        (NullCondition({"steps": 1}), ConditionalAgent, "active_only", "column_data"),
+        (OutsideInt64({"n": N, "steps": 1, "dispatch": "broadcast"}), Counter, "advance_age",
+         "integer_overflow"),
+        (InstanceOverride({"n": N, "steps": 1, "dispatch": "broadcast"}), Counter, "advance_age",
+         "custom_attribute_access"),
+    )
+    for model, cls, method_name, kind in expected:
+        _assert_entry(_fallback(model.run()), cls, method_name, kind)
+
+
+class Younger(Counter):
+    pass
+
+
+class Mixed(Counters):
+    def setup(self):
+        self.add_agents(N // 2, agent_class=Counter)
+        self.add_agents(N // 2, agent_class=Younger)
+
+
+class Reversed(Counters):
+    def setup(self):
+        super().setup()
+        self.agents.reverse()
+
+
+@pytest.mark.parametrize("model_type, kind", [(Mixed, "mixed_classes"), (Reversed, "agent_table")])
+def test_roster_conditions_are_reported_and_results_match_the_loop(model_type, kind):
+    params = {"n": N, "steps": STEPS, "dispatch": "broadcast"}
+    result = model_type(params).run()
+    reference = model_type(params).run(auto_batch=False)
+    _assert_entry(_fallback(result), Counter, "advance_age", kind)
+    assert result.agents.equals(reference.agents)
+
+
+class GrowingDonor(Donor):
+    def grow(self):
+        self.age += 1
+
+
+class Mixture(Counters):
+    record_initial = False
+
+    def setup(self):
+        self.add_agents(self.p.n, agent_class=GrowingDonor, age=0)
+
+    def step(self):
+        self.agents.call("grow")
+        self.activate_agents()
+
+
+def test_reasons_leave_batches_and_agent_tables_unchanged():
+    result = Mixture({"n": N, "steps": STEPS}).run()
+    reference = Mixture({"n": N, "steps": STEPS}).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == STEPS
+    assert result.info["auto_batch"]["agent_calls"] == N * STEPS
+    assert [(e["method"], e["kind"]) for e in result.info["auto_batch"]["fallbacks"]] == [
+        ("step", "write_outside_agent"),
+    ]
+    assert result.agents.equals(reference.agents)
+    assert reference.info["auto_batch"] == {
+        "enabled": False, "batches": 0, "agent_calls": 0, "fallbacks": [],
+    }
+
+
+def test_fallbacks_survive_json_and_results_save(tmp_path):
+    result = Transfer({"steps": 1}).run()
+    fallbacks = result.info["auto_batch"]["fallbacks"]
+    assert json.loads(json.dumps(fallbacks)) == fallbacks
+    loaded = RunResults.load(result.save(tmp_path / "run"))
+    assert loaded.info["auto_batch"] == result.info["auto_batch"]
+
+
+# --- Review fixes: speed, long methods, and version-independent reasons -----
+
+
+def _generated(name, body_lines, filename="generated_rules.py"):
+    namespace = {}
+    source = f"def {name}(self):\n" + "".join(f"    {line}\n" for line in body_lines)
+    exec(compile(source, filename, "exec"), namespace)
+    return namespace[name]
+
+
+def test_long_method_is_explained_in_linear_time():
+    method = _generated("long_rule", ["self.f0 += 1"] * 3000)
+    explain_method.cache_clear()
+    started = time.perf_counter()
+    reason = explain_method(method.__code__)
+    elapsed = time.perf_counter() - started
+    assert "updates f0 more than once" in reason.text and reason.line == 3
+    assert elapsed < 3.0
+
+
+def test_many_fields_keep_the_receiver_past_extended_arguments():
+    # 300 names need EXTENDED_ARG on every supported Python version.
+    method = _generated("many_fields", [f"self.f{i} += 1" for i in range(300)])
+    reason = explain_method(method.__code__)
+    assert reason.kind == "unsupported_operation"
+    assert "more than four fields" in reason.text
+    assert reason.line == method.__code__.co_firstlineno + 5
+
+
+def helper():
+    return 1
+
+
+class MoreShapes(Counter):
+    """More shapes; ``# offending`` marks the reported line."""
+
+    def super_call(self):
+        super().step()  # offending
+
+    def is_none(self):
+        if self.age is None:  # offending
+            self.age += 1
+
+    def two_cases(self):
+        match self.age:
+            case 1:  # offending
+                self.age += 1
+            case 2:
+                self.age -= 1
+
+    def class_case(self):
+        match self.age:
+            case int():  # offending
+                self.age += 1
+
+    def module_helper(self):
+        self.age += helper()  # offending
+
+    def model_counts(self):
+        self.model.counts[self.age] += 1  # offending
+
+    def model_grid(self):
+        self.model.grid[0] = 1  # offending
+
+    def own_container(self):
+        self.items[0] = 1  # offending
+
+    def nothing(self):
+        pass  # offending
+
+    def own_reduction(self):
+        self.scatter_add(age=1)  # offending
+
+
+@pytest.mark.parametrize("name, kind, words", [
+    ("super_call", "unsupported_operation", "super()"),
+    ("is_none", "unsupported_operation", "identity"),
+    ("two_cases", "unsupported_operation", "match statement"),
+    ("class_case", "unsupported_operation", "match statement"),
+    ("module_helper", "unsupported_operation", "calls helper()"),
+    ("model_counts", "write_outside_agent", "self.model.counts"),
+    ("model_grid", "write_outside_agent", "self.model.grid"),
+    ("own_container", "unsupported_operation", "self.items"),
+    ("nothing", "unsupported_operation", "updates no fields"),
+    ("own_reduction", "unsupported_operation", "calls self.scatter_add()"),
+])
+def test_reasons_agree_across_python_versions(name, kind, words):
+    method = getattr(MoreShapes, name)
+    reason = explain_method(method.__code__)
+    assert (reason.kind, reason.line) == (kind, _marked_line(method))
+    assert words in reason.text
+
+
+def test_too_long_method_points_at_the_first_line_past_the_limit():
+    walk = 'self.x{i} = max(0.0, min(1.0, self.x{i} + (self.draw("x{i}") * 2.0 - 1.0)))'
+    method = _generated("ten_walks", [walk.format(i=i) for i in range(10)])
+    reason = explain_method(method.__code__)
+    first = method.__code__.co_firstlineno
+    assert "longer than the batched forms allow" in reason.text
+    assert first + 1 < reason.line <= first + 10
+
+
+class Dynamic(Counter):
+    def __getattr__(self, name):  # offending
+        if name == "dynamic":
+            return lambda: None
+        return super().__getattr__(name)
+
+
+def _decorate(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        return function(*args, **kwargs)
+    return wrapper
+
+
+class Decorated(Counter):
+    @_decorate
+    def wrapped(self):
+        self.age += 1
+
+
+def test_dynamic_and_decorated_methods_are_reported_where_they_are_defined():
+    class DynamicModel(Counters):
+        def setup(self):
+            self.agents = am.AgentList(self, self.p.n, Dynamic)
+
+        def step(self):
+            self.agents.call("dynamic")
+
+    class DecoratedModel(Counters):
+        def setup(self):
+            self.agents = am.AgentList(self, self.p.n, Decorated)
+
+        def step(self):
+            self.agents.wrapped()
+
+    entry = _fallback(DynamicModel({"n": N, "steps": 1}).run())
+    assert (entry["class"], entry["method"], entry["kind"]) == ("Dynamic", "dynamic", "custom_attribute_access")
+    assert "__getattr__" in entry["reason"]
+    assert (entry["file"], entry["line"]) == (__file__, _marked_line(Dynamic.__getattr__))
+
+    result = DecoratedModel({"n": N, "steps": 1}).run()
+    entry = _fallback(result)
+    wrapped = Decorated.wrapped.__wrapped__
+    assert (entry["file"], entry["line"]) == (__file__, wrapped.__code__.co_firstlineno)
+    assert entry["kind"] == "unsupported_operation" and "_decorate" in entry["reason"]
+    assert entry["reason_line"] == wrapped.__code__.co_firstlineno
+    assert result.agents["age"].to_list() == list(range(1, N + 1))
+
+
+class Walker(am.Agent):
+    def setup(self):
+        self.x = 50.0
+
+    def step(self):
+        self.x = max(0.0, min(100.0, self.x + (self.draw("x") * 2.0 - 1.0)))
+
+
+class Walk(am.Model):
+    def setup(self):
+        self.add_agents(N, agent_class=Walker)
+
+    def step(self):
+        if self.p.how == "activate":
+            self.activate_agents()
+        elif self.p.how == "call":
+            self.agents.call("step")
+        else:
+            self.agents.step()
+
+
+@pytest.mark.parametrize("how", ["activate", "call", "broadcast"])
+def test_bounded_walk_batches_every_step_without_a_host_read(how):
+    params = {"steps": 5, "seed": 3, "how": how}
+    result = Walk(params).run()
+    reference = Walk(params).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == 5
+    assert result.info["auto_batch"]["fallbacks"] == []
+    assert result.agents.equals(reference.agents)

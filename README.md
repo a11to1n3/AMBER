@@ -57,7 +57,7 @@ class Population(am.Model):
         self.agents.step()
 
 results = Population({"n": 1_000, "steps": 3}).run()
-print(results.info["auto_batch"])  # {'enabled': True, 'batches': 3, 'agent_calls': 3000}
+print(results.info["auto_batch"])  # {'enabled': True, 'batches': 3, 'agent_calls': 3000, 'fallbacks': []}
 ```
 
 AMBER recognized the rule and replaced 3,000 Python calls with three column
