@@ -40,6 +40,12 @@ Contract
 * ``ContractCertificate``, ``ContractViolation``, ``ContractViolationError``,
   ``ContractMonitor``, ``CONTRACT_MODES``
 
+Mode comparison
+---------------
+
+* ``compare_modes``, ``ModeComparisonReport``, ``ModeComparison``,
+  ``StepDifference``, ``ColumnDifference``
+
 Activation & viz (optional helpers)
 -----------------------------------
 
