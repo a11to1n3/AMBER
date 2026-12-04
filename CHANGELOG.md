@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- Column writes follow one rule on CPU and GPU: when every written value
+  converts to the column's type exactly, the column keeps its type;
+  otherwise a whole-column write gives the column the value's type, and a
+  partial write (view, `at[...]`, `set()`, agent attribute, `scatter_add`,
+  `scatter_max`) widens the column to a type that holds its existing and new
+  values exactly, or raises `TypeError` naming the column when Boolean,
+  integer, float, datetime and duration types offer none. No write truncates,
+  rounds, wraps or reinterprets a value any more; writes involving strings,
+  lists, structs or objects keep the type Polars chooses. Behaviour changes:
+  - CPU: `agents.x = 0` keeps a Float64 column Float64 (it gave Int64), and
+    `agents.f32 = 0.5` keeps Float32 (it gave Float64).
+  - CPU and GPU: a view write of 2.5 to an Int64 column gives Float64 (it
+    stored 2), and 300 written through a view to a UInt8 column gives Int64
+    (it stored 44). `set()` on a view and agent attribute writes follow the
+    same rule: `agent.u8 = 5` keeps UInt8 and `agent.b = 1` keeps Boolean
+    (both gave Int64).
+  - An integer written to some rows of a Datetime column, or a fraction to
+    some rows of an Int64 column holding integers beyond 2**53, raises
+    `TypeError`; it turned the column into Int64 or rounded the integers.
+  - GPU: whole-column assignment gives the CPU result: 300 to a UInt8 column
+    gives Int64 (it stored 44), 2.5 to an Int64 column gives Float64 (it
+    stored 2), and large integers written to a float column are no longer
+    rounded.
+  - `scatter_add` and `scatter_max` keep the column type when every result
+    fits (an Int32 column after `+= 1` stays Int32) and otherwise widen as
+    above; GPU `scatter_add` and both devices' `scatter_max` truncated a
+    float into an integer column, and CPU `scatter_add` widened Int32 to
+    Int64.
+  `commit` still keeps the column type and converts values.
+- Writing `None` to a column, whole, through a view, `at[...]` or `set()`,
+  stores nulls and keeps the column dtype. A view write stored 0, NaN, `True`
+  or -9223372036854775808 instead, a whole-column write gave a Null column,
+  `set(col=None)` on a view changed nothing, and under `gpu()` writing `None`
+  or a list containing `None` to a device-resident column raised.
+- A column that holds nulls keeps its dtype and nulls through later writes
+  and scatter reductions, which leave a null cell null; these writes turned
+  it into Float64 with NaN. A device column released because it holds nulls
+  returns to the device once it no longer does.
+- Under `gpu()`, assigning one device column to another (`agents.a =
+  agents.b`) writes its values instead of storing objects, and a value beyond
+  Int64 gives an Int128 column as on CPU instead of failing.
 - `ambr.compare_modes()` and `Model.compare_modes()` check automatic
   batching, a vectorised port or a GPU run against the Python loop. They
   build a fresh model for every mode from one model class and parameters, run
