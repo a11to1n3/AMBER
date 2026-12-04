@@ -78,6 +78,51 @@ and methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
+Its ``"fallbacks"`` list names each agent method that ran in the Python loop
+and says why. A method ``give`` that ends with
+``self.model.agents.by_id(0).wealth += 1`` gets this entry after three steps
+over 1,000 agents:
+
+.. code-block:: text
+
+   {'class': 'Person', 'method': 'give', 'file': '/path/to/model.py', 'line': 15,
+    'kind': 'write_outside_agent',
+    'reason': "The method sets wealth on another agent or object. Batched methods
+               only update the agent's own fields.",
+    'reason_line': 18, 'sweeps': 3, 'agent_calls': 3000}
+
+``line`` is the first line of the method. ``reason_line`` is the line that
+kept it out of a batch, or ``None`` when the cause lies outside the method,
+such as the activation order. ``sweeps`` and ``agent_calls`` count the
+sweeps that ran in the Python loop for that reason. ``kind`` is one of:
+
+* ``write_outside_agent``: the method sets a field of another agent, of the
+  model, or a global variable.
+* ``shared_random``: the method draws from a stream shared by all agents, such
+  as ``self.model.random``; use keyed draws instead.
+* ``unsupported_operation``: the method contains a construct that no batched
+  form has, such as a function call, a loop, a local variable, an ``else``
+  branch, a float constant, or parameters besides ``self``.
+* ``too_few_agents``: the sweep covers fewer than 64 agents.
+* ``activation_order``: random or simultaneous activation.
+* ``call_arguments``: the call passes arguments to the method.
+* ``agent_selection``: the call runs on a selection such as ``where(...)``
+  or on an agent list other than ``model.agents``.
+* ``contract_check``: ``run(contract=...)`` records every call.
+* ``debugger``: a debugger, tracer, profiler or coverage tool is active.
+* ``custom_attribute_access``: the agent or model class changes attribute
+  access, an agent replaces the method, or the class itself defines an
+  updated field, for example as a class attribute.
+* ``mixed_classes``: the sweep contains agents of more than one class.
+* ``agent_table``: the agent list and the agent table rows differ, for
+  example after sorting the list.
+* ``column_data``: in that step a field is not a non-null Int64 column
+  (Float64 for a random walk), or a ``%`` test meets a negative value.
+* ``integer_overflow``: an update would leave the Int64 range.
+
+AMBER inspects each method once and records reasons only while
+``auto_batch`` is on. The list does not change which sweeps batch, and
+``results.save()`` keeps it.
 
 A condition can also compare a keyed draw with a constant, such as
 ``self.draw("move", index=2) < 0.45``; AMBER generates the same keyed draws

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `results.info["auto_batch"]["fallbacks"]` lists each agent method that ran in
+  the Python loop: its class, name, source file and first line, a reason
+  category (`kind`), a one-sentence reason, the line of the construct that
+  kept it out of a batch when there is one (`reason_line`), and how many
+  sweeps and agent calls it covered. Recording the reasons does not change
+  which sweeps batch. `results.save()` and `RunResults.load()` keep the list.
+
 ## v0.7.0 - 2026-11-29
 
 - `ambr.gpu.make_keyed_device_rng` returns a counter-based GPU generator.
