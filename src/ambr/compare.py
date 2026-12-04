@@ -16,15 +16,17 @@ method in Python, so comparisons belong to small and medium configurations.
 
 from __future__ import annotations
 
-import math
 import random as _random
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import polars as pl
 
-from .gpu import GPU_AVAILABLE, to_host
+from ._auto_batch import _interpreter_instrumented
+from .execution import ExecutionConfig
+from .gpu import GPU_AVAILABLE, _is_cupy_array, to_host
 
 __all__ = [
     "ColumnDifference",
@@ -41,7 +43,9 @@ MODE_SPECS: Dict[str, Dict[str, Any]] = {
     "gpu": {"device": "gpu", "mode": "vectorized", "auto_batch": True},
 }
 
-_FLOAT_DTYPES = (pl.Float32, pl.Float64)
+_INTEGER_DTYPES = (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64)
+#: Integers up to this magnitude convert to float64 without rounding.
+_EXACT_FLOAT_INTEGERS = 2 ** 53
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,11 @@ class ColumnDifference:
     column: str
     agents: int
     max_abs_error: Optional[float]
+    """Largest ``|candidate - reference|`` over the differing agents whose two values
+    are both present, for a column that either mode stores as floats. ``inf``
+    when such a pair holds NaN or an infinity. ``None`` for integer, Boolean,
+    string and other columns, which must match exactly, and when every differing
+    pair has a null."""
     examples: Tuple[Tuple[Any, Any, Any], ...]
     """Up to ``max_examples`` ``(agent_id, reference_value, candidate_value)``."""
 
@@ -70,6 +79,10 @@ class StepDifference:
     """Keys of the extra state that differ (see ``state=``)."""
     reference_violations: Tuple[Any, ...] = ()
     """Monitor violations of the reference at this step, when ``check=True``."""
+    dtypes: Tuple[Tuple[str, str, str], ...] = ()
+    """``(column, reference_dtype, candidate_dtype)`` for columns stored with different types."""
+    columns_only_in_reference: Tuple[str, ...] = ()
+    columns_only_in_candidate: Tuple[str, ...] = ()
 
     @property
     def cells(self) -> int:
@@ -77,11 +90,17 @@ class StepDifference:
 
     def describe(self) -> str:
         parts = []
+        for name, ref_dtype, cand_dtype in self.dtypes:
+            parts.append(f"column {name!r} is {ref_dtype} in the reference and {cand_dtype} in the candidate")
         for c in self.columns:
             err = "" if c.max_abs_error is None else f", max error {c.max_abs_error:.6g}"
             ex = c.examples[0] if c.examples else None
             example = "" if ex is None else f"; e.g. agent {ex[0]}: {ex[1]!r} vs {ex[2]!r}"
             parts.append(f"column {c.column!r}: {c.agents} agents{err}{example}")
+        if self.columns_only_in_reference:
+            parts.append("columns only in the reference: " + ", ".join(self.columns_only_in_reference))
+        if self.columns_only_in_candidate:
+            parts.append("columns only in the candidate: " + ", ".join(self.columns_only_in_candidate))
         if self.missing_ids:
             parts.append(f"{len(self.missing_ids)} agents missing from the candidate")
         if self.extra_ids:
@@ -102,7 +121,9 @@ class ModeComparison:
     differing_steps: List[int] = field(default_factory=list)
     first_difference: Optional[StepDifference] = None
     columns_only_in_reference: Tuple[str, ...] = ()
+    """Columns that the reference had after some step and the candidate never had."""
     columns_only_in_candidate: Tuple[str, ...] = ()
+    """Columns that the candidate had after some step and the reference never had."""
 
     @property
     def agree(self) -> bool:
@@ -112,19 +133,10 @@ class ModeComparison:
     def describe(self) -> str:
         head = f"{self.candidate} vs {self.reference}: "
         if self.agree:
-            text = head + f"identical after all {self.steps} steps"
-        else:
-            first = self.first_difference
-            text = (head + f"agree in {self.agreeing_steps} of {self.steps} steps; first difference "
-                    f"after step {first.step}: {first.describe()}")
-        unmatched = []
-        if self.columns_only_in_reference:
-            unmatched.append("only in the reference: " + ", ".join(self.columns_only_in_reference))
-        if self.columns_only_in_candidate:
-            unmatched.append("only in the candidate: " + ", ".join(self.columns_only_in_candidate))
-        if unmatched:
-            text += " (columns not compared, " + "; ".join(unmatched) + ")"
-        return text
+            return head + f"identical after all {self.steps} steps"
+        first = self.first_difference
+        return (head + f"agree in {self.agreeing_steps} of {self.steps} steps; first difference "
+                f"after step {first.step}: {first.describe()}")
 
 
 class ModeComparisonReport(dict):
@@ -179,91 +191,208 @@ def _resolve_mode(spec: Union[str, Mapping[str, Any]]) -> Tuple[str, Dict[str, A
         if unknown:
             raise ValueError(f"unknown mode keys {sorted(unknown)}")
         cfg.update({k: v for k, v in spec.items() if k != "name"})
+        cfg["device"], cfg["mode"] = str(cfg["device"]).lower(), str(cfg["mode"]).lower()
+        cfg["auto_batch"] = bool(cfg["auto_batch"])
         name = spec.get("name") or f"{cfg['device']}/{cfg['mode']}" + ("" if cfg["auto_batch"] else "/no-batch")
         return str(name), cfg
     raise TypeError(f"a mode is a name or a dict, not {type(spec).__name__}")
 
 
+# --- comparing values ---------------------------------------------------------
+
 def _host_value(value: Any) -> np.ndarray:
     return np.asarray(to_host(value))
 
 
-def _values_equal(x: Any, y: Any) -> bool:
-    """Equality for cells of object columns, which may hold arrays."""
-    if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+def _is_array(value: Any) -> bool:
+    return isinstance(value, np.ndarray) or _is_cupy_array(value)
+
+
+def _cells_equal(x: Any, y: Any) -> bool:
+    """Equality of two cells of an Object column, or of columns of unrelated types."""
+    if x is None or y is None:
+        return x is None and y is None
+    if _is_array(x) or _is_array(y):
+        hx, hy = _host_value(x), _host_value(y)
         try:
-            return bool(np.array_equal(_host_value(x), _host_value(y)))
-        except Exception:
-            return False
+            return bool(np.array_equal(hx, hy, equal_nan=True))
+        except TypeError:  # equal_nan needs a numeric dtype
+            try:
+                return bool(np.array_equal(hx, hy))
+            except Exception:
+                return False
+    if isinstance(x, float) and isinstance(y, float) and x != x and y != y:
+        return True
     try:
         return bool(x == y)
     except Exception:
         return False
 
 
-def _normalise(series: pl.Series) -> pl.Series:
-    """Compare integers by value across widths, as a lossless Int64 or Float64 view."""
-    dt = series.dtype
-    if dt.is_integer():
-        return series.cast(pl.Int64) if dt != pl.UInt64 else series.cast(pl.Float64)
-    if dt in _FLOAT_DTYPES:
-        return series.cast(pl.Float64)
-    return series
+def _kind(dtype: Any) -> str:
+    if dtype == pl.Object:
+        return "object"
+    if dtype == pl.Boolean:
+        return "bool"
+    if dtype in _INTEGER_DTYPES:
+        return "int"
+    if dtype.is_float():
+        return "float"
+    return "other"
 
 
-def _compare_columns(ref: pl.DataFrame, cand: pl.DataFrame, columns: Sequence[str],
-                     atol: float, rtol: float, max_examples: int) -> Tuple[ColumnDifference, ...]:
-    ids = ref["id"]
-    out = []
-    for name in columns:
-        a, b = _normalise(ref[name]), _normalise(cand[name])
-        numeric = a.dtype.is_numeric() and b.dtype.is_numeric()
-        floating = numeric and (a.dtype in _FLOAT_DTYPES or b.dtype in _FLOAT_DTYPES)
-        err = None
-        if floating:
-            x = a.cast(pl.Float64).to_numpy()
-            y = b.cast(pl.Float64).to_numpy()
-            both_nan = np.isnan(x) & np.isnan(y)
-            close = np.isclose(y, x, rtol=rtol, atol=atol, equal_nan=True) | both_nan
-            # to_numpy turns nulls into NaN; a null against a value or NaN still differs.
-            null_mismatch = (a.is_null() ^ b.is_null()).to_numpy()
-            mask = ~close | null_mismatch
-            if mask.any():
-                finite = mask & np.isfinite(x) & np.isfinite(y)
-                err = float(np.max(np.abs(x[finite] - y[finite]))) if finite.any() else math.inf
-            mask = pl.Series(mask)
-        elif numeric:
-            mask = a.ne_missing(b)
-            if mask.any():
-                diff = (a.cast(pl.Float64) - b.cast(pl.Float64)).abs().filter(mask).drop_nulls()
-                err = float(diff.max()) if diff.len() else None
-        else:
+def _integer_values(series: pl.Series) -> np.ndarray:
+    """Integer or Boolean values as int64 or uint64 (nulls as 0), without rounding."""
+    if series.dtype == pl.Boolean:
+        series = series.cast(pl.UInt8)
+    values = series.fill_null(0).to_numpy()
+    return values.astype(np.uint64 if values.dtype.kind == "u" else np.int64, copy=False)
+
+
+def _integers_equal(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    if x.dtype == y.dtype:
+        return x == y
+    signed, unsigned = (x, y) if x.dtype.kind == "i" else (y, x)
+    return (signed >= 0) & (signed.astype(np.uint64) == unsigned)
+
+
+def _float_integer_gap(f: np.ndarray, i: np.ndarray) -> np.ndarray:
+    """``|f - i|`` for float64 ``f`` and int64 or uint64 ``i``.
+
+    Integers of magnitude 2**53 or more do not convert to float64 exactly, so
+    their gap is computed from the exact difference instead.
+    """
+    approx = i.astype(np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):
+        gap = np.abs(f - approx)
+    for k in np.flatnonzero((np.abs(approx) >= _EXACT_FLOAT_INTEGERS) & np.isfinite(f)):
+        gap[k] = float(abs(Fraction(float(f[k])) - int(i[k])))
+    return gap
+
+
+def _numeric_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
+                        ) -> Tuple[np.ndarray, Optional[float]]:
+    """Differing rows of two numeric columns, at least one stored as floats."""
+    a_null, b_null = a.is_null().to_numpy(), b.is_null().to_numpy()
+    both = ~a_null & ~b_null
+    a_float, b_float = _kind(a.dtype) == "float", _kind(b.dtype) == "float"
+    if a_float and b_float:
+        x, y = a.cast(pl.Float64).to_numpy(), b.cast(pl.Float64).to_numpy()
+        with np.errstate(invalid="ignore", over="ignore"):
+            gap = np.abs(x - y)
+        same = (x == y) | (np.isnan(x) & np.isnan(y))
+        scale = np.abs(x)
+    else:
+        f, i = (b, a) if a_float is False else (a, b)
+        fv, iv = f.cast(pl.Float64).to_numpy(), _integer_values(i)
+        gap = _float_integer_gap(fv, iv)
+        same = gap == 0
+        scale = np.abs(a.cast(pl.Float64).to_numpy())
+    if atol or rtol:
+        with np.errstate(invalid="ignore", over="ignore"):
+            same = same | (gap <= atol + rtol * scale)
+    differ = (a_null ^ b_null) | (both & ~same)
+    gaps = gap[differ & both]
+    error = None
+    if gaps.size:
+        gaps = np.where(np.isnan(gaps), np.inf, gaps)
+        error = float(gaps.max())
+    return differ, error
+
+
+def _column_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
+                       ) -> Tuple[np.ndarray, Optional[float]]:
+    """Rows where two aligned columns differ, and the max error for float columns."""
+    ka, kb = _kind(a.dtype), _kind(b.dtype)
+    if "object" not in (ka, kb):
+        if "float" in (ka, kb) and {ka, kb} <= {"float", "int", "bool"}:
+            return _numeric_difference(a, b, atol, rtol)
+        if a.dtype == b.dtype:
             try:
-                mask = a.ne_missing(b)
+                return a.ne_missing(b).to_numpy().astype(bool, copy=False), None
             except Exception:
-                mask = pl.Series([not _values_equal(x, y) for x, y in zip(a.to_list(), b.to_list())],
-                                 dtype=pl.Boolean)
-        count = int(mask.sum())
+                pass
+        elif {ka, kb} <= {"int", "bool"}:
+            a_null, b_null = a.is_null().to_numpy(), b.is_null().to_numpy()
+            same = _integers_equal(_integer_values(a), _integer_values(b))
+            return (a_null ^ b_null) | (~a_null & ~b_null & ~same), None
+    differ = np.array([not _cells_equal(x, y) for x, y in zip(a.to_list(), b.to_list())], dtype=bool)
+    return differ, None
+
+
+def _align(ref: pl.DataFrame, cand: pl.DataFrame
+           ) -> Tuple[pl.DataFrame, pl.DataFrame, Tuple[Any, ...], Tuple[Any, ...]]:
+    """Pair the rows of two agent tables by agent id, whatever their row order."""
+    rid, cid = ref["id"], cand["id"]
+    if rid.dtype == cid.dtype:
+        if rid.len() == cid.len() and rid.equals(cid):
+            return ref, cand, (), ()
+        if rid.dtype.is_numeric():
+            ri, ci = rid.to_numpy(), cid.to_numpy()
+            ro, co = np.argsort(ri, kind="stable"), np.argsort(ci, kind="stable")
+            if ri.size == ci.size and np.array_equal(ri[ro], ci[co]):
+                return ref[ro], cand[co], (), ()
+    # Different agent sets (or id types): pair the k-th row of each id.
+    rows: Dict[Any, List[int]] = {}
+    for pos, key in enumerate(cid.to_list()):
+        rows.setdefault(key, []).append(pos)
+    used: Dict[Any, int] = {}
+    ref_rows, cand_rows, missing = [], [], []
+    for pos, key in enumerate(rid.to_list()):
+        found, k = rows.get(key), used.get(key, 0)
+        if found is not None and k < len(found):
+            ref_rows.append(pos)
+            cand_rows.append(found[k])
+            used[key] = k + 1
+        else:
+            missing.append(key)
+    extra = [key for key, found in rows.items() for _ in range(len(found) - used.get(key, 0))]
+    return ref[ref_rows], cand[cand_rows], _sorted(missing), _sorted(extra)
+
+
+def _compare_tables(ref: pl.DataFrame, cand: pl.DataFrame, atol: float, rtol: float, max_examples: int):
+    """Compare two agent tables after the same step, matching agents by id."""
+    shared = [c for c in ref.columns if c in cand.columns]
+    only_ref = tuple(c for c in ref.columns if c not in cand.columns)
+    only_cand = tuple(c for c in cand.columns if c not in ref.columns)
+    dtypes = tuple((c, str(ref[c].dtype), str(cand[c].dtype)) for c in shared
+                   if ref[c].dtype != cand[c].dtype)
+    ref, cand, missing, extra = _align(ref, cand)
+    ids = ref["id"]
+    columns = []
+    for name in shared:
+        if name == "id":
+            continue
+        a, b = ref[name], cand[name]
+        differ, error = _column_difference(a, b, atol, rtol)
+        count = int(differ.sum())
         if count:
-            pick = mask.arg_true().head(max_examples).to_list()
-            examples = tuple((ids[i], ref[name][i], cand[name][i]) for i in pick)
-            out.append(ColumnDifference(name, count, err, examples))
-    return tuple(out)
+            pick = np.flatnonzero(differ)[:max_examples].tolist()
+            examples = tuple((ids[i], a[i], b[i]) for i in pick)
+            columns.append(ColumnDifference(name, count, error, examples))
+    return tuple(columns), dtypes, only_ref, only_cand, missing, extra
+
+
+def _arrays_differ(x: np.ndarray, y: np.ndarray, atol: float, rtol: float) -> bool:
+    if x.shape != y.shape or x.dtype != y.dtype:
+        return True
+    if x.dtype.kind in "fc":
+        if atol or rtol:
+            return not np.allclose(y, x, rtol=rtol, atol=atol, equal_nan=True)
+        return not np.array_equal(x, y, equal_nan=True)
+    if x.dtype.kind == "O":
+        return not all(_cells_equal(p, q) for p, q in zip(x.ravel().tolist(), y.ravel().tolist()))
+    return not np.array_equal(x, y)
 
 
 def _compare_state(ref: Mapping[str, Any], cand: Mapping[str, Any], atol: float, rtol: float) -> Tuple[str, ...]:
+    """Keys of extra state that differ. Arrays of different shape or dtype differ;
+    float arrays use the tolerance and every other array must match exactly."""
     differing = []
     for key in sorted(set(ref) | set(cand), key=str):
         if key not in ref or key not in cand:
             differing.append(key)
-            continue
-        x, y = _host_value(ref[key]), _host_value(cand[key])
-        if x.shape != y.shape:
-            differing.append(key)
-        elif np.issubdtype(x.dtype, np.number) and np.issubdtype(y.dtype, np.number):
-            if not np.allclose(y, x, rtol=rtol, atol=atol, equal_nan=True):
-                differing.append(key)
-        elif not np.array_equal(x, y):
+        elif _arrays_differ(_host_value(ref[key]), _host_value(cand[key]), atol, rtol):
             differing.append(key)
     return tuple(differing)
 
@@ -274,6 +403,8 @@ def _sorted(values) -> Tuple[Any, ...]:
     except TypeError:
         return tuple(sorted(values, key=str))
 
+
+# --- running the modes --------------------------------------------------------
 
 def _read_agents(model) -> pl.DataFrame:
     """Read the agent table as a step observer, without exposing it to the model.
@@ -298,30 +429,33 @@ def _read_agents(model) -> pl.DataFrame:
     return frame
 
 
-def _snapshot(model, columns, state, mode: str) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
+def _snapshot(model, columns, state, mode: str, reference: bool
+              ) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
     frame = _read_agents(model)
     if columns is not None:
         absent = [c for c in columns if c not in frame.columns]
-        if absent:
+        if absent and reference:
             raise ValueError(f"columns {absent} are not in the agent table of mode {mode!r}")
-        keep = ["id"] + list(columns)
+        keep = ["id"] + [c for c in columns if c in frame.columns]
     else:
         keep = list(frame.columns)
-    table = frame.select(keep).sort("id")
+    table = frame.select(keep)
     extra = None
     if state is not None:
         extra = {k: _host_value(v).copy() for k, v in dict(state(model)).items()}
     return table, extra
 
 
-def _run(factory: Callable[[], Any], cfg: Dict[str, Any], steps: int, contract: str,
+def _run(factory: Callable[[], Any], name: str, cfg: Dict[str, Any], steps: int, contract: str,
          on_step: Callable[[Any], None], seed: Any = None):
     model = factory()
     if seed is not None and getattr(model, "_keyed_seed", seed) != seed:
         raise ValueError(
             "The factory builds models with different keyed seeds, so their draws cannot match. "
             "Give the model a fixed 'seed' parameter.")
-    if getattr(model, "_fast_path_approval", None) is not None and cfg["device"] == "gpu":
+    config = ExecutionConfig(device=cfg["device"], mode=cfg["mode"])
+    if model._fast_path_is_eligible(config, contract, getattr(model, "_run_gpu_fast", None),
+                                    getattr(model, "_setup_gpu_fast", None)):
         raise RuntimeError(
             "This model approves an optimised GPU loop, which does not expose per-step state. "
             "Compare the general GPU path, which runs when no approval is given.")
@@ -332,6 +466,10 @@ def _run(factory: Callable[[], Any], cfg: Dict[str, Any], steps: int, contract: 
     model._step_observers.append(on_step)
     try:
         results = model.run(steps=steps, contract=contract, auto_batch=cfg["auto_batch"])
+    except Exception as exc:
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"raised while compare_modes ran mode {name!r}")
+        raise
     finally:
         model._step_observers.remove(on_step)
     return model, results
@@ -355,10 +493,20 @@ def compare_modes(
 
     Each run starts from a fresh model built from the same ``parameters`` and
     seed. After every step the agent table of each candidate is compared with
-    the reference's table after the same step, agent by agent and column by
-    column. Integer and boolean columns must match exactly (integers are compared
-    by value across widths); float columns must satisfy
-    ``|candidate - reference| <= atol + rtol * |reference|``.
+    the reference's table after the same step, agent by agent (rows are paired
+    by agent id, whatever their order) and column by column:
+
+    * integer, Boolean, string and other non-float values must match exactly,
+      including integers above 2**53 and between integer types of different
+      width or sign;
+    * float columns must satisfy ``|candidate - reference| <= atol + rtol * |reference|``
+      (exactly equal with the default tolerances); NaN matches NaN;
+    * a null matches only a null, so a null and NaN differ;
+    * a column stored with a different dtype in the candidate (for example
+      ``Int64`` and ``Float64``) differs even when its values are equal, and its
+      values are compared as above;
+    * a column present in one table only, and an agent present in one table
+      only, differ.
 
     Args:
         model: a :class:`~ambr.model.Model` subclass, called as ``model(parameters)``,
@@ -371,11 +519,16 @@ def compare_modes(
         reference: the reference mode, by default ``'oop'``: every agent method
             runs in Python with automatic batching off.
         steps: steps to run, by default ``parameters['steps']`` or 100.
-        columns: agent columns to compare. By default every column present in both
-            tables; columns present in only one mode are listed, not compared.
-        atol, rtol: absolute and relative tolerance for float columns.
+        columns: agent columns to compare (the ``id`` column is always used to
+            pair agents). By default every column of either table. A listed
+            column must be in the reference table; when it is missing from a
+            candidate's table, that step differs.
+        atol, rtol: absolute and relative tolerance for float columns and float
+            arrays in ``state``.
         state: optional ``callable(model) -> mapping`` of extra arrays to compare
             after every step, such as an environment grid held by model code.
+            Arrays must have the same shape and dtype; float arrays use the
+            tolerance and other arrays must match exactly.
         check: run the reference with ``contract='check'`` and attach the monitor's
             violations at the first differing step. A shared random stream in the
             reference is reported in ``notes``.
@@ -421,11 +574,16 @@ def compare_modes(
     ref_state: List[Optional[Dict[str, Any]]] = []
 
     def record_reference(m):
-        table, extra = _snapshot(m, columns, state, ref_name)
+        table, extra = _snapshot(m, columns, state, ref_name, reference=True)
         ref_tables.append(table)
         ref_state.append(extra)
 
-    ref_model, ref_results = _run(factory, ref_cfg, steps, "check" if check else "off", record_reference)
+    if _interpreter_instrumented() and any(cfg["auto_batch"] for _, cfg in [(ref_name, ref_cfg)] + resolved):
+        report.notes.append(
+            "A tracer or profiler is active (for example coverage or a debugger), so automatic "
+            "batching is off: modes that differ only in auto_batch run the same Python loop.")
+    ref_model, ref_results = _run(factory, ref_name, ref_cfg, steps, "check" if check else "off",
+                                  record_reference)
     report.results[ref_name] = ref_results
     if report.seed is None:
         report.seed = getattr(ref_model, "_keyed_seed", None)
@@ -448,31 +606,22 @@ def compare_modes(
             k = len(comp.differing_steps) + comp.agreeing_steps
             if k >= len(ref_tables):
                 raise RuntimeError(f"mode {name!r} ran more steps than the reference")
-            table, extra = _snapshot(m, columns, state, name)
-            ref = ref_tables[k]
+            table, extra = _snapshot(m, columns, state, name, reference=False)
             seen_cols.update(table.columns)
-            shared = [c for c in ref.columns if c in table.columns and c != "id"]
-            ref_ids, cand_ids = ref["id"], table["id"]
-            missing = extra_ids = ()
-            if ref_ids.len() != cand_ids.len() or not ref_ids.equals(cand_ids):
-                rs, cs = set(ref_ids.to_list()), set(cand_ids.to_list())
-                missing, extra_ids = _sorted(rs - cs), _sorted(cs - rs)
-                both = list(rs & cs)
-                ref = ref.filter(pl.col("id").is_in(both))
-                table = table.filter(pl.col("id").is_in(both))
-            diffs = _compare_columns(ref, table, shared, atol, rtol, max_examples)
+            diffs, dtypes, only_ref, only_cand, missing, extra_ids = _compare_tables(
+                ref_tables[k], table, atol, rtol, max_examples)
             state_diff = _compare_state(ref_state[k], extra, atol, rtol) if state is not None else ()
             step_no = k + 1
-            if diffs or missing or extra_ids or state_diff:
+            if diffs or dtypes or only_ref or only_cand or missing or extra_ids or state_diff:
                 comp.differing_steps.append(step_no)
                 if comp.first_difference is None:
                     comp.first_difference = StepDifference(
                         step_no, diffs, missing, extra_ids, state_diff,
-                        violations_at.get(step_no, ()))
+                        violations_at.get(step_no, ()), dtypes, only_ref, only_cand)
             else:
                 comp.agreeing_steps += 1
 
-        _, results = _run(factory, cfg, steps, "off", compare_step, seed=report.seed)
+        _, results = _run(factory, name, cfg, steps, "off", compare_step, seed=report.seed)
         report.results[name] = results
         observed = comp.agreeing_steps + len(comp.differing_steps)
         if observed != steps:

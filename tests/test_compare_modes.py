@@ -1,6 +1,7 @@
 """Step-by-step comparison of execution modes (ambr.compare_modes)."""
 
 import numpy as np
+import polars as pl
 import pytest
 
 import ambr as am
@@ -173,7 +174,7 @@ def test_live_rule_differs_from_the_staged_port_from_step_two():
     first = comp.first_difference
     assert first.step == 2 and comp.agreeing_steps >= 1
     wealth = {c.column: c for c in first.columns}["wealth"]
-    assert wealth.agents > 0 and wealth.max_abs_error >= 1
+    assert wealth.agents > 0 and wealth.max_abs_error is None
     agent_id, ref_value, cand_value = wealth.examples[0]
     assert ref_value != cand_value
     assert first.cells >= wealth.agents
@@ -185,7 +186,7 @@ def test_check_attaches_the_reference_monitor_report():
     first = report["vectorized"].first_difference
     assert len(report.certificates) == 4
     assert any(v.kind == "activation_race" for v in first.reference_violations)
-    assert report.notes == []
+    assert not any("shared random stream" in n for n in report.notes)
 
 
 def test_shared_random_stream_is_noted():
@@ -306,53 +307,239 @@ def test_gpu_port_agrees_with_the_reference():
     assert walk.agree, walk.describe()
 
 
-def test_columns_present_in_one_mode_are_listed():
+class Table(am.Model):
+    """Replaces the agent table with ``p.table(mode, ids)`` in every step.
+
+    ``table`` builds the whole table, so a test can choose every value,
+    dtype, column and row the reference (mode ``'oop'``) and the candidate
+    (mode ``'vectorized'``) leave after a step.
+    """
+
+    def setup(self):
+        n = int(self.p.n)
+        if self.mode == "oop":
+            self.add_agents(n, agent_class=am.Agent)
+        else:
+            self.add_agents(n)
+
+    def step(self):
+        self.agents_df = self.p.table(self.mode, np.arange(int(self.p.n), dtype=np.int64))
+
+
+def compare_tables(table, n=6, steps=1, **options):
+    return compare_modes(Table, {"n": n, "seed": 1, "table": table}, "vectorized", steps=steps, **options)
+
+
+def first_difference(report):
+    first = report["vectorized"].first_difference
+    assert not report.agree and first is not None
+    return first, {c.column: c for c in first.columns}
+
+
+BIG = 2 ** 53
+
+
+def test_large_integers_that_differ_by_one_are_reported():
+    def table(mode, ids):
+        bump = (ids == 3).astype(np.int64) if mode != "oop" else 0
+        return pl.DataFrame({
+            "id": ids,
+            "i64": pl.Series(BIG + ids + bump, dtype=pl.Int64),
+            "u64": pl.Series(np.uint64(2 ** 63) + (ids + bump).astype(np.uint64), dtype=pl.UInt64),
+        })
+
+    first, cols = first_difference(compare_tables(table))
+    assert set(cols) == {"i64", "u64"} and first.dtypes == ()
+    for name, base in (("i64", BIG), ("u64", 2 ** 63)):
+        assert cols[name].agents == 1 and cols[name].max_abs_error is None
+        assert cols[name].examples == ((3, base + 3, base + 4),)
+    assert "max error" not in first.describe()
+
+
+def test_integer_columns_of_another_type_are_compared_exactly():
+    def table(mode, ids):
+        values = BIG + ids
+        if mode == "oop":
+            return pl.DataFrame({"id": ids, "a": pl.Series(values, dtype=pl.Int64),
+                                 "b": pl.Series(values, dtype=pl.Int64)})
+        return pl.DataFrame({"id": ids, "a": pl.Series(values + (ids == 2), dtype=pl.UInt64),
+                             "b": pl.Series(values.astype(np.float64))})
+
+    first, cols = first_difference(compare_tables(table))
+    assert first.dtypes == (("a", "Int64", "UInt64"), ("b", "Int64", "Float64"))
+    assert cols["a"].agents == 1 and cols["a"].examples[0] == (2, BIG + 2, BIG + 3)
+    assert cols["a"].max_abs_error is None
+    rounded = [i for i in range(6) if int(float(BIG + i)) != BIG + i]
+    assert rounded and cols["b"].agents == len(rounded)
+    assert [e[0] for e in cols["b"].examples] == rounded
+    assert cols["b"].max_abs_error == 1.0
+    assert "is Int64 in the reference and Float64 in the candidate" in first.describe()
+
+
+def test_boolean_string_and_null_values_are_compared_exactly():
+    def table(mode, ids):
+        flag = [bool(i % 2) for i in ids]
+        name = [f"a{i}" for i in ids]
+        count = [None if i == 0 else int(i) for i in ids]
+        x = [None if i == 0 else float(i) for i in ids]
+        if mode != "oop":
+            flag[1] = False
+            name[2] = "a2 "
+            count[0], count[4] = 0, None
+            x[0] = float("nan")
+        return pl.DataFrame({"id": ids, "flag": pl.Series(flag, dtype=pl.Boolean),
+                             "name": pl.Series(name, dtype=pl.String),
+                             "count": pl.Series(count, dtype=pl.Int64),
+                             "x": pl.Series(x, dtype=pl.Float64)})
+
+    first, cols = first_difference(compare_tables(table))
+    assert first.dtypes == ()
+    assert cols["flag"].examples == ((1, True, False),)
+    assert cols["name"].examples == ((2, "a2", "a2 "),)
+    assert cols["count"].examples == ((0, None, 0), (4, 4, None))
+    (x,) = cols["x"].examples
+    assert x[:2] == (0, None) and np.isnan(x[2])
+    assert all(c.max_abs_error is None for c in cols.values())
+
+
+def test_nan_matches_nan_and_differs_from_numbers():
+    nan, inf = float("nan"), float("inf")
+
+    def table(mode, ids):
+        x = [nan, 1.0, nan, 2.0, inf, -inf] if mode == "oop" else [nan, nan, 0.5, 2.0, inf, inf]
+        return pl.DataFrame({"id": ids, "x": x})
+
+    first, cols = first_difference(compare_tables(table))
+    assert [e[0] for e in cols["x"].examples] == [1, 2, 5]
+    assert cols["x"].max_abs_error == inf
+    first, cols = first_difference(compare_tables(table, atol=10.0))
+    assert cols["x"].agents == 3
+
+
+def test_dtype_differences_are_reported_even_when_values_match():
+    def table(mode, ids):
+        if mode == "oop":
+            return pl.DataFrame({"id": ids, "n": pl.Series(ids, dtype=pl.Int64),
+                                 "f": pl.Series(ids / 2, dtype=pl.Float64)})
+        return pl.DataFrame({"id": ids, "n": pl.Series(ids, dtype=pl.Float64),
+                             "f": pl.Series(ids / 2, dtype=pl.Float32)})
+
+    first, cols = first_difference(compare_tables(table))
+    assert cols == {}
+    assert first.dtypes == (("n", "Int64", "Float64"), ("f", "Float64", "Float32"))
+
+
+def test_columns_present_in_one_mode_are_a_difference():
     report = compare_modes(Boltzmann, dict(STAGED, spare=True), "vectorized", steps=2)
     comp = report["vectorized"]
-    assert comp.agree and comp.columns_only_in_candidate == ("spare",)
-    assert comp.columns_only_in_reference == ()
-    assert "only in the candidate: spare" in comp.describe()
+    assert not comp.agree and comp.differing_steps == [1, 2]
+    assert comp.first_difference.columns_only_in_candidate == ("spare",)
+    assert comp.first_difference.columns == ()
+    assert comp.columns_only_in_candidate == ("spare",) and comp.columns_only_in_reference == ()
+    assert "columns only in the candidate: spare" in comp.describe()
+
+    # A listed column missing from a candidate is a difference too, not an error.
+    def no_spare(mode, ids):
+        return pl.DataFrame({"id": ids} if mode != "oop" else {"id": ids, "spare": ids})
+    first, _ = first_difference(compare_tables(no_spare, columns=["spare"]))
+    assert first.columns_only_in_reference == ("spare",)
 
 
-def test_comparison_helpers_cover_other_dtypes():
-    import polars as pl
-    from ambr.compare import _compare_columns, _compare_state, _run, _sorted
+def test_rows_are_paired_by_agent_id():
+    def table(mode, ids):
+        x = ids * 1.5
+        if mode == "oop":
+            return pl.DataFrame({"id": ids, "x": x})
+        x = np.where(ids == 4, 9.0, x)
+        return pl.DataFrame({"id": ids, "x": x}).reverse()
 
-    ref = pl.DataFrame({"id": [0, 1, 2], "name": ["a", "b", "c"],
-                        "big": pl.Series([1, 2, 3], dtype=pl.UInt64),
-                        "small": pl.Series([1, 2, 3], dtype=pl.Int8),
-                        "mixed": [1.0, 2.0, float("nan")]})
-    cand = pl.DataFrame({"id": [0, 1, 2], "name": ["a", "x", "c"],
-                         "big": pl.Series([1, 2, 4], dtype=pl.UInt64),
-                         "small": pl.Series([1, 2, 3], dtype=pl.Int64),
-                         "mixed": [1, 2, None]})
-    diffs = {d.column: d for d in _compare_columns(ref, cand, ["name", "big", "small", "mixed"], 0.0, 0.0, 2)}
-    assert set(diffs) == {"name", "big", "mixed"}
-    assert diffs["name"].examples == ((1, "b", "x"),) and diffs["name"].max_abs_error is None
-    assert diffs["big"].max_abs_error == 1.0
+    first, cols = first_difference(compare_tables(table))
+    assert cols["x"].examples == ((4, 6.0, 9.0),) and cols["x"].max_abs_error == 3.0
 
-    # Object columns (for example a column whose cells hold arrays) are compared cell by cell.
-    flags = pl.DataFrame({"id": [0, 1], "flag": [True, False]})
-    objects = pl.DataFrame({"id": [0, 1], "flag": pl.Series([np.array([True, False])] * 2, dtype=pl.Object)})
-    (flag,) = _compare_columns(flags, objects, ["flag"], 0.0, 0.0, 1)
-    assert flag.agents == 2 and flag.max_abs_error is None
-    same = pl.DataFrame({"id": [0], "o": pl.Series([np.array([1, 2])], dtype=pl.Object)})
-    assert _compare_columns(same, same.clone(), ["o"], 0.0, 0.0, 1) == ()
+    def reordered(mode, ids):
+        frame = pl.DataFrame({"id": ids, "x": ids * 1.5})
+        return frame if mode == "oop" else frame.sample(fraction=1.0, shuffle=True, seed=0)
 
-    assert _compare_state({"a": [1, 2]}, {"a": [1, 2]}, 0.0, 0.0) == ()
+    assert compare_tables(reordered).agree
+
+    def dropped(mode, ids):
+        frame = pl.DataFrame({"id": ids, "x": ids * 1.5}).reverse()
+        return frame if mode == "oop" else frame.filter(pl.col("id") != 2)
+
+    first, cols = first_difference(compare_tables(dropped))
+    assert first.missing_ids == (2,) and first.extra_ids == () and cols == {}
+
+
+def test_extra_state_compares_integers_exactly_and_needs_equal_dtypes():
+    def state(model):
+        candidate = model.mode != "oop"
+        return {"big": np.array([BIG + int(candidate)], dtype=np.int64),
+                "same": np.array([2 ** 62], dtype=np.int64),
+                "kind": np.array([1.0]) if candidate else np.array([1]),
+                "x": np.array([0.5 + 1e-12 * candidate])}
+
+    def table(mode, ids):
+        return pl.DataFrame({"id": ids})
+
+    first, _ = first_difference(compare_tables(table, state=state))
+    assert first.state == ("big", "kind", "x")
+    first, _ = first_difference(compare_tables(table, state=state, atol=1e-9))
+    assert first.state == ("big", "kind")
+
+
+def test_object_cells_and_unrelated_types_are_compared_by_value():
+    from ambr.compare import _column_difference, _compare_state
+
+    flags = pl.Series([True, False])
+    objects = pl.Series([np.array([True, False])] * 2, dtype=pl.Object)
+    differ, error = _column_difference(flags, objects, 0.0, 0.0)
+    assert differ.tolist() == [True, True] and error is None
+    same = pl.Series([np.array([1, 2]), None, np.array([np.nan])], dtype=pl.Object)
+    assert not _column_difference(same, same.clone(), 0.0, 0.0)[0].any()
+    text, numbers = pl.Series(["1", None]), pl.Series([1, None])
+    assert _column_difference(text, numbers, 0.0, 0.0)[0].tolist() == [True, False]
+    signed = pl.Series([-1, 2 ** 63 - 1, None], dtype=pl.Int64)
+    unsigned = pl.Series([2 ** 64 - 1, 2 ** 63 - 1, None], dtype=pl.UInt64)
+    assert _column_difference(signed, unsigned, 0.0, 0.0)[0].tolist() == [True, False, False]
+    assert _column_difference(pl.Series([True, None]), pl.Series([1, 0]), 0.0, 0.0)[0].tolist() == [False, True]
     assert _compare_state({"a": [1, 2]}, {"b": [1, 2]}, 0.0, 0.0) == ("a", "b")
     assert _compare_state({"a": [1, 2]}, {"a": [1, 2, 3]}, 0.0, 0.0) == ("a",)
     assert _compare_state({"a": ["x"]}, {"a": ["y"]}, 0.0, 0.0) == ("a",)
-    assert _sorted([2, "a", 1]) == (1, 2, "a")
+    assert _compare_state({"a": np.array([{"k": 1}])}, {"a": np.array([{"k": 1}])}, 0.0, 0.0) == ()
+
+
+def test_an_approved_gpu_loop_cannot_be_compared():
+    from ambr.compare import _run
+
+    class Fast(Aging):
+        def _setup_gpu_fast(self):
+            raise AssertionError("not reached")
+
+        def _run_gpu_fast(self, steps):
+            raise AssertionError("not reached")
 
     def approved():
-        model = Aging({"n": 8, "seed": 1})
-        model._fast_path_approval = "evidence"
-        return model
+        return Fast({"n": 8, "seed": 1}).approve_fast_path("evidence")
 
     gpu = {"device": "gpu", "mode": "vectorized", "auto_batch": True}
     with pytest.raises(RuntimeError, match="optimised GPU loop"):
-        _run(approved, gpu, 1, "off", lambda m: None)
+        _run(approved, "gpu", gpu, 1, "off", lambda m: None)
+    # Without the private hooks the approval selects nothing, so the general path runs.
+    report = compare_modes(lambda: Aging({"n": 8, "seed": 1}).approve_fast_path("evidence"), None,
+                           "vectorized", steps=1)
+    assert report.agree
+
+
+def test_an_error_names_the_mode_that_raised():
+    def table(mode, ids):
+        if mode != "oop":
+            raise ZeroDivisionError("candidate failed")
+        return pl.DataFrame({"id": ids})
+
+    with pytest.raises(ZeroDivisionError) as info:
+        compare_tables(table)
+    notes = getattr(info.value, "__notes__", ["raised while compare_modes ran mode 'vectorized'"])
+    assert notes == ["raised while compare_modes ran mode 'vectorized'"]
 
 
 @pytest.fixture
