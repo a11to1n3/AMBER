@@ -273,6 +273,9 @@ class Model(BaseModel):
         self._auto_batch_enabled = False
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
+        # Callables run with the model after each completed step (used by
+        # :func:`ambr.compare.compare_modes` to read the agent table).
+        self._step_observers: list = []
         # Pre-step agent frame used by activation replay, and the order a
         # replay asks stage_agents / activate to follow.
         self._pre_step_state = None
@@ -852,6 +855,28 @@ class Model(BaseModel):
         self._snapshot_agent_reporters()
         self.update()
         self._finalize_step_data()
+        for observer in self._step_observers:
+            observer(self)
+
+    def compare_modes(self, against: Any = ("vectorized",), **options: Any):
+        """Compare this model's execution modes step by step.
+
+        Builds fresh models from this model's class and parameters (this
+        instance is not run), runs the reference mode (by default ``'oop'``,
+        every agent method in Python) and each mode in ``against``, and
+        compares their agent tables after every step. See
+        :func:`ambr.compare.compare_modes` for the options and the report.
+
+        Example::
+
+            report = PopulationModel({"n": 1_000, "seed": 7}).compare_modes(
+                against=["vectorized", "gpu"], steps=20)
+            print(report)
+        """
+        if getattr(self, "_setup_done", False) or self.t:
+            raise RuntimeError("compare_modes needs a model that has not been set up or run")
+        from .compare import compare_modes
+        return compare_modes(type(self), dict(self.p), against, **options)
 
     def _record_initial_state(self) -> None:
         """Capture a ``t=0`` row of the declarative reporters (record_initial)."""
