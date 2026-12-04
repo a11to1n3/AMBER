@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.1 - 2026-12-04
+
 - Swapped-order replay under `contract="check"` treats more model and
   private agent state as immutable values or records and restores it, so
   `activation_race` reports for models that hold it get a
