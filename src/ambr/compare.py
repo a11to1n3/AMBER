@@ -140,24 +140,21 @@ class ModeComparison:
 
 
 class ModeComparisonReport(dict):
-    """Mapping from candidate mode name to its :class:`ModeComparison`.
-
-    Attributes:
-        reference: name of the reference mode.
-        steps: number of steps compared.
-        seed: seed shared by every run.
-        results: :class:`~ambr.results.RunResults` of every run, keyed by mode name.
-        certificates: per-step monitor certificates of the reference, when ``check=True``.
-        notes: caveats found while comparing (for example a shared random stream).
-    """
+    """Mapping from candidate mode name to its :class:`ModeComparison`."""
 
     def __init__(self, reference: str, steps: int, seed: Any):
         super().__init__()
+        #: Name of the reference mode.
         self.reference = reference
+        #: Number of steps compared.
         self.steps = steps
+        #: Seed shared by every run.
         self.seed = seed
+        #: :class:`~ambr.results.RunResults` of every run, keyed by mode name.
         self.results: Dict[str, Any] = {}
+        #: Per-step monitor certificates of the reference, when ``check=True``.
         self.certificates: List[Any] = []
+        #: Caveats found while comparing (for example a shared random stream).
         self.notes: List[str] = []
 
     @property

@@ -71,6 +71,10 @@ Key Methods
   Accepts ``device=``, ``mode=``, ``contract=``; legacy ``backend=`` still
   works but is deprecated
 * ``run_step()`` - Execute a single time step
+* ``compare_modes(against=("vectorized",), **options)`` - Run fresh models
+  built from this model's class and parameters in the Python loop and in
+  other modes, and compare their agent tables after every step (see
+  :doc:`compare`)
 
 Mode defaults to ``vectorized``. Fluent placement and ``run(mode=...)`` /
 ``run(device=...)`` compose: kwargs to ``run`` override what

@@ -197,6 +197,56 @@ Then either:
    runner = GPUEnsembleRunner(BatchedWellMixedSIR())
    traj = runner.run(n_agents=10_000, steps=50, params={"beta": betas, ...})
 
+Check a batched or GPU run against the Python loop
+--------------------------------------------------
+
+Automatic batching, a hand-written ``step_vectorized()`` and a GPU run must
+leave the same agent table as the Python loop. :func:`ambr.compare_modes` (or
+:meth:`ambr.Model.compare_modes`) builds a fresh model for each mode from the
+same parameters and seed, runs the reference mode ``'oop'`` (every agent
+method in Python, ``auto_batch=False``) and each candidate mode, and compares
+the agent tables after every step:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Person(am.Agent):
+       def step(self):
+           if self.draw("earn") < 0.25:
+               self.wealth += 1
+
+   class WealthModel(am.Model):
+       def setup(self):
+           self.add_agents(200, agent_class=Person, wealth=1)
+
+       def step(self):
+           self.agents.step()
+
+   modes = ["vectorized", "gpu"] if am.GPU_AVAILABLE else ["vectorized"]
+   report = WealthModel({"seed": 7}).compare_modes(against=modes, steps=20)
+   print(report)
+   assert report.agree
+
+When a mode differs, the report names the first step after which the tables
+differ, each differing column with the number of agents and an example agent,
+and the largest error of float columns. For a vectorised port that drops the
+``wealth > 0`` guard of the Python rule::
+
+   Reference oop, 10 steps, seed 7
+     vectorized vs oop: agree in 2 of 10 steps; first difference after step 3: column 'wealth': 12 agents; e.g. agent 9: 0 vs -1; column 'spent': 12 agents, max error 0.1; e.g. agent 9: 0.2 vs 0.30000000000000004
+
+Integer, Boolean and string columns must match exactly; float columns accept
+``atol=`` and ``rtol=``. A column stored with another dtype or present in one
+mode only, and an agent present in one mode only, also count as differences.
+Both implementations must take random numbers from keyed draws
+(``self.draw(...)``): a shared stream such as ``self.model.random`` is consumed
+in execution order, so the modes cannot agree. ``check=True`` also runs the
+reference under ``contract="check"`` and notes a shared stream in
+``report.notes``. The reference calls every agent method in Python and the
+report keeps its agent table for every step, so compare small and medium
+configurations. See :doc:`api/compare`.
+
 Rule of thumb
 -------------
 
