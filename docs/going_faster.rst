@@ -205,7 +205,7 @@ leave the same agent table as the Python loop. :func:`ambr.compare_modes` (or
 :meth:`ambr.Model.compare_modes`) builds a fresh model for each mode from the
 same parameters and seed, runs the reference mode ``'oop'`` (every agent
 method in Python, ``auto_batch=False``) and each candidate mode, and compares
-the agent tables after every step:
+the agent tables after setup and after every step:
 
 .. code-block:: python
 

@@ -73,7 +73,8 @@ Key Methods
 * ``run_step()`` - Execute a single time step
 * ``compare_modes(against=("vectorized",), **options)`` - Run fresh models
   built from this model's class and parameters in the Python loop and in
-  other modes, and compare their agent tables after every step (see
+  other modes, and compare their agent tables after setup and after every
+  step (see
   :doc:`compare`)
 
 Mode defaults to ``vectorized``. Fluent placement and ``run(mode=...)`` /

@@ -5,9 +5,9 @@ Mode comparison
 GPU run against the Python loop. It builds a fresh model for every mode from
 one model class (or factory) and one set of parameters, runs the reference
 mode and each candidate mode from the same seed, and compares the agent
-tables after every step. :meth:`ambr.Model.compare_modes` does the same for
-the class and parameters of a model that has not been set up or run. See
-:doc:`../going_faster` for a worked example.
+tables after setup and after every step. :meth:`ambr.Model.compare_modes`
+does the same for the class and parameters of a model that has not been set
+up or run. See :doc:`../going_faster` for a worked example.
 
 .. code-block:: python
 
@@ -92,8 +92,9 @@ Reading the report
 
 :class:`~ambr.compare.ModeComparisonReport` maps each candidate name to a
 :class:`~ambr.compare.ModeComparison`. ``report.agree`` is ``True`` when every
-candidate matches the reference after every step. A comparison gives the
-number of agreeing steps, the list of differing steps and
+candidate matches the reference after setup and after every step. A
+comparison gives the number of agreeing steps, the list of differing steps
+(``0`` when the tables already differ after setup, before the first step) and
 ``first_difference``, a :class:`~ambr.compare.StepDifference` with the
 differing columns (:class:`~ambr.compare.ColumnDifference`, with up to
 ``max_examples`` ``(agent_id, reference_value, candidate_value)`` examples),

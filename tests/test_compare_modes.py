@@ -162,7 +162,7 @@ def test_staged_rule_agrees_after_every_step():
     assert comp.first_difference is None
     assert report.reference == "oop" and report.seed == 3
     assert set(report.results) == {"oop", "vectorized"}
-    assert "identical after all 12 steps" in str(report)
+    assert "identical after setup and all 12 steps" in str(report)
 
 
 def test_live_rule_differs_from_the_staged_port_from_step_two():
@@ -228,7 +228,7 @@ def test_automatic_batching_is_compared_with_the_python_loop(monkeypatch):
 def test_agent_sets_and_extra_state_are_compared():
     report = compare_modes(Boltzmann, dict(STAGED, drop_one=True), "vectorized", steps=2)
     first = report["vectorized"].first_difference
-    assert first.step == 1 and first.missing_ids == (119,) and first.extra_ids == ()
+    assert first.step == 0 and first.missing_ids == (119,) and first.extra_ids == ()
 
     def marker(model):
         return {"marker": np.array([1 if model.mode == "oop" else 2])}
@@ -436,7 +436,7 @@ def test_dtype_differences_are_reported_even_when_values_match():
 def test_columns_present_in_one_mode_are_a_difference():
     report = compare_modes(Boltzmann, dict(STAGED, spare=True), "vectorized", steps=2)
     comp = report["vectorized"]
-    assert not comp.agree and comp.differing_steps == [1, 2]
+    assert not comp.agree and comp.differing_steps == [0, 1, 2]
     assert comp.first_difference.columns_only_in_candidate == ("spare",)
     assert comp.first_difference.columns == ()
     assert comp.columns_only_in_candidate == ("spare",) and comp.columns_only_in_reference == ()
@@ -567,7 +567,7 @@ def test_step_observers_leave_contract_certificates_unchanged(untraced):
     plain, _ = run(False)
     observed, calls = run(True)
     assert plain[0][0] == "established"
-    assert observed == plain and calls == 3
+    assert observed == plain and calls == 4  # after setup and after each step
 
 
 def test_check_reports_the_certificates_of_a_plain_reference_run(untraced):
@@ -721,3 +721,23 @@ def test_values_from_two_runs_compare_by_value():
     m1.setup(), m2.setup()
     first, other = m1.agents.by_id(0), m2.agents.by_id(0)
     assert _values_equal(first, other) and not _values_equal(first, Person(m2, 7))
+
+
+def test_the_state_after_setup_is_compared_as_step_zero():
+    report = compare_modes(Boltzmann, dict(STAGED, drop_one=True), "vectorized", steps=0)
+    comp = report["vectorized"]
+    assert not report.agree and comp.differing_steps == [0] and comp.agreeing_steps == 0
+    assert comp.first_difference.step == 0 and comp.first_difference.missing_ids == (119,)
+    assert "setup differs; agree in 0 of 0 steps; first difference after setup" in comp.describe()
+    report = compare_modes(Boltzmann, dict(STAGED, drop_one=True), "vectorized", steps=2)
+    assert report["vectorized"].differing_steps == [0, 1, 2]
+    same = compare_modes(Boltzmann, STAGED, "vectorized", steps=0)
+    assert same.agree and "identical after setup" in str(same)
+
+
+def test_run_calls_step_observers_after_setup_and_after_each_step():
+    model = Aging({"n": 4, "seed": 1})
+    seen = []
+    model._step_observers.append(lambda m: seen.append((m.t, m._agents_frame().height)))
+    model.run(steps=2)
+    assert seen == [(0, 4), (1, 4), (2, 4)]

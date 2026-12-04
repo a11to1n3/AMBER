@@ -4,7 +4,8 @@ A readable object-oriented step and its vectorised or GPU port share AMBER's
 agent table and its keyed draws, so two implementations of the same rule must
 leave identical agent columns after every step. :func:`compare_modes` runs the
 reference mode and each candidate mode from the same parameters and seed,
-reads the agent table after every step and reports where they first differ.
+reads the agent table after setup and after every step and reports where
+they first differ.
 
 The comparison is a test on the runs it is given, not a proof that two
 implementations agree on every input. Both implementations must take their
@@ -71,7 +72,8 @@ class StepDifference:
     """Everything that differs between two modes after one step."""
 
     step: int
-    """Steps completed when the agent tables were read (1 is the first step)."""
+    """Steps completed when the agent tables were read: 0 is the state after
+    setup, before the first step, and 1 the state after the first step."""
     columns: Tuple[ColumnDifference, ...] = ()
     missing_ids: Tuple[Any, ...] = ()
     """Agent identifiers present in the reference but not in the candidate."""
@@ -120,7 +122,9 @@ class ModeComparison:
     candidate: str
     steps: int
     agreeing_steps: int = 0
+    """Steps (of 1 to ``steps``) after which the tables agree."""
     differing_steps: List[int] = field(default_factory=list)
+    """Steps after which the tables differ; 0 when they differ after setup."""
     first_difference: Optional[StepDifference] = None
     columns_only_in_reference: Tuple[str, ...] = ()
     """Columns that the reference had after some step and the candidate never had."""
@@ -129,16 +133,19 @@ class ModeComparison:
 
     @property
     def agree(self) -> bool:
-        """True when the agent tables (and extra state) match after every step."""
+        """True when the agent tables (and extra state) match after setup and every step."""
         return not self.differing_steps and self.agreeing_steps == self.steps
 
     def describe(self) -> str:
         head = f"{self.candidate} vs {self.reference}: "
         if self.agree:
-            return head + f"identical after all {self.steps} steps"
+            return head + ("identical after setup" if self.steps == 0
+                           else f"identical after setup and all {self.steps} steps")
         first = self.first_difference
-        return (head + f"agree in {self.agreeing_steps} of {self.steps} steps; first difference "
-                f"after step {first.step}: {first.describe()}")
+        setup = "setup differs; " if 0 in self.differing_steps else ""
+        where = "setup" if first.step == 0 else f"step {first.step}"
+        return (head + f"{setup}agree in {self.agreeing_steps} of {self.steps} steps; "
+                f"first difference after {where}: {first.describe()}")
 
 
 class ModeComparisonReport(dict):
@@ -161,7 +168,7 @@ class ModeComparisonReport(dict):
 
     @property
     def agree(self) -> bool:
-        """True when every candidate agrees with the reference after every step."""
+        """True when every candidate agrees with the reference after setup and every step."""
         return all(c.agree for c in self.values())
 
     def describe(self) -> str:
@@ -537,7 +544,7 @@ def _read_agents(model) -> pl.DataFrame:
     return frame
 
 
-def _snapshot(model, columns, state, mode: str, copier: Optional[_Copier] = None
+def _snapshot(model, columns, state, copier: Optional[_Copier] = None
               ) -> Tuple[pl.DataFrame, Optional[Dict[str, Any]]]:
     """The agent table (and ``state=`` values) after a step.
 
@@ -551,9 +558,6 @@ def _snapshot(model, columns, state, mode: str, copier: Optional[_Copier] = None
         copier.begin(model)
     frame = _read_agents(model)
     if columns is not None:
-        absent = [c for c in columns if c not in frame.columns]
-        if absent and reference:
-            raise ValueError(f"columns {absent} are not in the agent table of mode {mode!r}")
         keep = ["id"] + [c for c in columns if c in frame.columns]
     else:
         keep = list(frame.columns)
@@ -618,9 +622,10 @@ def compare_modes(
     """Run a model in a reference mode and in candidate modes, and compare them step by step.
 
     Each run starts from a fresh model built from the same ``parameters`` and
-    seed. After every step the agent table of each candidate is compared with
-    the reference's table after the same step, agent by agent (rows are paired
-    by agent id, whatever their order) and column by column:
+    seed. After setup (reported as step 0) and after every step, the agent
+    table of each candidate is compared with the reference's table at the same
+    point, agent by agent (rows are paired by agent id, whatever their order)
+    and column by column:
 
     * integer, Boolean, string and other non-float values must match exactly,
       including integers above 2**53 and between integer types of different
@@ -650,12 +655,12 @@ def compare_modes(
         steps: steps to run, by default ``parameters['steps']`` or 100.
         columns: agent columns to compare (the ``id`` column is always used to
             pair agents). By default every column of either table. A listed
-            column must be in the reference table; when it is missing from a
-            candidate's table, that step differs.
+            column must be in the reference table after setup or some step;
+            when it is in one table only at a step, that step differs.
         atol, rtol: absolute and relative tolerance for float columns and float
             arrays in ``state``.
         state: optional ``callable(model) -> mapping`` of extra values to compare
-            after every step, such as an environment grid held by model code.
+            after setup and after every step, such as an environment grid held by model code.
             Arrays must have the same shape and dtype; float arrays use the
             tolerance and other arrays must match exactly. Other values are
             compared by value, and the reference's are copied when read.
@@ -667,7 +672,7 @@ def compare_modes(
     Returns:
         :class:`ModeComparisonReport` mapping each candidate name to a
         :class:`ModeComparison`; ``report.agree`` is True when all candidates match
-        the reference after every step.
+        the reference after setup and after every step.
 
     The comparison is a test on the runs it is given, not a proof of equivalence.
     """
@@ -712,7 +717,7 @@ def compare_modes(
     ref_copier = _Copier(copy_notes)
 
     def record_reference(m):
-        table, extra = _snapshot(m, columns, state, ref_name, ref_copier)
+        table, extra = _snapshot(m, columns, state, ref_copier)
         ref_tables.append(table)
         ref_state.append(extra)
 
@@ -726,8 +731,13 @@ def compare_modes(
     if report.seed is None:
         report.seed = getattr(ref_model, "_keyed_seed", None)
     ref_cols = set().union(*(t.columns for t in ref_tables)) if ref_tables else set()
-    if len(ref_tables) != steps:
-        raise RuntimeError(f"the reference ran {len(ref_tables)} observable steps instead of {steps}")
+    if columns is not None:
+        absent = [c for c in columns if c not in ref_cols]
+        if absent:
+            raise ValueError(f"columns {absent} are not in the agent table of mode {ref_name!r}")
+    if len(ref_tables) != steps + 1:
+        raise RuntimeError(f"the reference ran {max(len(ref_tables) - 1, 0)} observable steps "
+                           f"instead of {steps}")
     if check:
         report.certificates = list(getattr(ref_model, "contract_certificates", []) or [])
         if any(v.kind == "premise_p3_violation" for c in report.certificates for v in c.violations):
@@ -741,11 +751,14 @@ def compare_modes(
         comp = ModeComparison(reference=ref_name, candidate=name, steps=steps)
         seen_cols: set = set()
 
-        def compare_step(m, comp=comp, seen_cols=seen_cols, name=name):
-            k = len(comp.differing_steps) + comp.agreeing_steps
+        observed = [0]
+
+        def compare_step(m, comp=comp, seen_cols=seen_cols, name=name, observed=observed):
+            k = observed[0]  # 0 is the state after setup, k the state after step k
             if k >= len(ref_tables):
                 raise RuntimeError(f"mode {name!r} ran more steps than the reference")
-            table, extra = _snapshot(m, columns, state, name)
+            observed[0] += 1
+            table, extra = _snapshot(m, columns, state)
             seen_cols.update(table.columns)
             copy_example = None
             if comp.first_difference is None:
@@ -754,21 +767,20 @@ def compare_modes(
             diffs, dtypes, only_ref, only_cand, missing, extra_ids = _compare_tables(
                 ref_tables[k], table, atol, rtol, max_examples, copy_example)
             state_diff = _compare_state(ref_state[k], extra, atol, rtol) if state is not None else ()
-            step_no = k + 1
             if diffs or dtypes or only_ref or only_cand or missing or extra_ids or state_diff:
-                comp.differing_steps.append(step_no)
+                comp.differing_steps.append(k)
                 if comp.first_difference is None:
                     comp.first_difference = StepDifference(
-                        step_no, diffs, missing, extra_ids, state_diff,
-                        violations_at.get(step_no, ()), dtypes, only_ref, only_cand)
-            else:
+                        k, diffs, missing, extra_ids, state_diff,
+                        violations_at.get(k, ()), dtypes, only_ref, only_cand)
+            elif k:
                 comp.agreeing_steps += 1
 
         _, results = _run(factory, name, cfg, steps, "off", compare_step, seed=report.seed)
         report.results[name] = results
-        observed = comp.agreeing_steps + len(comp.differing_steps)
-        if observed != steps:
-            raise RuntimeError(f"mode {name!r} ran {observed} observable steps instead of {steps}")
+        if observed[0] != steps + 1:
+            raise RuntimeError(f"mode {name!r} ran {max(observed[0] - 1, 0)} observable steps "
+                               f"instead of {steps}")
         comp.columns_only_in_reference = tuple(sorted(ref_cols - seen_cols))
         comp.columns_only_in_candidate = tuple(sorted(seen_cols - ref_cols))
         report[name] = comp

@@ -273,9 +273,10 @@ class Model(BaseModel):
         self._auto_batch_enabled = False
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
-        # Callables that run() calls with the model after each completed step
-        # (used by :func:`ambr.compare.compare_modes` to read the agent table).
-        # run() reads the list once per run, not once per step.
+        # Callables that run() calls with the model once before the first step
+        # and after each completed step (used by :func:`ambr.compare.compare_modes`
+        # to read the agent table). run() reads the list once per run, not once
+        # per step.
         self._step_observers: list = []
         # Pre-step agent frame used by activation replay, and the order a
         # replay asks stage_agents / activate to follow.
@@ -863,7 +864,7 @@ class Model(BaseModel):
         Builds fresh models from this model's class and parameters (this
         instance is not run), runs the reference mode (by default ``'oop'``,
         every agent method in Python) and each mode in ``against``, and
-        compares their agent tables after every step. See
+        compares their agent tables after setup and after every step. See
         :func:`ambr.compare.compare_modes` for the options and the report.
 
         Example::
@@ -3247,6 +3248,9 @@ class Model(BaseModel):
                     self._record_initial_state()
 
                 observers = self._step_observers
+                if observers:
+                    for observer in observers:
+                        observer(self)
                 # Use run_step() to execute exactly one model step per loop iteration.
                 while self.t < max_steps:
                     self.run_step()

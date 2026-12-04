@@ -8,7 +8,7 @@
   a reference mode (`'oop'`: every agent method in Python, automatic batching
   off) and candidate modes (`'vectorized'`, `'gpu'`, or a dict of `device`,
   `mode` and `auto_batch`) from the same seed, and compare the agent tables
-  after every step, pairing agents by id. Integer, Boolean, string and other
+  after setup and after every step, pairing agents by id. Integer, Boolean, string and other
   non-float values must be equal, including integers above 2**53 and
   integers of another width or sign; float columns accept `atol` and `rtol`,
   and only they report a maximum error. NaN matches NaN and a null matches

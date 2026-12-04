@@ -86,7 +86,7 @@ Quick Reference
 
 * :func:`ambr.compare_modes` / :meth:`ambr.Model.compare_modes` - compare the
   agent table of a batched, vectorised or GPU run with the Python loop after
-  every step; see :doc:`compare`
+  setup and after every step; see :doc:`compare`
 
 **Tensor lane:**
 
