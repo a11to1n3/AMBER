@@ -41,6 +41,165 @@ _COMPARISONS = {
 }
 
 
+class _Reason(NamedTuple):
+    """Why a sweep ran in the Python loop: a category, a sentence and a source line."""
+
+    kind: str
+    text: str
+    line: Optional[int] = None
+
+
+_OWN_LIST = "Only calls on the model's full agent list batch."
+_SELECTION = _Reason(
+    "agent_selection",
+    f"The call runs on a selection of agents, such as the result of where() or select(). {_OWN_LIST}",
+)
+_OTHER_LIST = _Reason(
+    "agent_selection",
+    f"The call runs on an agent list other than model.agents. {_OWN_LIST}",
+)
+_SEQUENCE = _Reason(
+    "agent_selection", f"The agents are passed as a plain sequence. {_OWN_LIST}",
+)
+_LIST_SUBCLASS = _Reason(
+    "agent_selection", "The agents are held in a subclass of AgentList. Only calls on a plain AgentList batch.",
+)
+_TOO_FEW = _Reason(
+    "too_few_agents", f"Sweeps over fewer than {_MIN_AGENTS} agents run in the Python loop.",
+)
+_CALL_ARGUMENTS = _Reason(
+    "call_arguments", "The call passes arguments to the method. Only calls without arguments batch.",
+)
+_RANDOM_ORDER = _Reason(
+    "activation_order",
+    "Random activation runs the agents in shuffled order in the Python loop. Only "
+    "sequential activation and method broadcasts batch.",
+)
+_SIMULTANEOUS_ORDER = _Reason(
+    "activation_order",
+    "Simultaneous activation runs the method and then advance for each agent in the "
+    "Python loop. Only sequential activation and method broadcasts batch.",
+)
+_CONTRACT = _Reason(
+    "contract_check",
+    "Contract checking runs each agent call in the Python loop to record its reads and writes.",
+)
+_DEBUGGER = _Reason(
+    "debugger",
+    "A debugger, tracer, profiler or coverage tool is active, so agent calls run in the "
+    "Python loop where it can observe them.",
+)
+_MODEL_ACCESS = _Reason(
+    "custom_attribute_access",
+    "The model class has a custom metaclass or __getattribute__, so its agent state cannot be batched.",
+)
+_MODEL_STATE = _Reason(
+    "custom_attribute_access",
+    "The model replaces its population or write queue, so a batch could bypass them.",
+)
+_AGENT_METACLASS = _Reason(
+    "custom_attribute_access", "The agent class has a custom metaclass, such as ABCMeta.",
+)
+_AGENT_ACCESS = _Reason(
+    "custom_attribute_access",
+    "The agent class defines __getattribute__ or __setattr__, so each call runs in the Python loop.",
+)
+_IDENTITY = _Reason(
+    "custom_attribute_access", "The agent class defines id or model itself, for example as a property.",
+)
+_INSTANCE_METHOD = _Reason(
+    "custom_attribute_access", "An agent replaces the method with an attribute of its own.",
+)
+_CALLABLE_FIELD = _Reason(
+    "custom_attribute_access", "An agent stores a function or other callable under an updated field name.",
+)
+_KEYED_DRAWS = _Reason(
+    "custom_attribute_access",
+    "Keyed draws need the built-in draw method and the model's own integer seed and step. "
+    "The agent or model class replaces one of them.",
+)
+_NOT_FUNCTION = _Reason(
+    "unsupported_operation",
+    "The method is not a plain function, for example a staticmethod, classmethod or callable object.",
+)
+_CLAMP = _Reason(
+    "unsupported_operation",
+    "The module rebinds min or max, so the random walk does not use the built-in functions.",
+)
+_EVENT_NAME = _Reason("unsupported_operation", "A draw event name cannot be encoded as UTF-8.")
+_MIXED = _Reason(
+    "mixed_classes", "The agents in the sweep belong to more than one class. Batching needs one agent class.",
+)
+_IDS = _Reason(
+    "agent_table",
+    "Agent IDs are not unique integers bound to this model, so agents cannot be matched to table rows.",
+)
+_ROWS = _Reason(
+    "agent_table",
+    "The agent list order differs from the agent table rows, for example after sorting or "
+    "shuffling the list. Batching needs the same IDs in the same order.",
+)
+_STALE_POSITIONS = _Reason(
+    "agent_table",
+    "The agent table was changed outside AMBER's write API, so its cached row positions are out of date.",
+)
+_DEVICE_ROWS = _Reason(
+    "agent_table", "The GPU run does not hold these agents' rows on the device with unchanged IDs.",
+)
+_PENDING_OR_BORROWED = _Reason(
+    "column_data",
+    "A field of the random walk has pending writes or is borrowed from earlier in the step.",
+)
+_BORROWED = _Reason(
+    "column_data", "A batched field is borrowed with agents.borrow() in this step.",
+)
+
+
+def _field_on_class(field):
+    return _Reason(
+        "custom_attribute_access",
+        f"The agent class defines {field} itself, for example as a class attribute or "
+        "property. Batched fields are set only on agents, for example in setup().",
+    )
+
+
+def _not_int64(field):
+    return _Reason("column_data", f"The field {field} is not a non-null Int64 column in this step.")
+
+
+def _not_float64(field):
+    return _Reason(
+        "column_data", f"The field {field} is not a non-null Float64 column, which the random walk needs.",
+    )
+
+
+def _not_condition_column(field):
+    return _Reason(
+        "column_data", f"The if test reads {field}, which is not a non-null Int64 or Boolean column in this step.",
+    )
+
+
+def _negative_modulo(field):
+    return _Reason(
+        "column_data",
+        f"The if test takes {field} modulo a constant, and {field} has negative values in this step.",
+    )
+
+
+def _overflow(field):
+    return _Reason(
+        "integer_overflow",
+        f"Updating {field} would leave the Int64 range for some agents. The Python loop keeps "
+        "exact Python integers.",
+    )
+
+
+def _method_reason(code):
+    from ._auto_batch_reasons import explain_method
+
+    return explain_method(code)
+
+
 class _Condition(NamedTuple):
     field: str
     comparison: Optional[str]
@@ -370,18 +529,23 @@ def _read_column(frame, pending, ids, field, *, allow_boolean=False):
 
 
 def _condition_mask(condition: _Condition, frame, pending, ids):
+    return _checked_condition_mask(condition, frame, pending, ids)[0]
+
+
+def _checked_condition_mask(condition: _Condition, frame, pending, ids):
+    """Return the selection mask, or ``None`` and the reason it is unavailable."""
     col = _read_column(frame, pending, ids, condition.field, allow_boolean=condition.comparison is None)
     if col is None:
-        return None
+        return None, _not_condition_column(condition.field)
     if condition.modulus is not None:
         if col.min() < 0:
-            return None
+            return None, _negative_modulo(condition.field)
         col = col % condition.modulus
     if condition.comparison is not None:
         selected = _COMPARISONS[condition.comparison](col, condition.value)
     else:
         selected = col if col.dtype == pl.Boolean else col != 0
-    return ~selected if condition.negate else selected
+    return (~selected if condition.negate else selected), None
 
 
 def _draw_context(model_type, cls, state, frame, bindings):
@@ -406,9 +570,14 @@ def _draw_mask(condition, values):
 
 
 def _apply_device_plan(model, execution, plan, fields, frame, pending, ids, draw_mask):
-    """Keep values and selection masks on the device until a host read."""
-    if not execution.tracked_agents or "id" in execution.dirty_columns or fields & execution.borrowed_columns:
-        return False
+    """Keep values and selection masks on the device until a host read.
+
+    Return ``None`` after the batch, or the reason the batch did not run.
+    """
+    if not execution.tracked_agents or "id" in execution.dirty_columns:
+        return _DEVICE_ROWS
+    if fields & execution.borrowed_columns:
+        return _BORROWED
 
     touched = fields & pending.keys()
     condition = plan.condition if isinstance(plan.condition, _Condition) else None
@@ -419,7 +588,7 @@ def _apply_device_plan(model, execution, plan, fields, frame, pending, ids, draw
         allow_boolean = condition is not None and field == condition.field and condition.comparison is None
         host = _read_column(frame, pending, ids, field, allow_boolean=allow_boolean)
         if host is None:
-            return False
+            return _not_condition_column(field) if allow_boolean else _not_int64(field)
         dtype = np.bool_ if host.dtype == pl.Boolean else np.int64
         if field in execution.dirty_columns:
             current = arrays[field].astype(dtype, copy=True)
@@ -433,36 +602,43 @@ def _apply_device_plan(model, execution, plan, fields, frame, pending, ids, draw
 
     mask = xp.asarray(draw_mask, dtype=xp.bool_) if draw_mask is not None else None
     invalid = None
+    negative = None
     if condition is not None:
         column = candidates.get(condition.field)
         if column is None:
-            return False
+            return _not_condition_column(condition.field)
         if condition.comparison is None:
             if column.dtype not in (np.int64, np.bool_):
-                return False
+                return _not_condition_column(condition.field)
             mask = column != 0
         else:
             if column.dtype != np.int64:
-                return False
+                return _not_condition_column(condition.field)
             if condition.modulus is not None:
-                invalid = column < 0
+                invalid = negative = column < 0
                 column = column % condition.modulus
             mask = _COMPARISONS[condition.comparison](column, condition.value)
         if condition.negate:
             mask = ~mask
 
+    overflow_fields = []
     for field, delta in plan.adjustments:
         column = candidates.get(field)
         if column is None or column.dtype != np.int64:
-            return False
+            return _not_int64(field)
         if not delta:
             continue
         overflows = column > _MAX_I64 - delta if delta > 0 else column < _MIN_I64 - delta
         if mask is not None:
             overflows &= mask
+        overflow_fields.append((field, overflows))
         invalid = overflows if invalid is None else invalid | overflows
     if invalid is not None and xp.any(invalid).item():
-        return False
+        # The batch is rejected; find the first cause only on this path.
+        if negative is not None and xp.any(negative).item():
+            return _negative_modulo(condition.field)
+        return next((_overflow(field) for field, overflows in overflow_fields
+                     if xp.any(overflows).item()), _overflow(plan.adjustments[0][0]))
 
     if touched:
         model._flush_pending_writes(columns=touched)
@@ -475,15 +651,20 @@ def _apply_device_plan(model, execution, plan, fields, frame, pending, ids, draw
         elif (previous := execution.agent_writes[field]) is not None:
             execution.agent_writes[field] = None if mask is None else previous | mask
         execution.dirty_columns.add(field)
-    return True
+    return None
 
 
 def _tracked_sweep_method(agents, method_name):
     """Locate a plain method on the tracked root without invoking descriptors."""
+    return _checked_sweep_method(agents, method_name)[0]
+
+
+def _checked_sweep_method(agents, method_name):
+    """Return ``(state, cls, method)``, or ``None`` and the reason there is none."""
     from .sequences import AgentList
 
     if type(agents) is not AgentList or not agents._agent_objects:
-        return None
+        return None, _SEQUENCE
     objects = agents._agent_objects
     model = agents.model
     model_type = type(model)
@@ -491,63 +672,72 @@ def _tracked_sweep_method(agents, method_name):
         not isinstance(model, Model) or type(model_type) is not type
         or model_type.__getattribute__ is not _MODEL_GET
     ):
-        return None
+        return None, _MODEL_ACCESS
     state = vars(model)
+    if state.get("agents") is not agents:
+        return None, _OTHER_LIST
     if (
-        state.get("agents") is not agents
-        or getattr_static(model_type, "_queue_write", None) is not _QUEUE_WRITE
+        getattr_static(model_type, "_queue_write", None) is not _QUEUE_WRITE
         or "_queue_write" in state or type(state.get("population")) is not Population
     ):
-        return None
+        return None, _MODEL_STATE
     if len(agents._agents_by_id) != len(objects):
-        return None
+        return None, _IDS
     cls = type(objects[0])
-    if type(cls) is not type or cls.__getattribute__ is not _AGENT_GET or cls.__setattr__ is not _AGENT_SET:
-        return None
+    if type(cls) is not type:
+        return None, _AGENT_METACLASS
+    if cls.__getattribute__ is not _AGENT_GET or cls.__setattr__ is not _AGENT_SET:
+        return None, _AGENT_ACCESS
     method = getattr_static(cls, method_name, None)
     if type(method) is not FunctionType:
-        return None
-    return state, cls, method
+        return None, _NOT_FUNCTION
+    return (state, cls, method), None
 
 
 def _tracked_sweep_rows(agents, method_name, state, cls):
     """Check that the scheduling roster and the committed row index agree."""
+    return _checked_sweep_rows(agents, method_name, state, cls)[0]
+
+
+def _checked_sweep_rows(agents, method_name, state, cls):
+    """Return ``(frame, ids, bindings)``, or ``None`` and the reason they disagree."""
     model = agents.model
     bindings = []
     ids = []
     for agent in agents._agent_objects:
         if type(agent) is not cls:
-            return None
+            return None, _MIXED
         attrs = object.__getattribute__(agent, "__dict__")
         if type(attrs) is not dict:
-            return None
+            return None, _AGENT_ACCESS
         aid = attrs.get("id")
-        if (
-            type(aid) is not int or attrs.get("model") is not model or method_name in attrs
-            or agents._agents_by_id.get(aid) is not agent
-        ):
-            return None
+        if type(aid) is not int or attrs.get("model") is not model:
+            return None, _IDS
+        if method_name in attrs:
+            return None, _INSTANCE_METHOD
+        if agents._agents_by_id.get(aid) is not agent:
+            return None, _IDS
         bindings.append(attrs)
         ids.append(aid)
     if len(set(ids)) != len(ids):
-        return None
+        return None, _IDS
 
     frame = state["population"].data
     if type(frame) is not pl.DataFrame:
-        return None
+        return None, _ROWS
     if not frame.is_empty() and ("id" not in frame.columns or frame["id"].to_list() != ids):
-        return None
+        return None, _ROWS
 
     # A frame edited outside the normal write API can leave an old ID cache.
     # Keep the scalar behavior in that case.
     version = state["_id_version"]
     if state.get("_ids_arange_cache") == (version, True) and ids != list(range(len(ids))):
-        return None
+        return None, _STALE_POSITIONS
     positions = state.get("_id_pos_cache")
     if positions is not None and positions[0] == version:
         if any(positions[1].get(aid) != pos for pos, aid in enumerate(ids)):
-            return None
-    return frame, ids, bindings
+            return None, _STALE_POSITIONS
+    return (frame, ids, bindings), None
 
 
 def _interpreter_instrumented():
@@ -574,27 +764,29 @@ def _queue_batch_updates(pending, ids, bindings, updates):
 
 
 def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindings):
+    """Apply a bounded keyed walk; return ``None``, or the reason it did not run."""
     if any(method.__globals__.get(name, method.__builtins__.get(name)) is not builtin
            for name, builtin in _CLAMP_BUILTINS.items()):
-        return False
+        return _CLAMP
     context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
     if context is None:
-        return False
+        return _KEYED_DRAWS
     seed, step = context
     execution = state["_execution"]
     pending = state["_pending_writes"]
     device = execution.config.device == "gpu"
     fields = {update.field for update in plan}
-    if (fields & pending.keys() or fields & execution.borrowed_columns
-            or (device and (not execution.tracked_agents or "id" in execution.dirty_columns))):
-        return False
+    if fields & pending.keys() or fields & execution.borrowed_columns:
+        return _PENDING_OR_BORROWED
+    if device and (not execution.tracked_agents or "id" in execution.dirty_columns):
+        return _DEVICE_ROWS
     columns = {}
     for field in fields:
         if field not in frame.columns or frame[field].dtype != pl.Float64 or frame[field].null_count():
-            return False
+            return _not_float64(field)
         array = execution.device_columns.get(field) if device else frame[field].to_numpy()
         if array is None or array.dtype != np.float64:
-            return False
+            return _not_float64(field)
         columns[field] = array
 
     xp = execution.xp
@@ -612,7 +804,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
                 bounded = xp.where(update.lower < bounded, bounded, update.lower)
                 updates.append((update.field, bounded if device else bounded.tolist()))
     except UnicodeEncodeError:
-        return False
+        return _EVENT_NAME
     if device:
         for field, values in updates:
             columns[field][:] = values
@@ -620,68 +812,89 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
             execution.dirty_columns.add(field)
     else:
         _queue_batch_updates(pending, ids, bindings, updates)
-    return True
+    return None
 
 
 def try_batch(agents, method_name: str) -> int:
-    """Apply an equivalent batch and return the number of calls replaced."""
-    from .sequences import AgentList
+    """Apply an equivalent batch and return the number of calls replaced.
 
-    if type(agents) is not AgentList or len(agents._agent_objects) < _MIN_AGENTS:
-        return 0
-    tracked = _tracked_sweep_method(agents, method_name)
+    When the sweep stays in the Python loop, record why in the model's
+    ``results.info["auto_batch"]["fallbacks"]``.
+    """
+    count, reason = _batch(agents, method_name)
+    if reason is not None:
+        note_unbatched(agents, method_name, reason)
+    return count
+
+
+def _batch(agents, method_name):
+    """Return the number of calls replaced, or 0 and the reason for the Python loop."""
+    from .sequences import AgentList, _SubView
+
+    if type(agents) is not AgentList:
+        if isinstance(agents, _SubView):
+            return 0, _SELECTION
+        return 0, _LIST_SUBCLASS if isinstance(agents, AgentList) else _SEQUENCE
+    if len(agents._agent_objects) < _MIN_AGENTS:
+        return 0, _TOO_FEW
+    tracked, reason = _checked_sweep_method(agents, method_name)
     if tracked is None:
-        return 0
+        return 0, reason
     state, cls, method = tracked
     execution = state.get("_execution")
-    if (
-        not state.get("_auto_batch_enabled") or execution is None
-        or state["_contract"].mode != "off" or state["_contract"]._in_replay
-        or state.get("_activation_override_order") is not None or _interpreter_instrumented()
-        or any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model"))
-    ):
-        return 0
+    if not state.get("_auto_batch_enabled") or execution is None:
+        return 0, None
+    if (state["_contract"].mode != "off" or state["_contract"]._in_replay
+            or state.get("_activation_override_order") is not None):
+        return 0, _CONTRACT
+    if _interpreter_instrumented():
+        return 0, _DEBUGGER
+    if any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model")):
+        return 0, _IDENTITY
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
     if plan is None and not clipped_plan:
-        return 0
+        return 0, _method_reason(method.__code__)
     fields = _plan_fields(plan) if plan is not None else {update.field for update in clipped_plan}
-    if any(getattr_static(cls, field, _MISSING) is not _MISSING for field in fields):
-        return 0
+    for field in fields:
+        if getattr_static(cls, field, _MISSING) is not _MISSING:
+            return 0, _field_on_class(field)
     if execution.exposed_frame is not None:
         reconcile_host_frame(agents.model, execution)
-    rows = _tracked_sweep_rows(agents, method_name, state, cls)
+    rows, reason = _checked_sweep_rows(agents, method_name, state, cls)
     if rows is None:
-        return 0
+        return 0, reason
     frame, ids, bindings = rows
     pending = state["_pending_writes"]
     if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
-        return 0
+        return 0, _CALLABLE_FIELD
     if clipped_plan:
-        if not _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings):
-            return 0
+        reason = _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings)
+        if reason is not None:
+            return 0, reason
         state["_auto_batches"] += 1
         state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids)
+        return len(ids), None
     condition = plan.condition
     draw_mask = None
     if isinstance(condition, _DrawCondition):
         context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
         if context is None:
-            return 0
+            return 0, _KEYED_DRAWS
         seed, step = context
         try:
             draw_mask = _draw_mask(condition, (
                 keyed_uniform(seed, step, aid, condition.event, condition.draw_index) for aid in ids
             ))
         except UnicodeEncodeError:
-            return 0
+            return 0, _EVENT_NAME
     if execution.config.device == "gpu":
-        if not _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask):
-            return 0
+        reason = _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask)
+        if reason is not None:
+            return 0, reason
         state["_auto_batches"] += 1
         state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids)
+        return len(ids), None
 
     mask = None
     selected_ids = ids
@@ -689,9 +902,9 @@ def try_batch(agents, method_name: str) -> int:
     if draw_mask is not None:
         mask = pl.Series(draw_mask, dtype=pl.Boolean)
     elif condition is not None:
-        mask = _condition_mask(condition, frame, pending, ids)
+        mask, reason = _checked_condition_mask(condition, frame, pending, ids)
         if mask is None:
-            return 0
+            return 0, reason
     if mask is not None:
         selected_rows = mask.arg_true().to_list()
         selected_ids = [ids[pos] for pos in selected_rows]
@@ -702,15 +915,76 @@ def try_batch(agents, method_name: str) -> int:
         for field, delta in plan.adjustments:
             column = _read_column(frame, pending, ids, field)
             if column is None:
-                return 0
+                return 0, _not_int64(field)
             if mask is not None:
                 column = column.filter(mask)
             low, high = column.min(), column.max()
             if low + delta < _MIN_I64 or high + delta > _MAX_I64:
-                return 0
+                return 0, _overflow(field)
             updates.append((field, (column + delta).to_list()))
 
     _queue_batch_updates(pending, selected_ids, selected_bindings, updates)
     state["_auto_batches"] += 1
     state["_auto_batched_agent_calls"] += len(ids)
-    return len(ids)
+    return len(ids), None
+
+
+def _sweep_head(agents):
+    """The first agent of a sweep and the number of agents it calls."""
+    from .sequences import AgentList, _SubView
+
+    if isinstance(agents, AgentList):
+        objects = agents._agent_objects
+        return (objects[0] if objects else None), len(objects)
+    if isinstance(agents, _SubView):
+        ids = agents._ids_series()
+        if not len(ids):
+            return None, 0
+        return agents._root()._agents_by_id.get(ids[0]), len(ids)
+    if isinstance(agents, (list, tuple)):
+        return (agents[0] if agents else None), len(agents)
+    return None, 0
+
+
+def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
+    """Record that a sweep ran ``method_name`` in the Python loop, and why.
+
+    Recording is a side effect for ``results.info["auto_batch"]``: it reads
+    only plain attributes and never raises into the run.
+    """
+    try:
+        agent, calls = _sweep_head(agents)
+        if agent is None:
+            return
+        model = object.__getattribute__(agent, "__dict__").get("model")
+        state = object.__getattribute__(model, "__dict__")
+        fallbacks = state.get("_auto_batch_fallbacks")
+        contract = state.get("_contract")
+        if (type(fallbacks) is not dict or not state.get("_auto_batch_enabled")
+                or state.get("_execution") is None or getattr(contract, "_in_replay", False)):
+            return
+        cls = type(agent)
+        method = getattr_static(cls, method_name, None)
+        if method is None:
+            return
+        if isinstance(method, (staticmethod, classmethod)):
+            method = method.__func__
+        code = method.__code__ if type(method) is FunctionType else None
+        key = (cls.__module__, cls.__qualname__, method_name, reason)
+        entry = fallbacks.get(key)
+        if entry is None:
+            entry = fallbacks[key] = {
+                "class": cls.__qualname__,
+                "method": method_name,
+                "file": code.co_filename if code is not None else None,
+                "line": code.co_firstlineno if code is not None else None,
+                "kind": reason.kind,
+                "reason": reason.text,
+                "reason_line": reason.line,
+                "sweeps": 0,
+                "agent_calls": 0,
+            }
+        entry["sweeps"] += 1
+        entry["agent_calls"] += calls
+    except Exception:  # diagnostics must never change the run
+        return

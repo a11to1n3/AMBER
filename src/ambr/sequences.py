@@ -28,7 +28,7 @@ from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent
 from .model import Model
-from ._auto_batch import try_batch
+from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
 
@@ -195,7 +195,9 @@ class _BaseView:
                 method = getattr(agents[0], name, None)
                 if callable(method):
                     def _dispatch(*args, **kwargs):
-                        if not args and not kwargs and (count := try_batch(self, name)):
+                        if args or kwargs:
+                            note_unbatched(self, name, _CALL_ARGUMENTS)
+                        elif count := try_batch(self, name):
                             return np.full(count, None, dtype=object)
                         results = self._call_agents(name, args, kwargs, optional=False)
                         try:
@@ -465,7 +467,9 @@ class _BaseView:
 
     def call(self, method_name: str, *args, **kwargs):
         """Invoke ``method_name`` on each Python Agent in this view."""
-        if not args and not kwargs and (count := try_batch(self, method_name)):
+        if args or kwargs:
+            note_unbatched(self, method_name, _CALL_ARGUMENTS)
+        elif count := try_batch(self, method_name):
             return np.full(count, None, dtype=object)
         results = self._call_agents(method_name, args, kwargs, optional=True)
         try:
