@@ -40,6 +40,7 @@ DOC_PATHS = [
     "docs/index.rst",
     "docs/api/agent.rst",
     "docs/api/base.rst",
+    "docs/api/compare.rst",
     "docs/api/contract.rst",
     "docs/api/environments.rst",
     "docs/api/experiment.rst",
@@ -133,7 +134,10 @@ def _is_self_contained(code: str) -> bool:
     has_import = bool(re.search(r"^\s*(import|from)\s", code, re.M))
     if not has_import:
         return False
-    if "class " in code and (".run(" in code or "grid_search(" in code or "Experiment(" in code):
+    if "class " in code and (
+        ".run(" in code or "grid_search(" in code or "Experiment(" in code
+        or "compare_modes(" in code
+    ):
         return True
     if "print_status" in code or "recommend(" in code:
         return True

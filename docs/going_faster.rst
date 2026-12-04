@@ -78,6 +78,55 @@ and methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
+Its ``"fallbacks"`` list names each agent method that ran in the Python loop
+and says why. A method ``give`` that ends with
+``self.model.agents.by_id(0).wealth += 1`` gets this entry after three steps
+over 1,000 agents:
+
+.. code-block:: text
+
+   {'class': 'Person', 'method': 'give', 'file': '/path/to/model.py', 'line': 15,
+    'kind': 'write_outside_agent',
+    'reason': "The method sets wealth on another agent or object. Batched methods
+               only update the agent's own fields.",
+    'reason_line': 18, 'sweeps': 3, 'agent_calls': 3000}
+
+``line`` is the first line of the method (of the decorated function when a
+decorator wraps it). ``reason_line`` is the line that
+kept it out of a batch, or ``None`` when the cause lies outside the method,
+such as the activation order. ``sweeps`` and ``agent_calls`` count the
+sweeps that ran in the Python loop for that reason. ``kind`` is one of:
+
+* ``write_outside_agent``: the method sets a field of another agent, of the
+  model, or a global variable, or assigns an item of a container held by the
+  model, such as ``self.model.counts[k] += 1``.
+* ``shared_random``: the method draws from a stream shared by all agents, such
+  as ``self.model.random``; use keyed draws instead.
+* ``unsupported_operation``: the method contains a construct that no batched
+  form has, such as a function call, a loop, a ``match`` statement, a local
+  variable, an ``else`` branch, a float constant, or parameters besides
+  ``self``, or a decorator wraps it.
+* ``too_few_agents``: the sweep covers fewer than 64 agents.
+* ``activation_order``: random or simultaneous activation.
+* ``call_arguments``: the call passes arguments to the method.
+* ``agent_selection``: the call runs on a selection such as ``where(...)``
+  or on an agent list other than ``model.agents``.
+* ``contract_check``: ``run(contract=...)`` records every call.
+* ``debugger``: a debugger, tracer, profiler or coverage tool is active.
+* ``custom_attribute_access``: the agent or model class changes attribute
+  access, the class provides the method through ``__getattr__``, an agent
+  replaces the method, or the class itself defines an updated field, for
+  example as a class attribute.
+* ``mixed_classes``: the sweep contains agents of more than one class.
+* ``agent_table``: the agent list and the agent table rows differ, for
+  example after sorting the list.
+* ``column_data``: in that step a field is not a non-null Int64 column
+  (Float64 for a random walk), or a ``%`` test meets a negative value.
+* ``integer_overflow``: an update would leave the Int64 range.
+
+AMBER inspects each method once and records reasons only while
+``auto_batch`` is on. The list does not change which sweeps batch, and
+``results.save()`` keeps it.
 
 A condition can also compare a keyed draw with a constant, such as
 ``self.draw("move", index=2) < 0.45``; AMBER generates the same keyed draws
@@ -196,6 +245,56 @@ Then either:
    from ambr.gpu_ensemble import GPUEnsembleRunner, BatchedWellMixedSIR
    runner = GPUEnsembleRunner(BatchedWellMixedSIR())
    traj = runner.run(n_agents=10_000, steps=50, params={"beta": betas, ...})
+
+Check a batched or GPU run against the Python loop
+--------------------------------------------------
+
+Automatic batching, a hand-written ``step_vectorized()`` and a GPU run must
+leave the same agent table as the Python loop. :func:`ambr.compare_modes` (or
+:meth:`ambr.Model.compare_modes`) builds a fresh model for each mode from the
+same parameters and seed, runs the reference mode ``'oop'`` (every agent
+method in Python, ``auto_batch=False``) and each candidate mode, and compares
+the agent tables after setup and after every step:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Person(am.Agent):
+       def step(self):
+           if self.draw("earn") < 0.25:
+               self.wealth += 1
+
+   class WealthModel(am.Model):
+       def setup(self):
+           self.add_agents(200, agent_class=Person, wealth=1)
+
+       def step(self):
+           self.agents.step()
+
+   modes = ["vectorized", "gpu"] if am.GPU_AVAILABLE else ["vectorized"]
+   report = WealthModel({"seed": 7}).compare_modes(against=modes, steps=20)
+   print(report)
+   assert report.agree
+
+When a mode differs, the report names the first step after which the tables
+differ, each differing column with the number of agents and an example agent,
+and the largest error of float columns. For a vectorised port that drops the
+``wealth > 0`` guard of the Python rule::
+
+   Reference oop, 10 steps, seed 7
+     vectorized vs oop: agree in 2 of 10 steps; first difference after step 3: column 'wealth': 12 agents; e.g. agent 9: 0 vs -1; column 'spent': 12 agents, max error 0.1; e.g. agent 9: 0.2 vs 0.30000000000000004
+
+Integer, Boolean and string columns must match exactly; float columns accept
+``atol=`` and ``rtol=``. A column stored with another dtype or present in one
+mode only, and an agent present in one mode only, also count as differences.
+Both implementations must take random numbers from keyed draws
+(``self.draw(...)``): a shared stream such as ``self.model.random`` is consumed
+in execution order, so the modes cannot agree. ``check=True`` also runs the
+reference under ``contract="check"`` and notes a shared stream in
+``report.notes``. The reference calls every agent method in Python and the
+report keeps its agent table for every step, so compare small and medium
+configurations. See :doc:`api/compare`.
 
 Rule of thumb
 -------------

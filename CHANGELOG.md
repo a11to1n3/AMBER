@@ -2,6 +2,129 @@
 
 ## Unreleased
 
+## v0.7.1 - 2026-12-04
+
+- Swapped-order replay under `contract="check"` treats more model and
+  private agent state as immutable values or records and restores it, so
+  `activation_race` reports for models that hold it get a
+  `divergence_witness`. Previously the swap was skipped whenever the
+  state reached a value listed in the next three items.
+- Kept as immutable values and compared by value: NumPy data types without
+  fields, subarray shape, or metadata, other than `StringDType` (compared
+  with NumPy's `==`); slices whose start, stop, and step are immutable
+  values; and `operator.itemgetter` and `operator.attrgetter` objects whose
+  arguments are immutable values (compared by their arguments). Polars data
+  type classes such as `pl.Float64` are treated as library code and
+  compared by identity, as AMBER's own classes are.
+- Recorded field by field and restored in place: Polars data type instances
+  (`pl.Float64()`, `pl.List(pl.Int64)`, `pl.Struct(...)`) and struct fields;
+  and dataclass instances and namespaces held by a plain object's
+  attributes, which were kept by identity only.
+- Recorded and restored: `functools.partial` objects (function, arguments,
+  keywords dict, and attributes), and NumPy ufuncs such as `np.maximum`
+  (attribute dict) and NumPy's public functions such as `np.sum`
+  (attribute dict and Python implementation). An object with no attributes
+  held by a plain object is recorded as having none.
+- A frozen dataclass, or a Polars data type instance or struct field, whose
+  fields all hold immutable values is compared by its fields, so a step
+  that rebinds an attribute to an equal new one neither changes model state
+  for the certificate nor counts as a divergence.
+- Enum members are still compared by identity, but their state is now
+  recorded and put back: the value (`_value_`), the other attributes
+  except the ones enum sets, and slots (`__slots__`). This covers every
+  member the replay state reaches, also inside an immutable value, a dict
+  key, a set item, or an Object column of a Polars frame or of the agent
+  frame (a public agent attribute such as `(Colour.RED, 1)`). Before, a
+  swapped replay that changed a member's state left the change in the
+  forward run, so `contract="check"` could differ from `contract="off"`,
+  and a step that changed it did not count as a change of model state for
+  the certificate.
+- The swap is still skipped for a Polars expression or `LazyFrame`, a class
+  with a custom metaclass such as an enum class or an ABC, a
+  `pl.Categorical()` that holds a `pl.Categories` object, a ufunc made by
+  `np.frompyfunc`, a structured NumPy data type, one with metadata,
+  `StringDType`, a slice or getter that holds a mutable value, an enum
+  member with a mutable value, attribute, or slot, and an object with attributes held below
+  a plain object, also through a dataclass.
+- Column writes follow one rule on CPU and GPU: when every written value
+  converts to the column's type exactly, the column keeps its type;
+  otherwise a whole-column write gives the column the value's type, and a
+  partial write (view, `at[...]`, `set()`, agent attribute, `scatter_add`,
+  `scatter_max`) widens the column to a type that holds its existing and new
+  values exactly, or raises `TypeError` naming the column when Boolean,
+  integer, float, datetime and duration types offer none. No write truncates,
+  rounds, wraps or reinterprets a value any more; writes involving strings,
+  lists, structs or objects keep the type Polars chooses. Behaviour changes:
+  - CPU: `agents.x = 0` keeps a Float64 column Float64 (it gave Int64), and
+    `agents.f32 = 0.5` keeps Float32 (it gave Float64).
+  - CPU and GPU: a view write of 2.5 to an Int64 column gives Float64 (it
+    stored 2), and 300 written through a view to a UInt8 column gives Int64
+    (it stored 44). `set()` on a view and agent attribute writes follow the
+    same rule: `agent.u8 = 5` keeps UInt8 and `agent.b = 1` keeps Boolean
+    (both gave Int64).
+  - An integer written to some rows of a Datetime column, or a fraction to
+    some rows of an Int64 column holding integers beyond 2**53, raises
+    `TypeError`; it turned the column into Int64 or rounded the integers.
+  - GPU: whole-column assignment gives the CPU result: 300 to a UInt8 column
+    gives Int64 (it stored 44), 2.5 to an Int64 column gives Float64 (it
+    stored 2), and large integers written to a float column are no longer
+    rounded.
+  - `scatter_add` and `scatter_max` keep the column type when every result
+    fits (an Int32 column after `+= 1` stays Int32) and otherwise widen as
+    above; GPU `scatter_add` and both devices' `scatter_max` truncated a
+    float into an integer column, and CPU `scatter_add` widened Int32 to
+    Int64.
+  `commit` still keeps the column type and converts values.
+- Writing `None` to a column, whole, through a view, `at[...]` or `set()`,
+  stores nulls and keeps the column dtype. A view write stored 0, NaN, `True`
+  or -9223372036854775808 instead, a whole-column write gave a Null column,
+  `set(col=None)` on a view changed nothing, and under `gpu()` writing `None`
+  or a list containing `None` to a device-resident column raised.
+- A column that holds nulls keeps its dtype and nulls through later writes
+  and scatter reductions, which leave a null cell null; these writes turned
+  it into Float64 with NaN. A device column released because it holds nulls
+  returns to the device once it no longer does.
+- Under `gpu()`, assigning one device column to another (`agents.a =
+  agents.b`) writes its values instead of storing objects, and a value beyond
+  Int64 gives an Int128 column as on CPU instead of failing.
+- `ambr.compare_modes()` and `Model.compare_modes()` check automatic
+  batching, a vectorised port or a GPU run against the Python loop. They
+  build a fresh model for every mode from one model class and parameters, run
+  a reference mode (`'oop'`: every agent method in Python, automatic batching
+  off) and candidate modes (`'vectorized'`, `'gpu'`, or a dict of `device`,
+  `mode` and `auto_batch`) from the same seed, and compare the agent tables
+  after setup (step 0) and after every step, pairing agents by id. Integer,
+  Boolean, string and other non-float values must be equal, including
+  integers above 2**53 and integers of another width or sign; float columns,
+  and lists and arrays of floats element by element, accept `atol` and
+  `rtol`, and only they report a maximum error. NaN matches NaN and a null
+  matches only a null. Object cells compare by value: agents by class and
+  id, objects without `__eq__` by their attributes; the reference copies
+  them when it reads them, so a later change in place does not alter an
+  earlier step. A column stored with another dtype or present in one table
+  only, and an agent present in one table only, make the step differ. The
+  report gives, for each candidate, the steps that agree and the first
+  differing step with example agents. `state=` compares extra values, and
+  `check=True` runs the reference under `contract="check"` and attaches its
+  violations. `ModeComparisonReport`, `ModeComparison`, `StepDifference` and
+  `ColumnDifference` are exported from `ambr`.
+- `results.info["auto_batch"]["fallbacks"]` lists each agent method that ran in
+  the Python loop: its class, name, source file and first line, a reason
+  category (`kind`), a one-sentence reason, the line of the construct that
+  kept it out of a batch when there is one (`reason_line`), and how many
+  sweeps and agent calls it covered. Recording the reasons does not change
+  which sweeps batch. `results.save()` and `RunResults.load()` keep the list.
+- On CPU, a bounded keyed random walk called through `activate_agents()` or
+  `agents.call()` batches on every step. It used to batch on the first step
+  only, because it refused the writes its own batch had queued until something
+  read the agent table; it now reads queued writes as each agent would, like
+  the integer rules. Results are unchanged.
+- Calling an agent method such as `self.agents.step()` on a population that
+  has no agents, because none were added (`add_agents(0, agent_class=...)`)
+  or all were removed, calls nothing and returns an empty array. It returned
+  the `step` column, so the run failed with "'Series' object is not
+  callable".
+
 ## v0.7.0 - 2026-11-29
 
 - `ambr.gpu.make_keyed_device_rng` returns a counter-based GPU generator.

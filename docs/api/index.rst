@@ -36,6 +36,7 @@ Advanced
    :maxdepth: 2
 
    contract
+   compare
    tensor_lane
    lanes
    gpu
@@ -80,6 +81,12 @@ Quick Reference
 
 * :class:`ambr.contract.ContractCertificate` - Per-step **operational** monitor
   record from ``model.run(contract=...)`` (not a schedule proof)
+
+**Mode comparison:**
+
+* :func:`ambr.compare_modes` / :meth:`ambr.Model.compare_modes` - compare the
+  agent table of a batched, vectorised or GPU run with the Python loop after
+  setup and after every step; see :doc:`compare`
 
 **Tensor lane:**
 

@@ -1,0 +1,206 @@
+"""Column types for agent-table writes.
+
+AMBER changes a value only when asked to. A write keeps a column's type when
+every written value converts to it exactly. Otherwise a whole-column write
+gives the column the values' type, and a partial write (a view, ``at[...]``,
+``set()``, an agent attribute or a scatter reduction) widens the column to a
+type that holds the existing and the new values exactly. When no such type
+exists between Boolean, integer, float, datetime and duration types, a
+partial write raises :class:`TypeError` rather than truncating, rounding,
+wrapping or reinterpreting a value. Writes involving other types (strings,
+lists, structs, objects) keep the type Polars chooses.
+
+Exact conversions are between Boolean, integer and float types, and between
+datetimes or durations of different units with the same time zone.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+import polars as pl
+
+# NumPy has no 128-bit integers, and some Polars versions panic (a
+# BaseException) when asked to convert them, so they are never converted.
+WIDE_INTEGER_DTYPES = tuple(
+    dtype for dtype in (getattr(pl, "Int128", None), getattr(pl, "UInt128", None)) if dtype is not None
+)
+
+_NUMPY_DTYPES: Dict[Any, Optional[np.dtype]] = {}
+
+
+def numpy_dtype(dtype: Any) -> Optional[np.dtype]:
+    """The NumPy dtype of a Boolean, integer or float Polars dtype, else None."""
+    if dtype in WIDE_INTEGER_DTYPES:
+        return None
+    if dtype not in _NUMPY_DTYPES:
+        try:
+            converted = np.dtype(pl.Series("_", [], dtype=dtype).to_numpy().dtype)
+        except Exception:
+            converted = None
+        _NUMPY_DTYPES[dtype] = converted if converted is not None and converted.kind in "biuf" else None
+    return _NUMPY_DTYPES[dtype]
+
+
+def polars_dtype(dtype: Any) -> Any:
+    """The Polars dtype of a NumPy Boolean, integer or float dtype."""
+    return pl.Series("_", np.empty(0, dtype=np.dtype(dtype))).dtype
+
+
+def array_exact(xp: Any, values: Any, dtype: Any) -> bool:
+    """True when every element of ``values`` converts to ``dtype`` exactly.
+
+    Works on NumPy and CuPy arrays without leaving the device. Only Boolean,
+    integer and float types convert. Conversions to an integer type are
+    checked by range (and integrality for floats), conversions of integers to
+    a float type by converting back within range, and float-to-float or
+    to-Boolean conversions by a round trip; no step relies on how a library
+    converts an out-of-range float to an integer, which differs between NumPy
+    (wraps) and CuPy (saturates).
+    """
+    source = np.dtype(values.dtype)
+    dtype = np.dtype(dtype)
+    if source == dtype:
+        return True
+    if source.kind not in "biuf" or dtype.kind not in "biuf":
+        return False
+    if values.size == 0:
+        return True
+    if dtype.kind in "iu":
+        if source.kind == "b":
+            return True
+        info = np.iinfo(dtype)
+        if source.kind in "iu":
+            return bool(values.min() >= info.min) and bool(values.max() <= info.max)
+        if not bool(xp.isfinite(values).all()) or not bool((values == xp.trunc(values)).all()):
+            return False
+        return bool(values.min() >= float(info.min)) and bool(values.max() < float(info.max) + 1.0)
+    with np.errstate(all="ignore"):
+        converted = values.astype(dtype)
+        if source.kind in "iu":
+            info = np.iinfo(source)
+            # A float rounded outside the source range cannot come back exactly.
+            if not (
+                bool(converted.min() >= float(info.min))
+                and bool(converted.max() < float(info.max) + 1.0)
+            ):
+                return False
+        back = converted.astype(source)
+    same = back == values
+    if source.kind == "f":
+        same = same | (xp.isnan(back) & xp.isnan(values))
+    return bool(same.all())
+
+
+def _temporal_kind(dtype: Any) -> Optional[str]:
+    for kind in ("Datetime", "Duration"):
+        base = getattr(pl, kind)
+        if dtype == base or isinstance(dtype, base):
+            if kind == "Datetime":
+                return f"Datetime:{getattr(dtype, 'time_zone', None)}"
+            return kind
+    return None
+
+
+def exact_cast(values: pl.Series, dtype: Any) -> Optional[pl.Series]:
+    """``values`` cast to ``dtype`` when every value converts exactly, else None.
+
+    Nulls convert to any dtype. Other values convert between Boolean, integer
+    and float types without truncation, rounding or wrapping, between any
+    integer type and a 128-bit integer type that holds it, and between
+    datetimes or durations of different units with the same time zone when no
+    precision is lost. ``"1"`` is not converted to ``1``.
+    """
+    if values.dtype == dtype:
+        return values
+    if dtype == pl.Null:
+        return None
+    if values.dtype == pl.Null:
+        return values.cast(dtype)
+    if dtype in WIDE_INTEGER_DTYPES:
+        source = numpy_dtype(values.dtype)
+        if source is not None and source.kind in "biu":
+            if dtype == getattr(pl, "UInt128", None) and source.kind == "i":
+                present = values.drop_nulls()
+                if present.len() and present.min() < 0:
+                    return None
+            return values.cast(dtype)
+        return None
+    target = numpy_dtype(dtype)
+    source = numpy_dtype(values.dtype)
+    if target is not None and source is not None:
+        present = values.drop_nulls() if values.null_count() else values
+        if not array_exact(np, present.to_numpy(), target):
+            return None
+        return values.cast(dtype)
+    kind = _temporal_kind(values.dtype)
+    if kind is not None and kind == _temporal_kind(dtype):
+        try:
+            converted = values.cast(dtype, strict=True)
+            back = converted.cast(values.dtype, strict=True)
+        except Exception:
+            return None
+        return converted if bool(back.eq_missing(values).all()) else None
+    return None
+
+
+def kept_type(values: pl.Series, column_dtype: Any) -> pl.Series:
+    """``values`` in the column's dtype when they convert exactly, else unchanged."""
+    if column_dtype is None:
+        return values
+    cast = exact_cast(values, column_dtype)
+    return values if cast is None else cast
+
+
+def _widening_candidates(old: Any, new: Any) -> List[Any]:
+    """Types to try, in order, for a column of ``old`` that receives ``new`` values."""
+    old_np, new_np = numpy_dtype(old), numpy_dtype(new)
+    candidates: List[Any] = [new]
+    if old_np is not None and new_np is not None:
+        candidates.append(polars_dtype(np.result_type(old_np, new_np)))
+        if old_np.kind in "iu" and new_np.kind in "iu" and old_np.kind != new_np.kind:
+            wide = getattr(pl, "Int128", None)
+            if wide is not None:
+                candidates.append(wide)
+        candidates.append(pl.Float64)
+    return candidates
+
+
+def _checked(dtype: Any) -> bool:
+    """Boolean, integer, float, datetime and duration types follow the strict rule."""
+    return numpy_dtype(dtype) is not None or dtype in WIDE_INTEGER_DTYPES or _temporal_kind(dtype) is not None
+
+
+def partial_write_dtype(column: Optional[pl.Series], values: pl.Series, name: str) -> Any:
+    """The dtype a column takes when ``values`` are written to some of its rows.
+
+    ``column`` is the current column (None when it does not exist yet). The
+    column keeps its dtype when the values convert exactly. Otherwise, when
+    both are Boolean, integer, float, datetime or duration types, it takes the
+    first type that holds its current values and the new values exactly, and
+    :class:`TypeError` is raised when there is none, for example for an
+    integer written into a Datetime column, or a fraction written into an
+    Int64 column that holds integers beyond 2**53. For other types (strings,
+    lists, structs, objects) the result is None: Polars chooses the type, as
+    it always has.
+    """
+    if column is None or column.dtype == pl.Null:
+        return values.dtype
+    old = column.dtype
+    if values.dtype == old or values.dtype == pl.Null or exact_cast(values, old) is not None:
+        return old
+    if not (_checked(old) and _checked(values.dtype)):
+        return None
+    present = column.drop_nulls() if column.null_count() else column
+    for target in _widening_candidates(old, values.dtype):
+        if target == old:
+            continue
+        if exact_cast(values, target) is not None and exact_cast(present, target) is not None:
+            return target
+    raise TypeError(
+        f"Cannot write {values.dtype} values into the {old} column {name!r} on some rows: "
+        f"no column type holds the existing and the new values exactly. Assign the whole "
+        f"column, or cast it first, for example model.agents_df = "
+        f"model.agents_df.with_columns(pl.col({name!r}).cast(...))."
+    )

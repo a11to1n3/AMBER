@@ -81,6 +81,13 @@ from .gpu_ensemble import (
     smac_batch_calibrate,
 )
 from .results import RunResults
+from .compare import (
+    ColumnDifference,
+    ModeComparison,
+    ModeComparisonReport,
+    StepDifference,
+    compare_modes,
+)
 from .lanes import ArrayKernelModel, status, print_status, recommend
 from .scheduling import (
     ACTIVATION_MODES,
@@ -99,7 +106,7 @@ from .scheduling import (
 try:
     __version__ = _metadata_version('ambr')
 except _PackageNotFoundError:
-    __version__ = '0.7.0'
+    __version__ = '0.7.1'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
 
@@ -139,6 +146,12 @@ __all__ = [
     'ContractViolationError',
     'ContractMonitor',
     'CONTRACT_MODES',
+    # Step-by-step comparison of execution modes
+    'compare_modes',
+    'ModeComparisonReport',
+    'ModeComparison',
+    'StepDifference',
+    'ColumnDifference',
     'BaseModel',
     'BaseAgent',
     'AgentList',

@@ -83,7 +83,9 @@ Create your first model:
    print(am.recommend(10_000))
 
 For more examples, check the ``examples/`` directory in the repository.
-See :doc:`changelog` for **0.6.1** (GPU column writes from CuPy arrays,
+See :doc:`changelog` for **0.7.1** (column writes that keep values exact on
+CPU and GPU, fallback reasons, ``compare_modes``, replay witnesses),
+**0.7.0** (keyed counter-based GPU draws), **0.6.1** (GPU column writes from CuPy arrays,
 activation replay that leaves the run unchanged, certificate scope),
 **0.6.0** (automatic batching, keyed draws, and supported CPU sweep
 certificates), **0.5.2** (counter-tape spec 2, contract scope,

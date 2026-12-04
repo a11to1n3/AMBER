@@ -9,6 +9,90 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.7.1] - 2026-12-04
+--------------------
+
+Patch over 0.7.0. Full item list: ``CHANGELOG.md``.
+
+* Swapped-order replay under ``contract="check"`` treats more model and
+  private agent state as immutable values or records and restores it, so
+  ``activation_race`` reports for models that hold it get a
+  ``divergence_witness``. Previously the swap was skipped whenever the
+  state reached a value listed in the next three items.
+* Kept as immutable values and compared by value: NumPy data types without
+  fields, subarray shape, or metadata, other than ``StringDType`` (compared
+  with NumPy's ``==``); slices whose start, stop, and step are immutable
+  values; and ``operator.itemgetter`` and ``operator.attrgetter`` objects whose
+  arguments are immutable values (compared by their arguments). Polars data
+  type classes such as ``pl.Float64`` are treated as library code and
+  compared by identity, as AMBER's own classes are.
+* Recorded field by field and restored in place: Polars data type instances
+  (``pl.Float64()``, ``pl.List(pl.Int64)``, ``pl.Struct(...)``) and struct fields;
+  and dataclass instances and namespaces held by a plain object's
+  attributes, which were kept by identity only.
+* Recorded and restored: ``functools.partial`` objects (function, arguments,
+  keywords dict, and attributes), and NumPy ufuncs such as ``np.maximum``
+  (attribute dict) and NumPy's public functions such as ``np.sum``
+  (attribute dict and Python implementation). An object with no attributes
+  held by a plain object is recorded as having none.
+* A frozen dataclass, or a Polars data type instance or struct field, whose
+  fields all hold immutable values is compared by its fields, so a step
+  that rebinds an attribute to an equal new one neither changes model state
+  for the certificate nor counts as a divergence.
+* Enum members are still compared by identity, but their state is now
+  recorded and put back: the value (``_value_``), the other attributes
+  except the ones enum sets, and slots (``__slots__``). This covers every
+  member the replay state reaches, also inside an immutable value, a dict
+  key, a set item, or an Object column of a Polars frame or of the agent
+  frame (a public agent attribute such as ``(Colour.RED, 1)``). Before, a
+  swapped replay that changed a member's state left the change in the
+  forward run, so ``contract="check"`` could differ from ``contract="off"``,
+  and a step that changed it did not count as a change of model state for
+  the certificate.
+* The swap is still skipped for a Polars expression or ``LazyFrame``, a class
+  with a custom metaclass such as an enum class or an ABC, a
+  ``pl.Categorical()`` that holds a ``pl.Categories`` object, a ufunc made by
+  ``np.frompyfunc``, a structured NumPy data type, one with metadata,
+  ``StringDType``, a slice or getter that holds a mutable value, an enum
+  member with a mutable value, attribute, or slot, and an object with attributes held below
+  a plain object, also through a dataclass.
+* Column writes keep the column's type when every value converts exactly
+  and otherwise change it, never truncating, rounding, wrapping or
+  reinterpreting a value; a partial write that no numeric or temporal type
+  can hold exactly raises ``TypeError``. The rule is the same on CPU and GPU
+  and for whole-column, view, ``at[...]``, ``set()`` and agent attribute
+  writes and scatter reductions. ``agents.x = 0`` now keeps a Float64
+  column, and 2.5 written through a view to an Int64 column gives Float64.
+  See :doc:`api/sequences`.
+* Writing ``None`` stores nulls and keeps the column dtype on every route and
+  device, and a column holding nulls keeps them through later writes.
+* :func:`ambr.compare_modes` and :meth:`ambr.Model.compare_modes` check
+  automatic batching, a vectorised port or a GPU run against the Python loop.
+  They build a fresh model for every mode from one model class and
+  parameters, run the reference mode ``'oop'`` (every agent method in Python,
+  automatic batching off) and candidate modes from the same seed, and compare
+  the agent tables after setup and after every step, pairing agents by id.
+  Integer, Boolean, string and other non-float values must be equal,
+  including integers above 2**53; float columns and lists of floats accept
+  ``atol`` and ``rtol`` and report a maximum error. Object cells compare by
+  value and are copied when the reference reads them. A column stored with
+  another dtype or present in one table only, and an agent present in one
+  table only, make the step differ. See :doc:`api/compare`.
+* ``results.info["auto_batch"]["fallbacks"]`` lists each agent method that
+  ran in the Python loop: its class, name, source file and first line, a
+  reason category (``kind``), a one-sentence reason, the line of the
+  construct that kept it out of a batch when there is one
+  (``reason_line``), and how many sweeps and agent calls it covered.
+  Recording the reasons does not change which sweeps batch.
+  ``results.save()`` and ``RunResults.load()`` keep the list.
+* On CPU, a bounded keyed random walk called through ``activate_agents()``
+  or ``agents.call()`` batches on every step. It used to batch on the first
+  step only, because it refused the writes its own batch had queued until
+  something read the agent table; it now reads queued writes as each agent
+  would, like the integer rules. Results are unchanged.
+* ``self.agents.step()`` and other agent-method calls on a population with no
+  agents call nothing, instead of failing.
+
 [0.7.0] - 2026-11-29
 --------------------
 

@@ -28,9 +28,10 @@ from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent
 from .model import Model
-from ._auto_batch import try_batch
+from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
+from ._dtypes import array_exact, exact_cast, kept_type, numpy_dtype, partial_write_dtype
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -100,6 +101,54 @@ def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
             + (f" for column {name!r}" if name else "")
         )
     return series
+
+
+def _contains_nulls(value: Any) -> bool:
+    """True when an assigned value holds ``None`` or a Polars null."""
+    if value is None:
+        return True
+    if isinstance(value, pl.Series):
+        return value.null_count() > 0
+    if isinstance(value, list):
+        return any(item is None for item in value)
+    if isinstance(value, np.ndarray) and value.dtype.kind == "O":
+        return any(item is None for item in value.ravel())
+    return False
+
+
+def _kept_type(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
+    """``values`` in the existing column's dtype when they convert exactly."""
+    return kept_type(values, df.schema[name]) if name in df.columns else values
+
+
+def _widened(df: pl.DataFrame, values: pl.Series, name: str):
+    """Give a partial write and its column a dtype that holds both exactly.
+
+    Returns the frame, with the column cast when it widens, and the values in
+    that dtype. Raises TypeError when no dtype holds both (see
+    :func:`ambr._dtypes.partial_write_dtype`).
+    """
+    if name not in df.columns or values.dtype == df.schema[name]:
+        return df, values
+    target = partial_write_dtype(df[name], values, name)
+    if target is None:
+        # Strings, lists, structs, objects: the update join chooses the type.
+        return df, values
+    if df.schema[name] != target:
+        df = df.with_columns(df[name].cast(target))
+    return df, values.cast(target)
+
+
+def _device_value(xp: Any, value: Any) -> Any:
+    """``value`` as a NumPy or CuPy array or scalar for an exactness check, or None."""
+    if isinstance(value, pl.Series):
+        return value.to_numpy()
+    if isinstance(value, (list, tuple, dict, set, str, bytes)) or value is None:
+        return None
+    if getattr(value, "shape", None) is not None and len(value.shape) >= 1:
+        return value
+    array = np.asarray(host_value(value))
+    return array.reshape(1) if array.dtype.kind in "biuf" else None
 
 
 def _ensure_columns(df: pl.DataFrame, names: List[str]) -> pl.DataFrame:
@@ -195,7 +244,9 @@ class _BaseView:
                 method = getattr(agents[0], name, None)
                 if callable(method):
                     def _dispatch(*args, **kwargs):
-                        if not args and not kwargs and (count := try_batch(self, name)):
+                        if args or kwargs:
+                            note_unbatched(self, name, _CALL_ARGUMENTS)
+                        elif count := try_batch(self, name):
                             return np.full(count, None, dtype=object)
                         results = self._call_agents(name, args, kwargs, optional=False)
                         try:
@@ -203,6 +254,13 @@ class _BaseView:
                         except (ValueError, TypeError):
                             return results
                     return _dispatch
+            elif agents is not None and callable(getattr(getattr(root, "agent_type", None), name, None)):
+                # A tracked population with no agents left (or none added):
+                # a method call reaches no agent, rather than reading the
+                # ``step`` column or failing.
+                def _dispatch_none(*args, **kwargs):
+                    return np.array([], dtype=object)
+                return _dispatch_none
         if not has_column:
             raise AttributeError(
                 f"{type(self).__name__!r} has no column {name!r}; "
@@ -253,6 +311,12 @@ class _BaseView:
         4. Fallback → ``df.update(on='id')``
         """
         model = self.__dict__["model"]
+        from .device_columns import DeviceColumn
+
+        if isinstance(value, DeviceColumn):
+            # ``agents.a = agents.b`` on GPU: write the column's values. This
+            # is a read of the source column, not a mutable borrow.
+            value = value._array()
         ids = self._ids_series()
         n = ids.len()
         df = model._frame_for_columns()
@@ -275,36 +339,54 @@ class _BaseView:
             model._set_frame(joined, written_columns=[name], target_ids=ids)
             return
 
+        has_nulls = _contains_nulls(value)
+
         # --- GPU whole-population: accept device/host arrays without Polars ---
+        # A device column cannot hold nulls, so the device path is used only
+        # when every value converts to the column's dtype exactly; the column
+        # then keeps its dtype, as on CPU. Other values take the host path
+        # below, which gives the column the values' dtype and refreshes or
+        # releases the device copy.
         if full and type(self) is AgentList:
             from .device_columns import device_scatter_write, model_uses_device_columns
-            from .execution import active_xp, device_column_names
+            from .execution import active_xp, device_column_names, get_device_column
 
             if (
                 model_uses_device_columns(model)
                 and name in device_column_names(model)
+                and not has_nulls
             ):
                 xp = active_xp(model)
-                pos = xp.arange(n, dtype=xp.int64)
-                if isinstance(value, pl.Series):
-                    vals = xp.asarray(value.to_numpy())
-                elif hasattr(value, "shape"):
-                    vals = xp.asarray(value)
-                elif isinstance(value, list):
-                    vals = xp.asarray(value)
-                else:
-                    vals = xp.full(n, value)
-                if getattr(vals, "shape", ()) and int(vals.shape[0]) != n:
-                    raise ValueError(
-                        f"Cannot assign array of length {vals.shape[0]} "
-                        f"to view of length {n} for column {name!r}"
-                    )
-                device_scatter_write(
-                    model, name, pos, vals, positions_on_device=True, target_ids=ids
+                checked = _device_value(xp, value)
+                module = (
+                    xp if getattr(type(checked), "__module__", "").startswith("cupy") else np
                 )
-                return
+                device_dtype = np.dtype(get_device_column(model, name).dtype)
+                if (
+                    checked is not None
+                    and numpy_dtype(df.schema.get(name)) == device_dtype
+                    and array_exact(module, checked, device_dtype)
+                ):
+                    pos = xp.arange(n, dtype=xp.int64)
+                    if isinstance(value, pl.Series):
+                        vals = xp.asarray(checked)
+                    elif getattr(value, "shape", None) is not None and len(value.shape) >= 1:
+                        vals = xp.asarray(value)
+                    else:
+                        vals = xp.full(n, checked[0])
+                    if int(vals.shape[0]) != n:
+                        raise ValueError(
+                            f"Cannot assign array of length {vals.shape[0]} "
+                            f"to view of length {n} for column {name!r}"
+                        )
+                    device_scatter_write(
+                        model, name, pos, vals, positions_on_device=True, target_ids=ids
+                    )
+                    return
 
-        values = _value_to_series(name, value, n)
+        # The column keeps its dtype when every value converts exactly (None
+        # stores nulls in any dtype); otherwise it takes the values' dtype.
+        values = _kept_type(_value_to_series(name, value, n), df, name)
 
         # --- whole-population fast path (root AgentList only) ---------------
         if full and type(self) is AgentList:
@@ -314,7 +396,17 @@ class _BaseView:
             return
 
         # --- subset scatter-write (unique ids, existing numeric column) -----
-        if n > 0 and name in df.columns:
+        # Only for values that keep the column dtype exactly, without nulls in
+        # the values or the column: NumPy and device arrays hold no nulls.
+        # Anything else takes the update join below, which widens the column.
+        if (
+            n > 0
+            and name in df.columns
+            and not has_nulls
+            and values.dtype == df.schema[name]
+            and numpy_dtype(values.dtype) is not None
+            and not df[name].null_count()
+        ):
             try:
                 if positions is None:  # a subview in full table order
                     positions = np.arange(n, dtype=np.int64)
@@ -328,7 +420,7 @@ class _BaseView:
                 if (
                     model_uses_device_columns(model)
                     and name in device_column_names(model)
-                    and vals.dtype != object
+                    and vals.dtype.kind != "O"
                 ):
                     xp = active_xp(model)
                     device_scatter_write(
@@ -343,7 +435,7 @@ class _BaseView:
                 df = model._agents_frame()
                 base = df[name].to_numpy()
                 # Object / mixed columns fall through to the join path.
-                if base.dtype != object and vals.dtype != object:
+                if base.dtype.kind != "O" and vals.dtype.kind != "O":
                     out = apply_scatter_write(base.copy(), positions, vals)
                     _commit_with_columns(
                         model,
@@ -357,11 +449,17 @@ class _BaseView:
                 pass
 
         # --- general update join --------------------------------------------
+        # Values that keep the column dtype are written as they are; others
+        # widen the column to a dtype that holds the old and new values.
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
+        df, values = _widened(df, _kept_type(values, df, name), name)
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
+        # include_nulls: a None written to a row is stored as null there.
         model._set_frame(
-            df.update(update_df, on="id", how="left"), written_columns=[name], target_ids=ids
+            df.update(update_df, on="id", how="left", include_nulls=True),
+            written_columns=[name],
+            target_ids=ids,
         )
 
     @property
@@ -465,7 +563,9 @@ class _BaseView:
 
     def call(self, method_name: str, *args, **kwargs):
         """Invoke ``method_name`` on each Python Agent in this view."""
-        if not args and not kwargs and (count := try_batch(self, method_name)):
+        if args or kwargs:
+            note_unbatched(self, method_name, _CALL_ARGUMENTS)
+        elif count := try_batch(self, method_name):
             return np.full(count, None, dtype=object)
         results = self._call_agents(method_name, args, kwargs, optional=True)
         try:
@@ -608,8 +708,19 @@ class _BaseView:
         df = model._agents_frame()
         full, _ = _ordinary_targets(model, ids, df)
 
+        from .device_columns import DeviceColumn
+
+        # Values keep the existing column's dtype when they convert exactly
+        # (None stores nulls); others give a whole column their dtype and
+        # widen a partial one. A copied device column is written as values.
         series_by_name: Dict[str, pl.Series] = {
-            name: _value_to_series(name, value, n)
+            name: _kept_type(
+                _value_to_series(
+                    name, value._array() if isinstance(value, DeviceColumn) else value, n
+                ),
+                df,
+                name,
+            )
             for name, value in columns.items()
         }
         names = list(series_by_name)
@@ -624,14 +735,16 @@ class _BaseView:
                 target_ids=ids,
             )
         else:
-            # Subset: ensure columns exist, then hash-join update.
+            # Subset: ensure columns exist, widen where needed, then update.
             df = _ensure_columns(df, names)
+            for name in names:
+                df, series_by_name[name] = _widened(df, series_by_name[name], name)
             update_df = pl.DataFrame(
                 [ids.rename("id")]
                 + [s.rename(name) for name, s in series_by_name.items()]
             )
             model._set_frame(
-                df.update(update_df, on="id", how="left"),
+                df.update(update_df, on="id", how="left", include_nulls=True),
                 written_columns=names,
                 target_ids=ids,
             )
@@ -771,19 +884,54 @@ class _BaseView:
 
         new_columns: List[pl.Series] = []
         domains: Dict[str, str] = {}
+        null_masks: Dict[str, np.ndarray] = {}
         for col_name, delta in delta_np.items():
-            if col_name in df.columns:
+            existing = df[col_name] if col_name in df.columns else None
+            if existing is not None and existing.dtype == pl.Null:
+                # An all-null column stays null: null combined with x is null.
+                null_masks[col_name] = np.ones(df.height, dtype=bool)
+                base = np.zeros(df.height, dtype=delta.dtype)
+            elif existing is not None:
+                column = existing
+                if column.null_count():
+                    # A null cell stays null, as null + x is null in Polars.
+                    # Folding into zeros keeps the dtype instead of NaN.
+                    null_masks[col_name] = column.is_null().to_numpy()
+                    column = column.fill_null(strategy="zero")
                 # Copy so we never mutate Polars' backing buffer in place.
-                base = df[col_name].to_numpy().copy()
+                base = column.to_numpy().copy()
             else:
                 base = np.zeros(df.height, dtype=delta.dtype)
+            if base.dtype.kind in "biuf" and getattr(delta, "dtype", np.dtype(object)).kind in "biuf":
+                # Widen as needed, but only to a type that holds the existing
+                # values exactly (an Int64 column beyond 2**53 cannot become
+                # Float64).
+                result_dtype = np.result_type(base.dtype, delta.dtype)
+                if result_dtype != base.dtype:
+                    if not array_exact(np, base, result_dtype):
+                        raise TypeError(
+                            f"Cannot reduce {delta.dtype} values into the {existing.dtype if existing is not None else base.dtype} "
+                            f"column {col_name!r}: {result_dtype} cannot hold its existing values exactly."
+                        )
+                    base = base.astype(result_dtype)
             if operator == "+":
                 out = apply_scatter_add(base, positions, delta)
             else:
                 np.maximum.at(base, positions, delta)
                 out = base
             domains[col_name] = str(getattr(out, "dtype", delta.dtype))
-            new_columns.append(pl.Series(col_name, out, strict=False))
+            folded = pl.Series(col_name, out, strict=False)
+            if col_name in null_masks:
+                folded = pl.select(
+                    pl.when(pl.Series(null_masks[col_name])).then(None).otherwise(folded).alias(col_name)
+                ).to_series()
+            if existing is not None and existing.dtype not in (pl.Null, folded.dtype):
+                # Keep the column type when every result fits it exactly
+                # (an Int32 column after += 1 stays Int32).
+                kept = exact_cast(folded, existing.dtype)
+                if kept is not None:
+                    folded = kept
+            new_columns.append(folded)
 
         # Reductions may commit repeatedly within a step.
         model._set_frame(df.with_columns(new_columns))

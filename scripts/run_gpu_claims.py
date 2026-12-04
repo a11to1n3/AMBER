@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -41,7 +42,16 @@ def _die(msg: str, code: int = 1) -> None:
     raise SystemExit(code)
 
 
+# Child scripts write UTF-8 whatever the locale, and the output is read as UTF-8.
+_UTF8_ENV = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+
+
 def main() -> int:
+    # Report lines quote example and pytest output, which can contain non-ASCII
+    # characters; print them as escapes on an ASCII terminal instead of failing.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--quick",
@@ -207,6 +217,9 @@ def main() -> int:
                 cwd=str(ROOT),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_UTF8_ENV,
                 timeout=180,
             )
             if p.returncode != 0:
@@ -251,6 +264,9 @@ def main() -> int:
                 cwd=str(ROOT),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_UTF8_ENV,
                 timeout=300,
             )
             out = (p.stdout or "") + (p.stderr or "")
@@ -268,7 +284,8 @@ def main() -> int:
                     "--override-ini=addopts=",
                 ]
                 p = subprocess.run(
-                    cmd2, cwd=str(ROOT), capture_output=True, text=True, timeout=300
+                    cmd2, cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+                    encoding="utf-8", errors="replace", env=_UTF8_ENV
                 )
                 out = (p.stdout or "") + (p.stderr or "")
                 if p.returncode != 0:
@@ -300,7 +317,7 @@ def main() -> int:
         + "\n"
     )
     md_path = args.json_out.with_suffix(".md")
-    md_path.write_text("\n".join(report) + "\n")
+    md_path.write_text("\n".join(report) + "\n", encoding="utf-8")
     print(f"WROTE {args.json_out}")
     print(f"WROTE {md_path}")
     return 0 if n_fail == 0 else 1
