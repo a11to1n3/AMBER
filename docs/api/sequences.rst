@@ -26,6 +26,47 @@ Canonical operations on a view:
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
 
+Column types on writes:
+
+A write never changes a value silently. When every written value converts
+to the column's type exactly, the column keeps its type; otherwise the column
+changes type instead of truncating, rounding or wrapping a value.
+
+* Assigning to a whole column (``agents.col = value``) keeps the column's
+  type when the value converts exactly, and otherwise gives the column the
+  type Polars infers for the value. ``agents.x = 0`` keeps a Float64 column
+  Float64; ``agents.f32 = 0.5`` keeps a Float32 column, but
+  ``agents.f32 = 0.1`` gives Float64, since 0.1 is not exact in Float32; and
+  300 written to a UInt8 column gives Int64.
+* A partial write (``agents.where(...).col = value``, ``agents.at[ids].col =
+  value``, ``view.set(col=value)``, an agent attribute ``agent.col = value``,
+  or ``scatter_add`` / ``scatter_max``) keeps the column's type when the
+  values convert exactly, and otherwise widens the column to a type that
+  holds its existing values and the new ones exactly: 2.5 written to an Int64
+  column gives Float64, and a Datetime in milliseconds written to a
+  microsecond column keeps microseconds. When no such type exists, the write
+  raises ``TypeError`` naming the column, for example for an integer written
+  into a Datetime column, or a fraction written into an Int64 column that
+  holds integers beyond 2**53, which Float64 cannot represent.
+* Exact conversions are between Boolean, integer and float types, and
+  between datetimes or durations of different units with the same time zone.
+  Writes that involve other types, such as strings, lists, structs or Python
+  objects, keep the type Polars chooses: a string written into an Int64
+  column gives a String column, as before.
+* ``None`` stores nulls and keeps the column's type on every route, including
+  ``set(col=None)``. Later writes keep the type and the remaining nulls, and
+  scatter reductions leave a null cell null.
+* ``commit`` (the tensor lane) is the exception: it keeps the column's type
+  and converts the values, so 2.5 committed to an Int64 column stores 2.
+
+These rules are the same on CPU and under ``model.gpu().run()``. A
+device-resident column that receives a value it cannot hold exactly, or a
+null, is updated on the host; its device copy is refreshed, or released while
+the column holds nulls and restored once it no longer does. Assigning one
+column to another (``agents.a = agents.b``) writes the column's values. To
+change a column's type deliberately, cast it in the agent table, for example
+``model.agents_df = model.agents_df.with_columns(pl.col("x").cast(pl.Float32))``.
+
 AgentList
 ---------
 
