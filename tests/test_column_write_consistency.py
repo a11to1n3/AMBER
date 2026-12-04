@@ -1,4 +1,4 @@
-"""Column assignment gives the same column on CPU and GPU, and None stores nulls.
+"""Column writes follow one type rule on CPU and GPU, and None stores nulls.
 
 Each case writes one value through one route and checks the resulting column
 dtype and values. The same expectations hold on CPU and, when CuPy and a CUDA
@@ -31,13 +31,20 @@ def _view(column, value):
 
 # label -> (column, write, expected dtype, expected values after the step)
 CASES = {
-    # Whole-column assignment takes the value's dtype on both devices.
+    # A whole-column write keeps the column dtype when every value converts
+    # exactly, and otherwise gives the column the value's dtype.
     "uint8 column <- 300": ("u8", _whole("u8", 300), "Int64", [300] * N),
+    "uint8 column <- 7": ("u8", _whole("u8", 7), "UInt8", [7] * N),
     "int64 column <- 2.5": ("i64", _whole("i64", 2.5), "Float64", [2.5] * N),
-    "float64 column <- 0": ("f64", _whole("f64", 0), "Int64", [0] * N),
-    "float32 column <- 0.5": ("f32", _whole("f32", 0.5), "Float64", [0.5] * N),
+    "int64 column <- 2.0": ("i64", _whole("i64", 2.0), "Int64", [2] * N),
+    "float64 column <- 0": ("f64", _whole("f64", 0), "Float64", [0.0] * N),
+    "float32 column <- 0.5": ("f32", _whole("f32", 0.5), "Float32", [0.5] * N),
+    "float32 column <- 0.1": ("f32", _whole("f32", 0.1), "Float64", [0.1] * N),
     "int64 column <- 7": ("i64", _whole("i64", 7), "Int64", [7] * N),
     "float64 column <- 1.5": ("f64", _whole("f64", 1.5), "Float64", [1.5] * N),
+    "bool column <- 1": ("b", _whole("b", 1), "Boolean", [True] * N),
+    "bool column <- 2": ("b", _whole("b", 2), "Int64", [2] * N),
+    "int64 column <- '1'": ("i64", _whole("i64", "1"), "String", ["1"] * N),
     # None stores nulls and keeps the column dtype.
     "int64 column <- None": ("i64", _whole("i64", None), "Int64", [None] * N),
     "int64 column <- [None, 5, 6, 7]": ("i64", _whole("i64", [None, 5, 6, 7]), "Int64", [None, 5, 6, 7]),
@@ -45,10 +52,13 @@ CASES = {
     "float64 view <- None": ("f64", _view("f64", None), "Float64", [0.0, 1.0, None, None]),
     "bool view <- None": ("b", _view("b", None), "Boolean", [False, False, None, None]),
     "string view <- None": ("s", _view("s", None), "String", ["a", "b", None, None]),
-    # A view write keeps the column dtype with or without nulls.
-    "int64 view <- [None, 2.5]": ("i64", _view("i64", [None, 2.5]), "Int64", [0, 1, None, 2]),
-    "int64 view <- [3.5, 2.5]": ("i64", _view("i64", [3.5, 2.5]), "Int64", [0, 1, 3, 2]),
+    # A view write keeps the column dtype when every value converts exactly,
+    # and otherwise widens the column; it never truncates or wraps around.
+    "int64 view <- [None, 2.5]": ("i64", _view("i64", [None, 2.5]), "Float64", [0.0, 1.0, None, 2.5]),
+    "int64 view <- [3.5, 2.5]": ("i64", _view("i64", [3.5, 2.5]), "Float64", [0.0, 1.0, 3.5, 2.5]),
+    "int64 view <- [3.0, 2.0]": ("i64", _view("i64", [3.0, 2.0]), "Int64", [0, 1, 3, 2]),
     "int64 view <- 9": ("i64", _view("i64", 9), "Int64", [0, 1, 9, 9]),
+    "uint8 view <- 300": ("u8", _view("u8", 300), "Int64", [0, 0, 300, 300]),
 }
 
 
@@ -163,6 +173,26 @@ def test_set_with_none_stores_nulls_and_keeps_the_dtype(route, device):
     frame = _run(model, device)
     assert str(frame.schema["k"]) == "Int64"
     assert frame["k"].to_list() == ([0, 1, None, None] if route == "view" else [None] * N)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    ("value", "dtype", "expected"),
+    [(2.5, "Float64", [0.0, 1.0, 2.5, 2.5]), (2.0, "Int64", [0, 1, 2, 2])],
+)
+def test_set_on_a_view_follows_the_same_rule_as_assignment(value, dtype, expected, device):
+    model = _stepwise([lambda a: a.where(a.w >= 2).set(k=value)], k=np.arange(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == dtype
+    assert frame["k"].to_list() == expected
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_scatter_max_of_a_float_into_an_integer_column_gives_float64(device):
+    model = _stepwise([lambda a: a.at[[0, 1]].scatter_max(k=1.5)], k=np.zeros(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Float64"
+    assert frame["k"].to_list() == [1.5, 1.5, 0.0, 0.0]
 
 
 @pytest.mark.parametrize("device", DEVICES)

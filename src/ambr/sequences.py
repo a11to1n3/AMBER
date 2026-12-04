@@ -115,74 +115,106 @@ def _contains_nulls(value: Any) -> bool:
     return False
 
 
-def _assigned_dtype(name: str, value: Any) -> Optional[pl.DataType]:
-    """The column dtype that assigning ``value`` to a whole column gives on CPU.
+def _array_lossless(xp: Any, values: Any, dtype: Any) -> bool:
+    """True when every element of ``values`` converts to ``dtype`` exactly.
 
-    Matches the dtype :func:`_value_to_series` infers, without building a
-    length-``n`` column or copying a device array to the host. Returns None
-    when the dtype cannot be found that way (lists, object arrays).
+    Works on NumPy and CuPy arrays without leaving the device. Only Boolean,
+    integer and float types convert: an integer target needs integers, or
+    finite integral floats, in range; a float or Boolean target needs each
+    value to come back unchanged (NaN stays NaN). A conversion that would
+    truncate, wrap around or round is not exact.
     """
-    if isinstance(value, pl.Series):
-        return value.dtype
-    shape = getattr(value, "shape", None)
-    if shape is not None and len(shape) >= 1:
-        dtype = np.dtype(getattr(value, "dtype", object))
-        if dtype.kind == "O":
-            return None
-        return pl.Series(name, np.empty(0, dtype=dtype)).dtype
-    if isinstance(value, (list, tuple, dict, set)):
-        return None
-    return pl.Series(name, [host_value(value)], strict=False).dtype
-
-
-def _scatter_fits(values: np.ndarray, dtype: np.dtype) -> bool:
-    """True when NumPy can store ``values`` in ``dtype`` without wrapping.
-
-    Integer targets take integers in range and finite floats whose truncated
-    value is in range; anything else would wrap or become undefined, so the
-    write takes the update join, where the value widens the column.
-    """
-    if dtype.kind not in "iu" or values.dtype.kind == "b" or values.size == 0:
+    source = np.dtype(values.dtype)
+    dtype = np.dtype(dtype)
+    if source == dtype:
         return True
-    if values.dtype.kind in "iu":
-        if np.can_cast(values.dtype, dtype):
+    if source.kind not in "biuf" or dtype.kind not in "biuf":
+        return False
+    if values.size == 0:
+        return True
+    if dtype.kind in "iu":
+        if source.kind == "b":
             return True
         info = np.iinfo(dtype)
-        return bool(values.min() >= info.min and values.max() <= info.max)
-    if values.dtype.kind == "f":
-        if not np.isfinite(values).all():
+        if source.kind in "iu":
+            return bool(values.min() >= info.min) and bool(values.max() <= info.max)
+        if not bool(xp.isfinite(values).all()) or not bool((values == xp.trunc(values)).all()):
             return False
-        info = np.iinfo(dtype)
-        truncated = np.trunc(values)
-        return bool(
-            truncated.min() >= float(info.min) and truncated.max() < float(info.max) + 1.0
-        )
-    return False
+        return bool(values.min() >= float(info.min)) and bool(values.max() < float(info.max) + 1.0)
+    with np.errstate(all="ignore"):
+        back = values.astype(dtype).astype(source)
+    same = back == values
+    if source.kind == "f":
+        same = same | (xp.isnan(back) & xp.isnan(values))
+    return bool(same.all())
 
 
-def _view_series(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
-    """Convert view-write values to the existing column's dtype when Polars can.
+_NUMPY_DTYPES: Dict[Any, Optional[np.dtype]] = {}
+# NumPy has no 128-bit integers, and some Polars versions panic (a
+# BaseException) when asked to convert them, so they are never converted.
+_WIDE_INTEGER_DTYPES = tuple(
+    dtype for dtype in (getattr(pl, "Int128", None), getattr(pl, "UInt128", None)) if dtype is not None
+)
 
-    This is the conversion the scatter write applies (2.5 into Int64 stores
-    2). Values the cast rejects, such as an overflow or a string, are left as
-    they are, so the update join widens the column.
+
+def _numpy_dtype(dtype: Any) -> Optional[np.dtype]:
+    """The NumPy dtype of a Boolean, integer or float Polars dtype, else None."""
+    if dtype in _WIDE_INTEGER_DTYPES:
+        return None
+    if dtype not in _NUMPY_DTYPES:
+        try:
+            numpy_dtype = np.dtype(pl.Series("_", [], dtype=dtype).to_numpy().dtype)
+        except Exception:
+            numpy_dtype = None
+        _NUMPY_DTYPES[dtype] = numpy_dtype if numpy_dtype is not None and numpy_dtype.kind in "biuf" else None
+    return _NUMPY_DTYPES[dtype]
+
+
+def _exact_cast(values: pl.Series, dtype: Any) -> Optional[pl.Series]:
+    """``values`` cast to ``dtype`` when every value converts exactly, else None.
+
+    Nulls convert to any dtype. Other values convert only between Boolean,
+    integer and float types, and only when none is truncated, wrapped around
+    or rounded (:func:`_array_lossless`); ``"1"`` is not converted to ``1``.
+    """
+    if values.dtype == dtype:
+        return values
+    if dtype == pl.Null:
+        return None
+    if values.dtype == pl.Null:
+        return values.cast(dtype)
+    source, target = _numpy_dtype(values.dtype), _numpy_dtype(dtype)
+    if source is None or target is None:
+        return None
+    present = values.drop_nulls() if values.null_count() else values
+    if not _array_lossless(np, present.to_numpy(), target):
+        return None
+    return values.cast(dtype)
+
+
+def _kept_type(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
+    """Give ``values`` the existing column's dtype when they convert exactly.
+
+    Otherwise they are returned unchanged: a whole-column write then gives the
+    column the values' dtype, and the update join of a partial write widens
+    the column to a dtype that holds both.
     """
     if name not in df.columns:
         return values
-    dtype = df.schema[name]
-    if dtype == pl.Null or values.dtype == dtype:
-        return values
-    try:
-        return values.cast(dtype)
-    except (pl.exceptions.PolarsError, TypeError, ValueError):
-        return values
+    cast = _exact_cast(values, df.schema[name])
+    return values if cast is None else cast
 
 
-def _null_cast(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
-    """Give an all-None value the existing column's dtype, so it stores nulls."""
-    if values.dtype == pl.Null and name in df.columns and df.schema[name] != pl.Null:
-        return values.cast(df.schema[name])
-    return values
+def _device_value(xp: Any, value: Any) -> Any:
+    """``value`` as a NumPy or CuPy array or scalar for an exactness check, or None."""
+    if isinstance(value, pl.Series):
+        return value.to_numpy()
+    if isinstance(value, (list, tuple, dict, set, str, bytes)) or value is None:
+        return None
+    if getattr(value, "shape", None) is not None and len(value.shape) >= 1:
+        return value
+    array = np.asarray(host_value(value))
+    return array.reshape(1) if array.dtype.kind in "biuf" else None
 
 
 def _ensure_columns(df: pl.DataFrame, names: List[str]) -> pl.DataFrame:
@@ -367,42 +399,48 @@ class _BaseView:
         has_nulls = _contains_nulls(value)
 
         # --- GPU whole-population: accept device/host arrays without Polars ---
-        # A device column keeps its dtype and cannot hold nulls, so the device
-        # path is used only when the value gives the column dtype it already
-        # has on CPU. Other values take the host path below, which gives the
-        # column the CPU dtype and refreshes or releases the device copy.
+        # A device column cannot hold nulls, so the device path is used only
+        # when every value converts to the column's dtype exactly; the column
+        # then keeps its dtype, as on CPU. Other values take the host path
+        # below, which gives the column the values' dtype and refreshes or
+        # releases the device copy.
         if full and type(self) is AgentList:
             from .device_columns import device_scatter_write, model_uses_device_columns
-            from .execution import active_xp, device_column_names
+            from .execution import active_xp, device_column_names, get_device_column
 
             if (
                 model_uses_device_columns(model)
                 and name in device_column_names(model)
                 and not has_nulls
-                and _assigned_dtype(name, value) == df.schema.get(name)
             ):
                 xp = active_xp(model)
-                pos = xp.arange(n, dtype=xp.int64)
-                if isinstance(value, pl.Series):
-                    vals = xp.asarray(value.to_numpy())
-                elif hasattr(value, "shape"):
-                    vals = xp.asarray(value)
-                elif isinstance(value, list):
-                    vals = xp.asarray(value)
-                else:
-                    vals = xp.full(n, value)
-                if getattr(vals, "shape", ()) and int(vals.shape[0]) != n:
-                    raise ValueError(
-                        f"Cannot assign array of length {vals.shape[0]} "
-                        f"to view of length {n} for column {name!r}"
-                    )
-                device_scatter_write(
-                    model, name, pos, vals, positions_on_device=True, target_ids=ids
+                checked = _device_value(xp, value)
+                module = (
+                    xp if getattr(type(checked), "__module__", "").startswith("cupy") else np
                 )
-                return
+                if checked is not None and _array_lossless(
+                    module, checked, get_device_column(model, name).dtype
+                ):
+                    pos = xp.arange(n, dtype=xp.int64)
+                    if isinstance(value, pl.Series):
+                        vals = xp.asarray(checked)
+                    elif getattr(value, "shape", None) is not None and len(value.shape) >= 1:
+                        vals = xp.asarray(value)
+                    else:
+                        vals = xp.full(n, checked[0])
+                    if int(vals.shape[0]) != n:
+                        raise ValueError(
+                            f"Cannot assign array of length {vals.shape[0]} "
+                            f"to view of length {n} for column {name!r}"
+                        )
+                    device_scatter_write(
+                        model, name, pos, vals, positions_on_device=True, target_ids=ids
+                    )
+                    return
 
-        # Writing only None keeps the column's dtype and stores nulls.
-        values = _null_cast(_value_to_series(name, value, n), df, name)
+        # The column keeps its dtype when every value converts exactly (None
+        # stores nulls in any dtype); otherwise it takes the values' dtype.
+        values = _kept_type(_value_to_series(name, value, n), df, name)
 
         # --- whole-population fast path (root AgentList only) ---------------
         if full and type(self) is AgentList:
@@ -412,9 +450,17 @@ class _BaseView:
             return
 
         # --- subset scatter-write (unique ids, existing numeric column) -----
-        # NumPy and device arrays have no nulls, so values with nulls take the
-        # update join below.
-        if n > 0 and name in df.columns and not has_nulls and not df[name].null_count():
+        # Only for values that keep the column dtype exactly, without nulls in
+        # the values or the column: NumPy and device arrays hold no nulls.
+        # Anything else takes the update join below, which widens the column.
+        if (
+            n > 0
+            and name in df.columns
+            and not has_nulls
+            and values.dtype == df.schema[name]
+            and _numpy_dtype(values.dtype) is not None
+            and not df[name].null_count()
+        ):
             try:
                 if positions is None:  # a subview in full table order
                     positions = np.arange(n, dtype=np.int64)
@@ -423,13 +469,12 @@ class _BaseView:
                     device_scatter_write,
                     model_uses_device_columns,
                 )
-                from .execution import active_xp, device_column_names, get_device_column
+                from .execution import active_xp, device_column_names
 
                 if (
                     model_uses_device_columns(model)
                     and name in device_column_names(model)
                     and vals.dtype.kind != "O"
-                    and _scatter_fits(vals, np.dtype(get_device_column(model, name).dtype))
                 ):
                     xp = active_xp(model)
                     device_scatter_write(
@@ -444,7 +489,7 @@ class _BaseView:
                 df = model._agents_frame()
                 base = df[name].to_numpy()
                 # Object / mixed columns fall through to the join path.
-                if base.dtype.kind != "O" and vals.dtype.kind != "O" and _scatter_fits(vals, base.dtype):
+                if base.dtype.kind != "O" and vals.dtype.kind != "O":
                     out = apply_scatter_write(base.copy(), positions, vals)
                     _commit_with_columns(
                         model,
@@ -458,9 +503,11 @@ class _BaseView:
                 pass
 
         # --- general update join --------------------------------------------
+        # Values that keep the column dtype are written as they are; others
+        # widen the column to a dtype that holds the old and new values.
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
-        values = _view_series(values, df, name)
+        values = _kept_type(values, df, name)
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
         # include_nulls: a None written to a row is stored as null there.
         model._set_frame(
@@ -715,10 +762,11 @@ class _BaseView:
 
         from .device_columns import DeviceColumn
 
-        # An all-None value takes the existing column's dtype, so it stores
-        # nulls; a copied device column is written as its values.
+        # Values keep the existing column's dtype when they convert exactly
+        # (None stores nulls); others give a whole column their dtype and
+        # widen a partial one. A copied device column is written as values.
         series_by_name: Dict[str, pl.Series] = {
-            name: _null_cast(
+            name: _kept_type(
                 _value_to_series(
                     name, value._array() if isinstance(value, DeviceColumn) else value, n
                 ),
@@ -902,6 +950,11 @@ class _BaseView:
             if operator == "+":
                 out = apply_scatter_add(base, positions, delta)
             else:
+                # Promote first, as apply_scatter_add does: a float maximum in
+                # an integer column is not truncated.
+                result_dtype = np.result_type(base.dtype, delta.dtype)
+                if base.dtype != result_dtype:
+                    base = base.astype(result_dtype)
                 np.maximum.at(base, positions, delta)
                 out = base
             domains[col_name] = str(getattr(out, "dtype", delta.dtype))

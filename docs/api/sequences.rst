@@ -26,28 +26,40 @@ Canonical operations on a view:
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
 
-Column types on assignment:
+Column types on writes:
 
-* Assigning to a whole column (``agents.col = value``) gives the column the
-  type Polars infers for the value: a Python ``int`` gives Int64 and a
-  ``float`` gives Float64, so ``agents.x = 0`` turns a Float64 column into
-  Int64.
-* A write through a view (``agents.where(...).col = value``) keeps the
-  column's type and converts the value to it, so 2.5 written to an Int64
-  column stores 2. A value the type cannot hold, such as 300 for a UInt8
-  column or a string for an Int64 column, widens the column instead of
-  wrapping around or failing.
-* ``None`` stores nulls and keeps the column's type on either route, and so
-  does ``set(col=None)`` on a view or the whole population. Later writes keep
-  the type and the remaining nulls.
-* ``scatter_add`` leaves a null cell null, and adding a float to an integer
-  column gives a Float64 column.
+A write never changes a value silently. When every written value converts
+to the column's type exactly, the column keeps its type; otherwise the column
+changes type instead of truncating, rounding or wrapping the value.
+
+* Assigning to a whole column (``agents.col = value``) keeps the column's
+  type when the value converts exactly, and otherwise gives the column the
+  type Polars infers for the value. ``agents.x = 0`` keeps a Float64 column
+  Float64; ``agents.f32 = 0.5`` keeps a Float32 column, but
+  ``agents.f32 = 0.1`` gives Float64, since 0.1 is not exact in Float32; and
+  300 written to a UInt8 column gives Int64.
+* A write through a view (``agents.where(...).col = value``,
+  ``agents.at[ids].col = value`` or ``view.set(col=value)``) keeps the
+  column's type when the values convert exactly, and otherwise widens the
+  column to a type that holds the old and new values: 2.5 written to an Int64
+  column gives Float64, and a string gives String.
+* Exact conversions are between Boolean, integer and float types only, so the
+  string ``"1"`` is not converted to the integer 1.
+* ``None`` stores nulls and keeps the column's type on every route, including
+  ``set(col=None)``. Later writes keep the type and the remaining nulls.
+* ``scatter_add`` and ``scatter_max`` leave a null cell null and widen the
+  column when needed, so adding or taking the maximum with a float in an
+  integer column gives Float64.
+* ``commit`` (the tensor lane) is the exception: it keeps the column's type
+  and converts the values, so 2.5 committed to an Int64 column stores 2.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
-device-resident column that receives a value of another type, or a null, is
-updated on the host; its device copy is refreshed, or released while the
-column holds nulls and restored once it no longer does. Assigning one
-column to another (``agents.a = agents.b``) writes the column's values.
+device-resident column that receives a value it cannot hold exactly, or a
+null, is updated on the host; its device copy is refreshed, or released while
+the column holds nulls and restored once it no longer does. Assigning one
+column to another (``agents.a = agents.b``) writes the column's values. To
+change a column's type deliberately, cast it in the agent table, for example
+``model.agents_df = model.agents_df.with_columns(pl.col("x").cast(pl.Float32))``.
 
 AgentList
 ---------
