@@ -13,6 +13,7 @@ Core modelling
 * ``AgentList``, ``Population``, ``BatchUpdateContext``
 * ``GridEnvironment``, ``SpaceEnvironment``, ``NetworkEnvironment``
 * ``RunResults``
+* ``Memory``
 
 Execution & lanes
 -----------------

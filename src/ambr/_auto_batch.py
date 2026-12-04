@@ -164,6 +164,21 @@ _BORROWED = _Reason(
 )
 
 
+def _not_memory(field):
+    return _Reason(
+        "unsupported_operation",
+        f"{field} is not an ambr.Memory of the model, so {field}.push() runs in the Python loop.",
+    )
+
+
+def _memory_values(field, error):
+    return _Reason(
+        "column_data",
+        f"A value pushed into the memory {field} cannot be stored there ({error}). The Python "
+        "loop raises the error at the agent that pushes it.",
+    )
+
+
 def _field_on_class(field):
     return _Reason(
         "custom_attribute_access",
@@ -400,6 +415,112 @@ def _clipped_draw_update(code, instructions):
                     or lower > upper or scale < 0 or offset < 0):
                 return None
             return _ClippedDrawUpdate(field, constants["event"], constants[7], lower, upper, scale, offset)
+    return None
+
+
+class _MemoryPush(NamedTuple):
+    memory: str
+    field: Optional[str]
+    constant: object
+
+
+def _push_field_example(agent):
+    agent.memory.push(agent.field)
+
+
+def _push_constant_example(agent):
+    agent.memory.push(7)
+
+
+_PUSH_SHAPES = []
+for _example in (_push_field_example, _push_constant_example):
+    _ops = [op for op in dis.get_instructions(_example) if op.opname not in _IGNORED_OPS]
+    _pop = next(i for i, op in enumerate(_ops) if op.opname == "POP_TOP")
+    _PUSH_SHAPES.append(_call_shape(_example.__code__, _ops[:_pop + 1]))
+
+
+def _memory_push(code, instructions):
+    """The push of one ``self.<memory>.push(self.<field> or constant)`` statement, or None."""
+    shape = _call_shape(code, instructions)
+    for template in _PUSH_SHAPES:
+        if len(shape) != len(template):
+            continue
+        memory = field = None
+        constant: object = None
+        for (name, value), (want_name, want_value) in zip(shape, template):
+            if name != want_name:
+                break
+            if want_value == "memory":
+                memory = value
+            elif want_value == "field":
+                field = value
+            elif name == "constant":
+                if type(value) not in (bool, int, float):
+                    break
+                constant = value
+            elif value != want_value:
+                break
+        else:
+            if type(memory) is not str or memory.startswith("_") or memory in _AGENT_PROTECTED_ATTRS:
+                return None
+            if field is not None and (
+                type(field) is not str or field.startswith("_") or field in ("model", "p")
+            ):
+                return None
+            return _MemoryPush(memory, field, constant)
+    return None
+
+
+@lru_cache(maxsize=256)
+def _memory_push_plan(code: CodeType) -> tuple[_MemoryPush, ...]:
+    """Recognize a method whose body only pushes own fields or constants into memories."""
+    unsupported = CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    if (code.co_argcount != 1 or code.co_kwonlyargcount or code.co_flags & unsupported
+            or getattr(code, "co_exceptiontable", b"")):
+        return ()
+    instructions = list(islice((op for op in dis.get_instructions(code) if op.opname not in _IGNORED_OPS), 61))
+    end = _return_size(instructions)
+    if not end or len(instructions) > 60:
+        return ()
+    pushes = []
+    start = 0
+    body = instructions[:-end]
+    for index, instruction in enumerate(body):
+        if instruction.opname != "POP_TOP":
+            continue
+        push = _memory_push(code, body[start:index + 1])
+        if push is None:
+            return ()
+        pushes.append(push)
+        start = index + 1
+    return tuple(pushes) if pushes and start == len(body) and len(pushes) <= 4 else ()
+
+
+def _apply_push_plan(model, plan, state, size):
+    """Push into the memories for every agent; return ``None``, or the reason it did not run."""
+    declared = state.get("_memories") or {}
+    for push in plan:
+        if push.memory not in declared:
+            return _not_memory(push.memory)
+        if push.field is not None and push.field in declared:
+            return _memory_values(push.memory, f"{push.field} is a memory, not one value per agent")
+    execution = state["_execution"]
+    device = execution.config.device == "gpu"
+    xp = execution.xp if device else np
+    if device and (not execution.tracked_agents or "id" in execution.dirty_columns):
+        return _DEVICE_ROWS
+    staged = []
+    # Read and check every value first: the loop would raise at the first
+    # value that cannot be stored, before later agents push anything.
+    for push in plan:
+        memory = declared[push.memory]
+        source = push.field if push.field is not None else push.constant
+        try:
+            staged.append((memory, memory._incoming(source, size, xp, device)))
+        except (TypeError, ValueError, KeyError) as error:
+            return _memory_values(push.memory, error)
+    for memory, values in staged:
+        memory.push(values)
     return None
 
 
@@ -956,11 +1077,19 @@ def _batch(agents, method_name):
         return 0, _IDENTITY
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
-    if plan is None and not clipped_plan:
+    push_plan = _memory_push_plan(method.__code__) if plan is None and not clipped_plan else ()
+    if plan is None and not clipped_plan and not push_plan:
         if _wrapped(method) is not None:
             return 0, _decorated(method)
         return 0, _method_reason(method.__code__)
-    fields = _plan_fields(plan) if plan is not None else {update.field for update in clipped_plan}
+    if plan is not None:
+        fields = _plan_fields(plan)
+    elif clipped_plan:
+        fields = {update.field for update in clipped_plan}
+    else:
+        fields = {push.memory for push in push_plan} | {
+            push.field for push in push_plan if push.field is not None
+        }
     for field in fields:
         if getattr_static(cls, field, _MISSING) is not _MISSING:
             return 0, _field_on_class(field)
@@ -973,6 +1102,13 @@ def _batch(agents, method_name):
     pending = state["_pending_writes"]
     if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
         return 0, _CALLABLE_FIELD
+    if push_plan:
+        reason = _apply_push_plan(agents.model, push_plan, state, len(ids))
+        if reason is not None:
+            return 0, reason
+        state["_auto_batches"] += 1
+        state["_auto_batched_agent_calls"] += len(ids)
+        return len(ids), None
     if clipped_plan:
         reason = _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings)
         if reason is not None:

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `ambr.Memory` keeps the last `window` values pushed for each agent in one
+  `Array(dtype, window)` column of the agent table. `push()` and `clear()`
+  change every agent's memory at once, and `count`, `sum`, `mean`, `min`,
+  `max` and `last` return one value per agent; the CPU and GPU give the
+  result of the Python loop over each agent's values, bit for bit. During
+  `model.gpu().run()` the memory stays on the device until a host read.
+  `agent.<name>` gives the same operations for one agent, and a method
+  whose body only pushes own fields or constants into memories runs as one
+  vectorized push per memory.
+
 ## v0.7.1 - 2026-12-04
 
 - Swapped-order replay under `contract="check"` treats more model and

@@ -152,5 +152,6 @@ files = [
     "src/ambr/gpu_ensemble.py",
     "src/ambr/base.py",
     "src/ambr/agent.py",
+    "src/ambr/memory.py",
     "src/ambr/tensor_lane.py",
 ]

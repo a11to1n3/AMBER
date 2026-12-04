@@ -81,6 +81,7 @@ from .gpu_ensemble import (
     smac_batch_calibrate,
 )
 from .results import RunResults
+from .memory import Memory
 from .compare import (
     ColumnDifference,
     ModeComparison,
@@ -155,6 +156,7 @@ __all__ = [
     'BaseModel',
     'BaseAgent',
     'AgentList',
+    'Memory',
     'GridEnvironment',
     'SpaceEnvironment',
     'NetworkEnvironment',
