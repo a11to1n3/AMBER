@@ -140,21 +140,36 @@ back the forward state, so the replay leaves no trace in this state:
   tuples, NumPy arrays of numeric, boolean, datetime, timedelta, or
   fixed-width string dtype (a view through the array that owns its memory,
   with its shape), dataclass instances and ``SimpleNamespace`` objects
-  field by field, Polars ``DataFrame`` and ``Series`` objects,
-  ``random.Random``, NumPy ``Generator``, and ``RandomState`` objects,
-  functions (code, defaults, attributes, and closure cells), plain classes
-  (namespace and bases), bound methods, and slot attributes (``__slots__``).
-  Containers are updated in place, so aliases are kept. Immutable values
-  (numbers, strings, bytes, ``None``, enum members with immutable values and
-  attributes, dates, times, time deltas, ``Decimal``, ``Fraction``,
-  ``range``, paths, and tuples or frozensets of these) are kept as they are.
+  field by field, Polars data type instances (``pl.Float64()``,
+  ``pl.List(pl.Int64)``, ``pl.Struct(...)``), struct fields, and
+  expressions (``pl.col("x") > 0``) field by field, Polars ``DataFrame`` and
+  ``Series`` objects, ``random.Random``, NumPy ``Generator``, and
+  ``RandomState`` objects, functions (code, defaults, attributes, and
+  closure cells), ``functools.partial`` objects (function, arguments,
+  keywords dict, and attributes), plain classes, ABCs, and enum classes
+  (namespace and bases), bound methods, NumPy ufuncs such as ``np.maximum``
+  (attribute dict) and NumPy's public functions such as ``np.sum``
+  (attribute dict and Python implementation), and slot attributes
+  (``__slots__``). Containers are updated in place, so aliases are kept.
+  Immutable values (numbers, strings, bytes, ``None``, enum members with
+  immutable values and attributes, dates, times, time deltas, ``Decimal``,
+  ``Fraction``, ``range``, paths, NumPy data types such as
+  ``np.dtype("float64")`` or ``np.dtype("datetime64[s]")``, Polars data type
+  classes such as ``pl.Float64``, and slices, ``operator.itemgetter`` and
+  ``operator.attrgetter`` objects, tuples, and frozensets of these) are kept
+  as they are. AMBER treats Polars data type classes and the
+  standard-library enum base classes (``enum.Enum``, ``enum.IntFlag``, and
+  so on) as library code, as it does its own classes, so their class
+  attributes are not recorded.
 
 Any other object reached this way, for example a ``GridEnvironment``, a
 ``Logger``, a lock, a file, or an instance of your own class, is kept by
 identity. When its class is written in Python (logging objects excepted),
 its own attributes are also recorded one level deep and put back, with the
-containers listed above that they hold; the other objects they refer to are
-kept by identity only. A read-only array whose memory a Polars series or a
+containers and field-by-field objects listed above that they hold (for
+example a dataclass instance); the other objects they refer to are kept by
+identity only, and an object with no attributes is recorded as having none.
+A read-only array whose memory a Polars series or a
 ``bytes`` object owns, such as one returned by ``agents.numpy(...)`` or
 ``Series.to_numpy()``, is compared by value and never written by a restore;
 when it shares memory with a writable array that the snapshot holds, that
@@ -169,11 +184,20 @@ not an immutable value, or a module.
 
 The swap is also not run, and ``divergence_reason`` names the attribute,
 when the state reaches an object kept by identity whose internal state is
-not recorded: an object that a plain object's attributes refer to, an
-instance of a class not written in Python, a class with a custom
-metaclass, an enum member with a mutable value or attribute, or a Polars
-frame with a mutable object in an Object column. A restore could not undo
-the replay's changes inside such an object. For the same reason the swap is
+not recorded: an object with attributes that a plain object's attributes
+refer to, an instance of a class not written in Python, a class with a
+metaclass other than ``type``, ``abc.ABCMeta``, or ``enum.EnumMeta``, an
+ABC with a registered virtual subclass, a sequence or mapping ABC, an enum
+member with a mutable value or attribute, a Polars frame with a mutable
+object in an Object column, a Polars expression that holds a Python
+function (``map_elements``, ``map_batches``, ``fold``, ``rolling_map``) or
+an Object literal or that Polars cannot serialize to JSON, a Polars
+``LazyFrame``, a ``pl.Categorical()`` data type that holds a
+``pl.Categories`` object, a ufunc made by ``np.frompyfunc``, a NumPy data
+type with fields, a subarray shape, or metadata, a ``StringDType``, or a
+slice, ``itemgetter``, or ``attrgetter`` object that holds a value that is
+not immutable. A restore could not undo the replay's changes inside such an
+object. For the same reason the swap is
 not run when the agent frame holds a mutable object in an Object column,
 which is where a public agent attribute such as a ``deque`` or an instance
 of your own class is stored: the frame restore puts back the references,
@@ -183,7 +207,8 @@ assumptions name them.
 
 A replay does not restore module-level variables (including those a stored
 function reads or writes), class attributes of classes reached only through
-``type(obj)`` or not held by the model, logging state, files, network
+``type(obj)`` or not held by the model, class attributes of the library
+classes named above, logging state, files, network
 connections, printed or logged output, or any other effect outside the state
 listed above. When a replayed activation changes such state, the change happens
 again in the forward run, so ``contract="check"`` can then give different
@@ -196,7 +221,18 @@ recorded values, and random streams as ``contract="off"``.
 The witness compares the final agent frame, the restored model and private
 agent state, and values recorded with ``record_model()`` during the step.
 Objects kept by identity are compared by identity and by their recorded
-attributes.
+attributes. Immutable values are compared by value: NumPy data types with
+NumPy's ``==``, slices and ``itemgetter`` and ``attrgetter`` objects by
+their parts, and Polars expressions with ``meta.eq`` (an expression's
+``==`` builds another expression). A frozen dataclass, or a Polars data type
+instance, struct field, or expression, whose fields all hold immutable
+values is compared by its fields, not by identity. A step that rebinds an
+attribute to an equal new value of any of these kinds therefore neither
+changes model state for the certificate nor counts as a divergence.
+Containers, other records, and ``functools.partial`` objects are compared
+together with the aliases between them, so a step that rebinds an attribute
+to an equal new list, dict, mutable dataclass instance, or partial changes
+model state for the certificate.
 
 Write paths the monitor sees
 ----------------------------
