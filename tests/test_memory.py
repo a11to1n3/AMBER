@@ -12,6 +12,13 @@ from ambr.gpu import GPU_AVAILABLE, to_host
 PARAMS = {"steps": 1, "seed": 3, "show_progress": False}
 
 
+@pytest.fixture(autouse=True)
+def disable_debugger_detection(monkeypatch):
+    # Coverage uses the same tracing API as debuggers, and agent calls run in
+    # the Python loop under a tracer. Test the path a model takes without one.
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
+
+
 class _Plain(am.Model):
     def setup(self):
         self.add_agents(self.p.get("n", 5), **self.p.get("columns", {}))
