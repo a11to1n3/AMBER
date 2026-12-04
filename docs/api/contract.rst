@@ -158,11 +158,14 @@ back the forward state, so the replay leaves no trace in this state:
   and ``operator.attrgetter`` objects, tuples, and frozensets of these) are
   kept as they are. AMBER treats Polars data type classes as library code,
   as it does its own classes, so their class attributes are not recorded.
-  An enum member is compared by identity, but the attributes a step sets on
-  it are its own state: for every member this state reaches, also inside
-  an immutable value, a dict key, a set item, or an Object column of a
-  Polars frame, the attributes other than the ones ``enum`` sets are
-  recorded and put back.
+  An enum member is compared by identity, but a step can change its state:
+  for every member this state reaches, also inside an immutable value, a
+  dict key, a set item, or an Object column of a Polars frame, and for
+  every member in an Object column of the agent frame (a public agent
+  attribute such as ``(Colour.RED, 1)``), the member's value
+  (``_value_``), its other attributes except ``_name_``,
+  ``__objclass__``, and ``_sort_order_``, and its slots (``__slots__``)
+  are recorded and put back.
 
 Any other object reached this way, for example a ``GridEnvironment``, a
 ``Logger``, a lock, a file, or an instance of your own class, is kept by
@@ -189,7 +192,7 @@ when the state reaches an object kept by identity whose internal state is
 not recorded: an object with attributes that a plain object's attributes
 refer to, an instance of a class not written in Python, a class with a
 custom metaclass (for example an enum class or an ABC), an enum member
-with a mutable value or attribute, a Polars frame with a mutable object in
+with a mutable value, attribute, or slot, a Polars frame with a mutable object in
 an Object column, a Polars expression (``pl.col("x") > 0``) or
 ``LazyFrame``, a ``pl.Categorical()`` data type that holds a
 ``pl.Categories`` object, a ufunc made by ``np.frompyfunc``, a NumPy data

@@ -27,19 +27,22 @@
   fields all hold immutable values is compared by its fields, so a step
   that rebinds an attribute to an equal new one neither changes model state
   for the certificate nor counts as a divergence.
-- Enum members are still compared by identity, but the attributes a step
-  sets on one are now recorded and put back for every member the replay
-  state reaches, also inside an immutable value, a dict key, a set item, or
-  an Object column of a Polars frame. Before, a swapped replay that set an
-  attribute on a member left its value in the forward run, so
-  `contract="check"` could differ from `contract="off"`, and a step that set
-  one did not count as a change of model state for the certificate.
+- Enum members are still compared by identity, but their state is now
+  recorded and put back: the value (`_value_`), the other attributes
+  except the ones enum sets, and slots (`__slots__`). This covers every
+  member the replay state reaches, also inside an immutable value, a dict
+  key, a set item, or an Object column of a Polars frame or of the agent
+  frame (a public agent attribute such as `(Colour.RED, 1)`). Before, a
+  swapped replay that changed a member's state left the change in the
+  forward run, so `contract="check"` could differ from `contract="off"`,
+  and a step that changed it did not count as a change of model state for
+  the certificate.
 - The swap is still skipped for a Polars expression or `LazyFrame`, a class
   with a custom metaclass such as an enum class or an ABC, a
   `pl.Categorical()` that holds a `pl.Categories` object, a ufunc made by
   `np.frompyfunc`, a structured NumPy data type, one with metadata,
   `StringDType`, a slice or getter that holds a mutable value, an enum
-  member with a mutable attribute, and an object with attributes held below
+  member with a mutable value, attribute, or slot, and an object with attributes held below
   a plain object, also through a dataclass.
 
 ## v0.7.0 - 2026-11-29
