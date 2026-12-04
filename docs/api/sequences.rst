@@ -34,13 +34,20 @@ Column types on assignment:
   Int64.
 * A write through a view (``agents.where(...).col = value``) keeps the
   column's type and converts the value to it, so 2.5 written to an Int64
-  column stores 2.
-* ``None`` stores nulls and keeps the column's type on either route.
+  column stores 2. A value the type cannot hold, such as 300 for a UInt8
+  column or a string for an Int64 column, widens the column instead of
+  wrapping around or failing.
+* ``None`` stores nulls and keeps the column's type on either route, and so
+  does ``set(col=None)`` on a view or the whole population. Later writes keep
+  the type and the remaining nulls.
+* ``scatter_add`` leaves a null cell null, and adding a float to an integer
+  column gives a Float64 column.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value of another type, or a null, is
 updated on the host; its device copy is refreshed, or released while the
-column holds nulls.
+column holds nulls and restored once it no longer does. Assigning one
+column to another (``agents.a = agents.b``) writes the column's values.
 
 AgentList
 ---------

@@ -135,6 +135,56 @@ def _assigned_dtype(name: str, value: Any) -> Optional[pl.DataType]:
     return pl.Series(name, [host_value(value)], strict=False).dtype
 
 
+def _scatter_fits(values: np.ndarray, dtype: np.dtype) -> bool:
+    """True when NumPy can store ``values`` in ``dtype`` without wrapping.
+
+    Integer targets take integers in range and finite floats whose truncated
+    value is in range; anything else would wrap or become undefined, so the
+    write takes the update join, where the value widens the column.
+    """
+    if dtype.kind not in "iu" or values.dtype.kind == "b" or values.size == 0:
+        return True
+    if values.dtype.kind in "iu":
+        if np.can_cast(values.dtype, dtype):
+            return True
+        info = np.iinfo(dtype)
+        return bool(values.min() >= info.min and values.max() <= info.max)
+    if values.dtype.kind == "f":
+        if not np.isfinite(values).all():
+            return False
+        info = np.iinfo(dtype)
+        truncated = np.trunc(values)
+        return bool(
+            truncated.min() >= float(info.min) and truncated.max() < float(info.max) + 1.0
+        )
+    return False
+
+
+def _view_series(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
+    """Convert view-write values to the existing column's dtype when Polars can.
+
+    This is the conversion the scatter write applies (2.5 into Int64 stores
+    2). Values the cast rejects, such as an overflow or a string, are left as
+    they are, so the update join widens the column.
+    """
+    if name not in df.columns:
+        return values
+    dtype = df.schema[name]
+    if dtype == pl.Null or values.dtype == dtype:
+        return values
+    try:
+        return values.cast(dtype)
+    except (pl.exceptions.PolarsError, TypeError, ValueError):
+        return values
+
+
+def _null_cast(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
+    """Give an all-None value the existing column's dtype, so it stores nulls."""
+    if values.dtype == pl.Null and name in df.columns and df.schema[name] != pl.Null:
+        return values.cast(df.schema[name])
+    return values
+
+
 def _ensure_columns(df: pl.DataFrame, names: List[str]) -> pl.DataFrame:
     """Add missing columns as null-filled so updates can target them."""
     missing = [c for c in names if c not in df.columns]
@@ -286,6 +336,12 @@ class _BaseView:
         4. Fallback → ``df.update(on='id')``
         """
         model = self.__dict__["model"]
+        from .device_columns import DeviceColumn
+
+        if isinstance(value, DeviceColumn):
+            # ``agents.a = agents.b`` on GPU: write the column's values. This
+            # is a read of the source column, not a mutable borrow.
+            value = value._array()
         ids = self._ids_series()
         n = ids.len()
         df = model._frame_for_columns()
@@ -345,10 +401,8 @@ class _BaseView:
                 )
                 return
 
-        values = _value_to_series(name, value, n)
-        if values.dtype == pl.Null and name in df.columns:
-            # Writing only None keeps the column's dtype and stores nulls.
-            values = values.cast(df.schema[name])
+        # Writing only None keeps the column's dtype and stores nulls.
+        values = _null_cast(_value_to_series(name, value, n), df, name)
 
         # --- whole-population fast path (root AgentList only) ---------------
         if full and type(self) is AgentList:
@@ -360,7 +414,7 @@ class _BaseView:
         # --- subset scatter-write (unique ids, existing numeric column) -----
         # NumPy and device arrays have no nulls, so values with nulls take the
         # update join below.
-        if n > 0 and name in df.columns and not has_nulls:
+        if n > 0 and name in df.columns and not has_nulls and not df[name].null_count():
             try:
                 if positions is None:  # a subview in full table order
                     positions = np.arange(n, dtype=np.int64)
@@ -369,12 +423,13 @@ class _BaseView:
                     device_scatter_write,
                     model_uses_device_columns,
                 )
-                from .execution import active_xp, device_column_names
+                from .execution import active_xp, device_column_names, get_device_column
 
                 if (
                     model_uses_device_columns(model)
                     and name in device_column_names(model)
-                    and vals.dtype != object
+                    and vals.dtype.kind != "O"
+                    and _scatter_fits(vals, np.dtype(get_device_column(model, name).dtype))
                 ):
                     xp = active_xp(model)
                     device_scatter_write(
@@ -389,7 +444,7 @@ class _BaseView:
                 df = model._agents_frame()
                 base = df[name].to_numpy()
                 # Object / mixed columns fall through to the join path.
-                if base.dtype != object and vals.dtype != object:
+                if base.dtype.kind != "O" and vals.dtype.kind != "O" and _scatter_fits(vals, base.dtype):
                     out = apply_scatter_write(base.copy(), positions, vals)
                     _commit_with_columns(
                         model,
@@ -405,14 +460,7 @@ class _BaseView:
         # --- general update join --------------------------------------------
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
-        if has_nulls and values.dtype != df.schema[name]:
-            # Keep the column dtype, as the scatter write above does for
-            # values without nulls (2.5 into Int64 stores 2). A value the cast
-            # rejects, such as an overflow, leaves the update to widen it.
-            try:
-                values = values.cast(df.schema[name])
-            except (pl.exceptions.PolarsError, TypeError, ValueError):
-                pass
+        values = _view_series(values, df, name)
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
         # include_nulls: a None written to a row is stored as null there.
         model._set_frame(
@@ -665,8 +713,18 @@ class _BaseView:
         df = model._agents_frame()
         full, _ = _ordinary_targets(model, ids, df)
 
+        from .device_columns import DeviceColumn
+
+        # An all-None value takes the existing column's dtype, so it stores
+        # nulls; a copied device column is written as its values.
         series_by_name: Dict[str, pl.Series] = {
-            name: _value_to_series(name, value, n)
+            name: _null_cast(
+                _value_to_series(
+                    name, value._array() if isinstance(value, DeviceColumn) else value, n
+                ),
+                df,
+                name,
+            )
             for name, value in columns.items()
         }
         names = list(series_by_name)
@@ -688,7 +746,7 @@ class _BaseView:
                 + [s.rename(name) for name, s in series_by_name.items()]
             )
             model._set_frame(
-                df.update(update_df, on="id", how="left"),
+                df.update(update_df, on="id", how="left", include_nulls=True),
                 written_columns=names,
                 target_ids=ids,
             )
@@ -828,10 +886,17 @@ class _BaseView:
 
         new_columns: List[pl.Series] = []
         domains: Dict[str, str] = {}
+        null_masks: Dict[str, np.ndarray] = {}
         for col_name, delta in delta_np.items():
             if col_name in df.columns:
+                column = df[col_name]
+                if column.null_count() and column.dtype != pl.Null:
+                    # A null cell stays null, as null + x is null in Polars.
+                    # Folding into zeros keeps the dtype instead of NaN.
+                    null_masks[col_name] = column.is_null().to_numpy()
+                    column = column.fill_null(strategy="zero")
                 # Copy so we never mutate Polars' backing buffer in place.
-                base = df[col_name].to_numpy().copy()
+                base = column.to_numpy().copy()
             else:
                 base = np.zeros(df.height, dtype=delta.dtype)
             if operator == "+":
@@ -840,7 +905,12 @@ class _BaseView:
                 np.maximum.at(base, positions, delta)
                 out = base
             domains[col_name] = str(getattr(out, "dtype", delta.dtype))
-            new_columns.append(pl.Series(col_name, out, strict=False))
+            folded = pl.Series(col_name, out, strict=False)
+            if col_name in null_masks:
+                folded = pl.select(
+                    pl.when(pl.Series(null_masks[col_name])).then(None).otherwise(folded).alias(col_name)
+                ).to_series()
+            new_columns.append(folded)
 
         # Reductions may commit repeatedly within a step.
         model._set_frame(df.with_columns(new_columns))

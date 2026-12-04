@@ -77,6 +77,9 @@ class ActiveExecution:
     agent_writes: Dict[str, Any] = field(default_factory=dict)
     borrowed_columns: set[str] = field(default_factory=set)
     exposed_frame: Optional[tuple[pl.DataFrame, pl.DataFrame]] = None
+    # Device columns moved to the host because they hold nulls. A later host
+    # write that leaves them numeric and null-free puts them back.
+    released_columns: set[str] = field(default_factory=set)
 
 
 def resolve_config(
@@ -150,7 +153,15 @@ def active_rng(model: "Model"):
     return model._host_rng
 
 
+_HOST_ONLY_DTYPES = tuple(
+    dtype for dtype in (getattr(pl, "Int128", None), getattr(pl, "UInt128", None)) if dtype is not None
+)
+
+
 def _numeric_host_array(series: pl.Series, *, allow_boolean: bool = False) -> np.ndarray | None:
+    if series.dtype in _HOST_ONLY_DTYPES:
+        # NumPy has no 128-bit integers; some Polars versions panic here.
+        return None
     try:
         arr = series.to_numpy()
         if allow_boolean and series.dtype == pl.Boolean and not series.null_count():
@@ -323,7 +334,7 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
     if not ex.tracked_agents:
         if columns is None:
             return
-        columns = ex.device_columns.keys() & set(columns)
+        columns = (ex.device_columns.keys() | ex.released_columns) & set(columns)
     frame = model.population.data
     if columns is None:
         ex.device_columns.clear()
@@ -338,14 +349,19 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
     for name in columns:
         arr = _numeric_host_array(frame[name], allow_boolean=True) if name in frame.columns else None
         current = ex.device_columns.get(name)
-        if name == "step" or arr is None or frame[name].null_count():
-            ex.device_columns.pop(name, None)
+        nulls = name in frame.columns and frame[name].null_count() > 0
+        if name == "step" or arr is None or nulls:
+            if ex.device_columns.pop(name, None) is not None and nulls:
+                ex.released_columns.add(name)
+            elif not nulls:
+                ex.released_columns.discard(name)
         elif (name in ex.borrowed_columns and current is not None
               and current.shape == arr.shape and current.dtype == arr.dtype):
             current[:] = to_device(arr)
             continue
         else:
             ex.device_columns[name] = to_device(arr)
+            ex.released_columns.discard(name)
         ex.dirty_columns.discard(name)
         ex.borrowed_columns.discard(name)
 

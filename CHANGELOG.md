@@ -13,6 +13,18 @@
   written to an Int64 column stored 2, where CPU stored 300 as Int64 and 2.5
   as Float64. A view write whose values include nulls keeps the column
   dtype, as one without nulls does.
+- A column that holds nulls keeps its dtype and nulls through later view
+  writes, `at[...]` writes and `scatter_add`, which left a null cell null;
+  these writes turned it into Float64 with NaN. `set(col=None)` stores nulls,
+  on a view (where it changed nothing) and on the whole population (where it
+  gave a Null column). A device column released because it holds nulls
+  returns to the device once it no longer does.
+- A view write whose value does not fit the column type, such as 300 for a
+  UInt8 column, widens the column; it wrapped around (300 stored 44).
+- Under `gpu()`, `scatter_add` of a float into an integer column gives a
+  Float64 column as on CPU; it truncated. Assigning one device column to
+  another (`agents.a = agents.b`) writes its values, and a whole-column value
+  beyond Int64 gives an Int128 column as on CPU instead of failing.
 
 ## v0.7.0 - 2026-11-29
 

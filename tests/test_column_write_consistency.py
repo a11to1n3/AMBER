@@ -98,3 +98,107 @@ def test_a_column_with_nulls_keeps_working_in_later_steps(device):
     model = Model({"steps": 2, "seed": 1, "show_progress": False})
     (model.gpu() if device == "gpu" else model.cpu(mode="vectorized")).run()
     assert model.agents_df.sort("id")["x"].to_list() == [1.0, 2.0, 0.0, 0.0]
+
+
+def _run(model_class, device, steps=1):
+    model = model_class({"steps": steps, "seed": 1, "show_progress": False})
+    (model.gpu() if device == "gpu" else model.cpu(mode="vectorized")).run()
+    return model.agents_df.sort("id")
+
+
+def _stepwise(writes, **columns):
+    """A model whose step ``t`` applies ``writes[t]`` to its agents."""
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(N, w=np.arange(N, dtype=np.int64), **{k: v.copy() for k, v in columns.items()})
+
+        def step_vectorized(self):
+            writes[self.t](self.agents)
+
+    return Model
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("route", ["view", "at", "scatter_add"])
+def test_a_column_holding_nulls_keeps_its_dtype_and_nulls_in_later_writes(route, device):
+    later = {
+        "view": lambda a: setattr(a.where(a.w == 0), "k", 5),
+        "at": lambda a: setattr(a.at[[0]], "k", 5),
+        "scatter_add": lambda a: a.at[[0, 0]].scatter_add(k=1),
+    }[route]
+    model = _stepwise(
+        [lambda a: setattr(a.where(a.w >= 2), "k", None), later],
+        k=np.arange(N, dtype=np.int64),
+    )
+    frame = _run(model, device, steps=2)
+    assert str(frame.schema["k"]) == "Int64"
+    expected_first = 5 if route != "scatter_add" else 2
+    assert frame["k"].to_list() == [expected_first, 1, None, None]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_a_view_write_that_does_not_fit_widens_instead_of_wrapping(device):
+    model = _stepwise([lambda a: setattr(a.where(a.w >= 2), "u8", [7, 300])], u8=np.zeros(N, dtype=np.uint8))
+    frame = _run(model, device)
+    assert str(frame.schema["u8"]) == "Int64"
+    assert frame["u8"].to_list() == [0, 0, 7, 300]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_scatter_add_of_a_float_into_an_integer_column_gives_float64(device):
+    model = _stepwise([lambda a: a.at[[0, 1, 1]].scatter_add(k=1.5)], k=np.arange(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Float64"
+    assert frame["k"].to_list() == [1.5, 4.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("route", ["view", "whole"])
+def test_set_with_none_stores_nulls_and_keeps_the_dtype(route, device):
+    write = (
+        (lambda a: a.where(a.w >= 2).set(k=None)) if route == "view" else (lambda a: a.set(k=None))
+    )
+    model = _stepwise([write], k=np.arange(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Int64"
+    assert frame["k"].to_list() == ([0, 1, None, None] if route == "view" else [None] * N)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_copying_one_column_into_another_writes_its_values(device):
+    model = _stepwise([lambda a: setattr(a, "k", a.w)], k=np.zeros(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Int64"
+    assert frame["k"].to_list() == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_a_value_beyond_int64_gives_an_int128_column(device):
+    model = _stepwise([lambda a: setattr(a, "k", 2**70)], k=np.zeros(N, dtype=np.int64))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Int128"
+    assert frame["k"].to_list() == [2**70] * N
+
+
+@pytest.mark.skipif(not GPU_AVAILABLE, reason="needs CuPy and a CUDA device")
+def test_a_column_released_for_nulls_returns_to_the_device():
+    import cupy as cp
+
+    seen = []
+
+    def read(a):
+        seen.append(type(a.array("x")).__module__.split(".")[0])
+        a.x = a.array("x") + cp.ones(N)
+
+    model = _stepwise(
+        [
+            lambda a: setattr(a.where(a.w >= 2), "x", None),
+            lambda a: setattr(a, "x", a.x.fill_null(0.0)),
+            read,
+        ],
+        x=np.arange(N, dtype=np.float64),
+    )
+    frame = _run(model, "gpu", steps=3)
+    assert seen == ["cupy"]
+    assert frame["x"].to_list() == [1.0, 2.0, 1.0, 1.0]

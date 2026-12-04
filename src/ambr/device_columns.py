@@ -185,6 +185,11 @@ def device_scatter_reduce(
     if col_name in ex.agent_writes:
         sync_device_column_to_frame(model, col_name)
     if operator == "+":
+        # As on CPU (``apply_scatter_add``), the column takes the dtype that
+        # holds both, so a float delta into an integer column is not truncated.
+        result_dtype = xp.result_type(base.dtype, d.dtype)
+        if base.dtype != result_dtype:
+            base = base.astype(result_dtype)
         scatter_add(base, pos, d)
     else:
         xp.maximum.at(base, pos, d)
