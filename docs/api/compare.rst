@@ -59,6 +59,9 @@ Rows are paired by agent id, whatever their order in each table.
   equal. NaN matches NaN. ``ColumnDifference.max_abs_error`` is the largest
   difference among the differing agents (``inf`` when one value is NaN or
   infinite).
+* List and array columns of floats must hold lists of the same length whose
+  elements meet the same tolerance; their maximum error is taken over the
+  differing elements. Lists of lists and structs compare exactly.
 * A null matches only a null, so a null and NaN differ.
 * A column stored with a different dtype in the two modes, for example
   ``Int64`` and ``Float64``, makes the step differ even when the values are

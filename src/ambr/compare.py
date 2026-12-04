@@ -18,6 +18,7 @@ method in Python, so comparisons belong to small and medium configurations.
 from __future__ import annotations
 
 import copy
+import numbers
 import random as _random
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -59,10 +60,11 @@ class ColumnDifference:
     agents: int
     max_abs_error: Optional[float]
     """Largest ``|candidate - reference|`` over the differing agents whose two values
-    are both present, for a column that either mode stores as floats. ``inf``
-    when such a pair holds NaN or an infinity. ``None`` for integer, Boolean,
-    string and other columns, which must match exactly, and when every differing
-    pair has a null."""
+    are both present, for a column that either mode stores as floats (for lists
+    or arrays of floats, over the differing elements of lists of equal length).
+    ``inf`` when such a pair holds NaN or an infinity. ``None`` for integer,
+    Boolean, string and other columns, which must match exactly, and when every
+    differing pair has a null."""
     examples: Tuple[Tuple[Any, Any, Any], ...]
     """Up to ``max_examples`` ``(agent_id, reference_value, candidate_value)``."""
 
@@ -308,6 +310,9 @@ class _Copier:
 def _kind(dtype: Any) -> str:
     if dtype == pl.Object:
         return "object"
+    if isinstance(dtype, (pl.List, pl.Array)):
+        inner = getattr(dtype, "inner", None)
+        return "float_list" if inner is not None and inner.is_float() else "other"
     if dtype == pl.Boolean:
         return "bool"
     if dtype in _INTEGER_DTYPES:
@@ -376,10 +381,37 @@ def _numeric_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
     return differ, error
 
 
+def _explode(series: pl.Series) -> pl.Series:
+    try:
+        return series.explode(empty_as_null=False)
+    except TypeError:  # Polars without the argument; the lists here are never empty
+        return series.explode()
+
+
+def _float_list_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
+                           ) -> Tuple[np.ndarray, Optional[float]]:
+    """Differing rows of two columns of float lists or arrays, element by element."""
+    a, b = a.cast(pl.List(pl.Float64)), b.cast(pl.List(pl.Float64))
+    a_null, b_null = a.is_null().to_numpy(), b.is_null().to_numpy()
+    a_len, b_len = a.list.len().fill_null(0).to_numpy(), b.list.len().fill_null(0).to_numpy()
+    both = ~a_null & ~b_null
+    differ = (a_null ^ b_null) | (both & (a_len != b_len))
+    rows = both & (a_len == b_len) & (a_len > 0)
+    if not rows.any():
+        return differ, None
+    mask = pl.Series(rows)
+    elements, error = _numeric_difference(_explode(a.filter(mask)), _explode(b.filter(mask)), atol, rtol)
+    owner = np.repeat(np.flatnonzero(rows), a_len[rows])
+    differ[owner[elements]] = True
+    return differ, error
+
+
 def _column_difference(a: pl.Series, b: pl.Series, atol: float, rtol: float
                        ) -> Tuple[np.ndarray, Optional[float]]:
     """Rows where two aligned columns differ, and the max error for float columns."""
     ka, kb = _kind(a.dtype), _kind(b.dtype)
+    if ka == kb == "float_list":
+        return _float_list_difference(a, b, atol, rtol)
     if "object" not in (ka, kb):
         if "float" in (ka, kb) and {ka, kb} <= {"float", "int", "bool"}:
             return _numeric_difference(a, b, atol, rtol)
@@ -631,7 +663,9 @@ def compare_modes(
       including integers above 2**53 and between integer types of different
       width or sign;
     * float columns must satisfy ``|candidate - reference| <= atol + rtol * |reference|``
-      (exactly equal with the default tolerances); NaN matches NaN;
+      (exactly equal with the default tolerances); NaN matches NaN. Lists and
+      arrays of floats must have the same length and use the tolerance element
+      by element; deeper nesting and structs compare exactly;
     * a null matches only a null, so a null and NaN differ;
     * a column stored with a different dtype in the candidate (for example
       ``Int64`` and ``Float64``) differs even when its values are equal, and its
@@ -689,7 +723,10 @@ def compare_modes(
         factory = model
         seed = None
     if steps is None:
-        steps = int(params.get("steps", 100))
+        steps = params.get("steps", 100)
+    if isinstance(steps, bool) or not isinstance(steps, numbers.Integral):
+        raise TypeError(f"steps must be an integer, not {steps!r}")
+    steps = int(steps)
     if steps < 0:
         raise ValueError(f"steps must be zero or more, not {steps}")
     if atol < 0 or rtol < 0:

@@ -741,3 +741,39 @@ def test_run_calls_step_observers_after_setup_and_after_each_step():
     model._step_observers.append(lambda m: seen.append((m.t, m._agents_frame().height)))
     model.run(steps=2)
     assert seen == [(0, 4), (1, 4), (2, 4)]
+
+
+def test_steps_must_be_an_integer():
+    for options in ({"steps": 2.5}, {"steps": True}, {"steps": "2"}):
+        with pytest.raises(TypeError, match="steps must be an integer"):
+            compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", **options)
+    with pytest.raises(TypeError, match="steps must be an integer"):
+        compare_modes(Aging, {"n": 10, "seed": 1, "steps": 2.5}, "vectorized")
+    report = compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=np.int64(2))
+    assert report.steps == 2 and type(report.steps) is int and report.agree
+
+
+def test_float_lists_use_the_tolerance_element_by_element():
+    nan = float("nan")
+
+    def table(mode, ids):
+        xs = [[0.5 * i, 1.0] for i in ids]
+        xs[4], xs[5] = [2.0, nan], [2.5, None]  # NaN and null elements match themselves
+        pair = [[0.5, 0.25] for _ in ids]
+        if mode != "oop":
+            xs[1] = [0.5 + 1e-12, 1.0]
+            xs[2] = [1.0]
+            xs[3] = None
+            pair[0] = [0.5, 0.25 + 2 ** -20]
+        return pl.DataFrame({"id": ids, "xs": pl.Series(xs, dtype=pl.List(pl.Float64)),
+                             "pair": pl.Series(pair, dtype=pl.Array(pl.Float32, 2)),
+                             "ints": pl.Series([[int(i)] for i in ids], dtype=pl.List(pl.Int64))})
+
+    first, cols = first_difference(compare_tables(table))
+    assert set(cols) == {"xs", "pair"} and first.dtypes == ()
+    assert [e[0] for e in cols["xs"].examples] == [1, 2, 3]
+    assert cols["xs"].max_abs_error == pytest.approx(1e-12, rel=1e-3)
+    assert cols["pair"].max_abs_error == 2 ** -20
+    first, cols = first_difference(compare_tables(table, atol=1e-5))
+    assert set(cols) == {"xs"} and [e[0] for e in cols["xs"].examples] == [2, 3]
+    assert cols["xs"].max_abs_error is None
