@@ -1,3 +1,7 @@
+import abc
+import dataclasses
+import functools
+import operator
 import pickle
 from collections import Counter, OrderedDict, defaultdict, deque
 from enum import Enum
@@ -1024,5 +1028,422 @@ def test_a_polars_backed_array_sharing_a_buffer_does_not_depend_on_attribute_ord
     result = checked.run(contract="check")
     assert checked.buf.tolist() == plain.buf.tolist()
     assert checked.snap.tolist() == plain.snap.tolist()
+    races = _race_records(result)
+    assert races and all(race.divergence_witness is not None for race in races)
+
+
+# --- Immutable values, records and callables in replay state ---------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class _Rates:
+    birth: float = 0.1
+    death: float = 0.05
+
+
+@dataclasses.dataclass
+class _Log:
+    entries: list = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class _Slot:
+    inner: object = None
+
+
+class _Box:
+    """A plain object: its own attributes are recorded one level deep."""
+
+    def __init__(self, item):
+        self.item = item
+
+
+class _Colour(Enum):
+    RED = 1
+    BLUE = 2
+
+
+class _Shade(Enum):
+    RED = 1
+    BLUE = 2
+
+
+class _Policy(abc.ABC):
+    @abc.abstractmethod
+    def act(self):
+        """Choose an action."""
+
+
+class _OtherPolicy(abc.ABC):
+    @abc.abstractmethod
+    def act(self):
+        """Choose an action."""
+
+
+def _fresh_abc():
+    return abc.ABCMeta("Policy", (abc.ABC,), {"uses": 0})
+
+
+def _bump(name):
+    """Make an activation record its order in a class attribute."""
+
+    def use(value, agent_id):
+        setattr(value, name, getattr(value, name, 0) * 10 + agent_id + 1)
+
+    return use
+
+
+# name -> (factory, activation use or None, observation of the held value).
+# A use changes state that the snapshot restores, in an order-dependent way,
+# so a replay that was not undone would show in the observation.
+_HELD_VALUES = {
+    "numpy dtype": (lambda: np.dtype("datetime64[s]"), None, repr),
+    "slice": (lambda: slice(1, 9, 2), None, repr),
+    "numpy ufunc": (lambda: np.maximum, None, repr),
+    "numpy function": (lambda: np.sum, None, repr),
+    "itemgetter": (lambda: operator.itemgetter(0, 2), None, repr),
+    "attrgetter": (lambda: operator.attrgetter("real"), None, repr),
+    "polars data type classes": (lambda: {"x": pl.Float64, "n": pl.Int64}, None, repr),
+    "polars data types": (
+        lambda: {
+            "x": pl.Float64(), "t": pl.Datetime("ms"), "l": pl.List(pl.Int64),
+            "s": pl.Struct({"a": pl.Int8}),
+        },
+        lambda value, agent_id: value["s"].fields.append(pl.Field(f"f{agent_id}", pl.Int8)),
+        repr,
+    ),
+    "polars expression": (lambda: pl.col("x") > 0, None, str),
+    "partial": (
+        lambda: functools.partial(max, 0),
+        lambda value, agent_id: value.keywords.__setitem__(
+            "order", value.keywords.get("order", 0) * 10 + agent_id + 1
+        ),
+        lambda value: (value.func, value.args, value.keywords),
+    ),
+    "enum class": (
+        lambda: Enum("Colour", "RED BLUE"),
+        _bump("visits"),
+        lambda value: ([member.name for member in value], value.visits),
+    ),
+    "abc class": (_fresh_abc, _bump("uses"), lambda value: value.uses),
+    "frozen dataclass in a plain object": (lambda: _Box(_Rates()), None, lambda value: value.item),
+    "dataclass in a plain object": (
+        lambda: _Box(_Log()),
+        lambda value, agent_id: value.item.entries.append(agent_id),
+        lambda value: value.item,
+    ),
+}
+
+
+def _held_value_model(make, use, where):
+    def held(model):
+        return model.val if where == "model" else model.agents.by_id(0)._val
+
+    class User(am.Agent):
+        def step(self):
+            if use is not None:
+                use(held(self.model), self.id)
+            self.model.agents.by_id(0).x = self.id  # a write race
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(3, agent_class=User, x=0)
+            if where == "model":
+                self.val = make()
+            else:
+                self.agents.by_id(0)._val = make()
+
+        def step(self):
+            self.agents.step()
+
+    return Model, held
+
+
+@pytest.mark.parametrize("where", ["model", "agent private"])
+@pytest.mark.parametrize("name", list(_HELD_VALUES))
+def test_a_held_value_keeps_the_witness_and_check_matches_off(name, where):
+    make, use, observe = _HELD_VALUES[name]
+    model_class, held = _held_value_model(make, use, where)
+    params = {**PARAMETERS, "steps": 2, "seed": 5}
+    plain = model_class(params)
+    plain_result = plain.run(contract="off")
+    checked = model_class(params)
+    result = checked.run(contract="check")
+
+    races = _race_records(result)
+    assert races
+    assert all(race.divergence_witness is not None for race in races), [
+        race.divergence_reason for race in races
+    ]
+    assert result.agents.equals(plain_result.agents)
+    assert observe(held(checked)) == observe(held(plain))
+
+
+class _Earner(am.Agent):
+    def step(self):
+        if self.draw("earn") < 0.25:
+            self.wealth += 1
+
+
+# name -> (factory, equal rebinding, different rebinding). A rebinding takes
+# the model and sets the value the factory made.
+def _rebind(make):
+    return lambda model: setattr(model, "val", make())
+
+
+def _rebind_item(make):
+    return lambda model: setattr(model.val, "item", make())
+
+
+_REBOUND = {
+    "numpy dtype": (
+        lambda: np.dtype("datetime64[s]"),
+        _rebind(lambda: np.dtype("datetime64[s]")),
+        _rebind(lambda: np.dtype("datetime64[ms]")),
+    ),
+    "slice": (lambda: slice(1, 9, 2), _rebind(lambda: slice(1, 9, 2)), _rebind(lambda: slice(1, 9, 3))),
+    "numpy ufunc": (lambda: np.maximum, _rebind(lambda: np.maximum), _rebind(lambda: np.minimum)),
+    "numpy function": (lambda: np.sum, _rebind(lambda: np.sum), _rebind(lambda: np.prod)),
+    "itemgetter": (
+        lambda: operator.itemgetter(0, 2),
+        _rebind(lambda: operator.itemgetter(0, 2)),
+        _rebind(lambda: operator.itemgetter(0, 1)),
+    ),
+    "attrgetter": (
+        lambda: operator.attrgetter("real"),
+        _rebind(lambda: operator.attrgetter("real")),
+        _rebind(lambda: operator.attrgetter("imag")),
+    ),
+    "polars data type class": (lambda: pl.Float64, _rebind(lambda: pl.Float64), _rebind(lambda: pl.Float32)),
+    "polars data type": (
+        lambda: pl.List(pl.Datetime("ms")),
+        _rebind(lambda: pl.List(pl.Datetime("ms"))),
+        _rebind(lambda: pl.List(pl.Datetime("us"))),
+    ),
+    "polars expression": (
+        lambda: pl.col("x") > 0,
+        _rebind(lambda: pl.col("x") > 0),
+        _rebind(lambda: pl.col("x") > 1),
+    ),
+    "enum class": (lambda: _Colour, _rebind(lambda: _Colour), _rebind(lambda: _Shade)),
+    "abc class": (lambda: _Policy, _rebind(lambda: _Policy), _rebind(lambda: _OtherPolicy)),
+    "frozen dataclass": (lambda: _Rates(), _rebind(lambda: _Rates()), _rebind(lambda: _Rates(death=0.1))),
+    "frozen dataclass in a plain object": (
+        lambda: _Box(_Rates()),
+        _rebind_item(lambda: _Rates()),
+        _rebind_item(lambda: _Rates(death=0.1)),
+    ),
+}
+
+
+def _rebinding_model(make, rebind):
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(20, agent_class=_Earner, wealth=1)
+            self.val = make()
+
+        def step(self):
+            self.agents.step()
+            rebind(self)
+
+    return Model
+
+
+@pytest.mark.parametrize("name", list(_REBOUND))
+def test_rebinding_a_value_to_an_equal_new_one_is_not_a_change(name, monkeypatch):
+    # The CI coverage tool observes Python execution without changing the model.
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
+    make, same, other = _REBOUND[name]
+    params = {**PARAMETERS, "steps": 2, "seed": 7}
+
+    for cert in _rebinding_model(make, same)(params).run(contract="check")["contract"]:
+        assert cert.conditional_guarantee == "established", cert.certification_reason
+    for cert in _rebinding_model(make, other)(params).run(contract="check")["contract"][:1]:
+        assert cert.conditional_guarantee == "not_established"
+        assert "(model attribute 'val')" in cert.certification_reason
+
+    # Rebinding inside the activations is not a divergence either: both
+    # activations write the same value, so the swap changes nothing.
+    class SameWriter(am.Agent):
+        def step(self):
+            same(self.model)
+            self.model.agents.by_id(0).x = 1
+
+    class RaceModel(am.Model):
+        def setup(self):
+            self.add_agents(2, agent_class=SameWriter, x=0)
+            self.val = make()
+
+        def step(self):
+            self.agents.step()
+
+    races = _race_records(RaceModel(params).run(contract="check"))
+    assert races
+    assert all(race.divergence_witness is False for race in races), [
+        race.divergence_reason for race in races
+    ]
+
+
+_UDF_CALLS = []
+
+
+def _counted(series):
+    _UDF_CALLS.append(len(series))
+    return series
+
+
+class _Tray(Enum):
+    A = 1
+
+    def __init__(self, *_args):
+        self.items = []
+
+
+def _tray():
+    _Tray.A.items.clear()
+    return _Tray
+
+
+def _registered_abc():
+    cls = _fresh_abc()
+    cls.register(_Box)
+    return cls
+
+
+def _structured_rename(value, agent_id):
+    value.names = (f"a{agent_id}",)
+
+
+# name -> (factory, activation use or None, observation, the type the skip
+# reason names). Each value reaches state the snapshot cannot restore.
+_STILL_SKIPPED = {
+    "slice holding a list": (
+        lambda: slice([], 5),
+        lambda value, agent_id: value.start.append(agent_id),
+        lambda value: list(value.start),
+        "slice",
+    ),
+    "itemgetter holding a list": (lambda: operator.itemgetter([0]), None, repr, "itemgetter"),
+    "expression with a Python function": (
+        lambda: pl.col("x").map_batches(_counted),
+        lambda value, agent_id: pl.DataFrame({"x": [agent_id]}).select(value),
+        lambda value: len(_UDF_CALLS),
+        type(pl.col("x")._pyexpr).__name__,
+    ),
+    "expression with an Object literal": (
+        lambda: pl.lit(_Box([]), dtype=pl.Object),
+        lambda value, agent_id: pl.select(value).item().item.append(agent_id),
+        lambda value: pl.select(value).item().item,
+        type(pl.col("x")._pyexpr).__name__,
+    ),
+    "frompyfunc ufunc": (
+        lambda: np.frompyfunc(lambda v: _UDF_CALLS.append(v) or v, 1, 1),
+        lambda value, agent_id: value(agent_id),
+        lambda value: list(_UDF_CALLS),
+        "ufunc",
+    ),
+    "structured dtype": (
+        lambda: np.dtype([("a", "f8")]),
+        _structured_rename,
+        lambda value: value.names,
+        type(np.dtype([("a", "f8")])).__name__,
+    ),
+    "dtype with metadata": (
+        lambda: np.dtype("f8", metadata={"log": []}),
+        lambda value, agent_id: value.metadata["log"].append(agent_id),
+        lambda value: list(value.metadata["log"]),
+        type(np.dtype("f8")).__name__,
+    ),
+    "plain object below a dataclass in a plain object": (
+        lambda: _Box(_Slot(_Box([]))),
+        lambda value, agent_id: value.item.inner.item.append(agent_id),
+        lambda value: list(value.item.inner.item),
+        "_Box",
+    ),
+    "abc with a virtual subclass": (_registered_abc, _bump("uses"), lambda value: value.uses, "_abc_data"),
+    "enum class with a mutable member": (
+        _tray,
+        lambda value, agent_id: value.A.items.append(agent_id),
+        lambda value: list(value.A.items),
+        "_Tray",
+    ),
+    "polars LazyFrame": (
+        lambda: pl.LazyFrame({"a": [1]}),
+        None,
+        lambda value: value.collect().rows(),
+        type(pl.LazyFrame()._ldf).__name__,
+    ),
+}
+if hasattr(pl.Categorical(), "categories"):
+    # A categorical type holds a shared categories object in recent Polars.
+    _STILL_SKIPPED["polars Categorical data type"] = (
+        lambda: pl.Categorical(),
+        None,
+        repr,
+        type(pl.Categorical().categories._categories).__name__,
+    )
+
+
+@pytest.mark.parametrize("name", list(_STILL_SKIPPED))
+def test_a_value_holding_unrestorable_state_still_skips_the_swap(name):
+    make, use, observe, type_name = _STILL_SKIPPED[name]
+    model_class, held = _held_value_model(make, use, "model")
+    params = {**PARAMETERS, "steps": 2, "seed": 5}
+
+    _UDF_CALLS.clear()
+    plain = model_class(params)
+    plain_result = plain.run(contract="off")
+    plain_seen = observe(held(plain))
+    _UDF_CALLS.clear()
+    checked = model_class(params)
+    result = checked.run(contract="check")
+
+    races = _race_records(result)
+    assert races
+    for race in races:
+        assert race.divergence_witness is None
+        assert "model attribute 'val'" in race.divergence_reason
+        assert f"a {type_name} object" in race.divergence_reason
+        assert "the swap was not run" in race.divergence_reason
+    assert result.agents.equals(plain_result.agents)
+    assert observe(held(checked)) == plain_seen
+
+
+_REGISTRATIONS = []
+
+
+class _Registrar(am.Agent):
+    """Registers a virtual subclass only when it does not run first."""
+
+    def step(self):
+        target = self.model.agents.by_id(0)
+        if self.id == 0 and target.x != 0:
+            _REGISTRATIONS.append(self.model.t)  # outside model state
+            self.model.policy.register(_Box)
+        target.x = self.id
+
+
+class _RegistrarModel(am.Model):
+    def setup(self):
+        self.policy = _fresh_abc()
+        self.add_agents(3, agent_class=_Registrar, x=0)
+
+    def step_oop(self):
+        self.activate_agents("sequential")
+
+
+def test_a_virtual_subclass_registered_by_a_replay_is_removed():
+    params = {**PARAMETERS, "seed": 5}
+    _REGISTRATIONS.clear()
+    plain = _RegistrarModel(params).cpu(mode="oop")
+    plain_result = plain.run(contract="off")
+    assert _REGISTRATIONS == [] and not issubclass(_Box, plain.policy)
+
+    checked = _RegistrarModel(params).cpu(mode="oop")
+    result = checked.run(contract="check")
+    # Only swapped replays put agent 0 after another writer.
+    assert _REGISTRATIONS
+    assert not issubclass(_Box, checked.policy)
+    assert result.agents.equals(plain_result.agents)
     races = _race_records(result)
     assert races and all(race.divergence_witness is not None for race in races)
