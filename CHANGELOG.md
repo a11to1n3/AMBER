@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- Swapped-order replay under `contract="check"` treats more model and
+  private agent state as immutable values or records and restores it, so
+  `activation_race` reports for models that hold it get a
+  `divergence_witness`. Previously the swap was skipped whenever the
+  state reached a value listed in the next three items.
+- Kept as immutable values and compared by value: NumPy data types without
+  fields, subarray shape, or metadata, other than `StringDType` (compared
+  with NumPy's `==`); slices whose start, stop, and step are immutable
+  values; and `operator.itemgetter` and `operator.attrgetter` objects whose
+  arguments are immutable values (compared by their arguments). Polars data
+  type classes such as `pl.Float64` are treated as library code and
+  compared by identity, as AMBER's own classes are.
+- Recorded field by field and restored in place: Polars data type instances
+  (`pl.Float64()`, `pl.List(pl.Int64)`, `pl.Struct(...)`) and struct fields;
+  and dataclass instances and namespaces held by a plain object's
+  attributes, which were kept by identity only.
+- Recorded and restored: `functools.partial` objects (function, arguments,
+  keywords dict, and attributes), and NumPy ufuncs such as `np.maximum`
+  (attribute dict) and NumPy's public functions such as `np.sum`
+  (attribute dict and Python implementation). An object with no attributes
+  held by a plain object is recorded as having none.
+- A frozen dataclass, or a Polars data type instance or struct field, whose
+  fields all hold immutable values is compared by its fields, so a step
+  that rebinds an attribute to an equal new one neither changes model state
+  for the certificate nor counts as a divergence.
+- Enum members are still compared by identity, but their state is now
+  recorded and put back: the value (`_value_`), the other attributes
+  except the ones enum sets, and slots (`__slots__`). This covers every
+  member the replay state reaches, also inside an immutable value, a dict
+  key, a set item, or an Object column of a Polars frame or of the agent
+  frame (a public agent attribute such as `(Colour.RED, 1)`). Before, a
+  swapped replay that changed a member's state left the change in the
+  forward run, so `contract="check"` could differ from `contract="off"`,
+  and a step that changed it did not count as a change of model state for
+  the certificate.
+- The swap is still skipped for a Polars expression or `LazyFrame`, a class
+  with a custom metaclass such as an enum class or an ABC, a
+  `pl.Categorical()` that holds a `pl.Categories` object, a ufunc made by
+  `np.frompyfunc`, a structured NumPy data type, one with metadata,
+  `StringDType`, a slice or getter that holds a mutable value, an enum
+  member with a mutable value, attribute, or slot, and an object with attributes held below
+  a plain object, also through a dataclass.
 - Column writes follow one rule on CPU and GPU: when every written value
   converts to the column's type exactly, the column keeps its type;
   otherwise a whole-column write gives the column the value's type, and a

@@ -52,10 +52,13 @@ Version     Intent
   0.7.0.
 * ``ambr.compare_modes()`` compares the agent table after every step between
   the Python loop and a batched or GPU run of the same model.
-* Swapped-order replay recognises more immutable values, so models that hold
-  a ``np.dtype``, a ``slice``, a ufunc, a Polars expression or data type, or a
-  dataclass inside a plain object keep their replay witnesses. In 0.7.0 these
-  values make the replay skip the swap.
+* Swapped-order replay recognises more values it can compare or restore, so
+  models that hold a ``np.dtype``, a ``slice``, a ufunc, a Polars data type,
+  a ``functools.partial`` or a dataclass inside a plain object keep their
+  replay witnesses, and enum members' attributes are restored. In 0.7.0 these
+  values make the replay skip the swap. Polars expressions still make it skip
+  the swap: comparing two expressions would require serialising them, which
+  pickles any Python function they hold.
 
 0.8.0 — agent memory and networks that stay in columns
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
