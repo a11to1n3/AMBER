@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.7.0** is the current release. This page lists what each release
+Status: **0.7.1** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -32,14 +32,14 @@ Version     Intent
 0.6.0       Automatic batching, keyed draws, CPU sweep certificates (**done**)
 0.6.1       CuPy column writes; replay that leaves the run unchanged (**done**)
 0.7.0       Keyed counter-based generator for the timed GPU paths (**done**)
-0.7.x       Correctness fixes and batching diagnostics
+0.7.1       Correctness fixes and batching diagnostics (**done**)
 0.8.0       Agent memory and networks that stay in columns
 0.9.0       Broader exact batching; API freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
 ==========  ================================================================
 
-0.7.x — correctness and diagnostics
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+0.7.1 — correctness and diagnostics (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * Writing ``None`` through a view (``agents.where(...).col = None``) stores
   nulls. In 0.7.0 it stores values such as 0, NaN or ``True`` instead.

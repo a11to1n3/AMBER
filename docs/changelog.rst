@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.7.1] - 2026-12-04
+--------------------
+
+Patch over 0.7.0. Full item list: ``CHANGELOG.md``.
+
 * Swapped-order replay under ``contract="check"`` treats more model and
   private agent state as immutable values or records and restores it, so
   ``activation_race`` reports for models that hold it get a
