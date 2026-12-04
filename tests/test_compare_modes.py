@@ -281,6 +281,12 @@ def test_argument_errors():
         compare_modes(Aging, {"n": 10, "seed": 1}, [3], steps=1)
     with pytest.raises(TypeError, match="parameters"):
         compare_modes(Aging, None, "vectorized", steps=1)
+    with pytest.raises(ValueError, match="steps must be"):
+        compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=-1)
+    with pytest.raises(ValueError, match="atol and rtol"):
+        compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=1, rtol=-1e-9)
+    with pytest.raises(ValueError, match="max_examples"):
+        compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=1, max_examples=-1)
 
 
 def test_steps_default_to_the_parameter():

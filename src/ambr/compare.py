@@ -552,6 +552,12 @@ def compare_modes(
         seed = None
     if steps is None:
         steps = int(params.get("steps", 100))
+    if steps < 0:
+        raise ValueError(f"steps must be zero or more, not {steps}")
+    if atol < 0 or rtol < 0:
+        raise ValueError("atol and rtol must be zero or more")
+    if max_examples < 0:
+        raise ValueError("max_examples must be zero or more")
     if columns is not None:
         columns = [c for c in columns if c != "id"]
     candidates = [against] if isinstance(against, (str, Mapping)) else list(against)
