@@ -59,7 +59,7 @@ are given).
 For many short replicate runs (calibration), see :doc:`gpu_ensemble`.
 
 With CuPy 13.6, GPU scatter reductions can reject signed 64-bit columns.
-The 0.7.0 CUDA release checks passed with CuPy 14.1.1 on an RTX 3090.
+The 0.7.1 CUDA release checks passed with CuPy 14.1.1 on an RTX 3090.
 
 Keyed random draws
 ------------------
