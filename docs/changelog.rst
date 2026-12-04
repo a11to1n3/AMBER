@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* Writing ``None`` to a column, whole or through a view, stores nulls and
+  keeps the column dtype on CPU and GPU.
+* Under ``gpu()``, assigning to a whole device-resident column gives the same
+  column dtype and values as on CPU. See :doc:`api/sequences`.
+
 [0.7.0] - 2026-11-29
 --------------------
 

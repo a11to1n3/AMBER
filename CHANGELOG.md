@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Writing `None` through a view (`agents.where(...).col = None`) or to a
+  whole column stores nulls and keeps the column dtype. A view write stored
+  0, NaN, `True` or -9223372036854775808 instead, a whole-column write turned
+  the column into a Null column, and under `gpu()` writing `None` or a list
+  containing `None` to a device-resident column raised.
+- Under `gpu()`, assigning a value to a whole device-resident column gives
+  the column the dtype it gets on CPU. The GPU kept the column dtype and
+  converted the value, so 300 written to a UInt8 column stored 44 and 2.5
+  written to an Int64 column stored 2, where CPU stored 300 as Int64 and 2.5
+  as Float64. A view write whose values include nulls keeps the column
+  dtype, as one without nulls does.
+
 ## v0.7.0 - 2026-11-29
 
 - `ambr.gpu.make_keyed_device_rng` returns a counter-based GPU generator.

@@ -102,6 +102,39 @@ def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
     return series
 
 
+def _contains_nulls(value: Any) -> bool:
+    """True when an assigned value holds ``None`` or a Polars null."""
+    if value is None:
+        return True
+    if isinstance(value, pl.Series):
+        return value.null_count() > 0
+    if isinstance(value, list):
+        return any(item is None for item in value)
+    if isinstance(value, np.ndarray) and value.dtype.kind == "O":
+        return any(item is None for item in value.ravel())
+    return False
+
+
+def _assigned_dtype(name: str, value: Any) -> Optional[pl.DataType]:
+    """The column dtype that assigning ``value`` to a whole column gives on CPU.
+
+    Matches the dtype :func:`_value_to_series` infers, without building a
+    length-``n`` column or copying a device array to the host. Returns None
+    when the dtype cannot be found that way (lists, object arrays).
+    """
+    if isinstance(value, pl.Series):
+        return value.dtype
+    shape = getattr(value, "shape", None)
+    if shape is not None and len(shape) >= 1:
+        dtype = np.dtype(getattr(value, "dtype", object))
+        if dtype.kind == "O":
+            return None
+        return pl.Series(name, np.empty(0, dtype=dtype)).dtype
+    if isinstance(value, (list, tuple, dict, set)):
+        return None
+    return pl.Series(name, [host_value(value)], strict=False).dtype
+
+
 def _ensure_columns(df: pl.DataFrame, names: List[str]) -> pl.DataFrame:
     """Add missing columns as null-filled so updates can target them."""
     missing = [c for c in names if c not in df.columns]
@@ -275,7 +308,13 @@ class _BaseView:
             model._set_frame(joined, written_columns=[name], target_ids=ids)
             return
 
+        has_nulls = _contains_nulls(value)
+
         # --- GPU whole-population: accept device/host arrays without Polars ---
+        # A device column keeps its dtype and cannot hold nulls, so the device
+        # path is used only when the value gives the column dtype it already
+        # has on CPU. Other values take the host path below, which gives the
+        # column the CPU dtype and refreshes or releases the device copy.
         if full and type(self) is AgentList:
             from .device_columns import device_scatter_write, model_uses_device_columns
             from .execution import active_xp, device_column_names
@@ -283,6 +322,8 @@ class _BaseView:
             if (
                 model_uses_device_columns(model)
                 and name in device_column_names(model)
+                and not has_nulls
+                and _assigned_dtype(name, value) == df.schema.get(name)
             ):
                 xp = active_xp(model)
                 pos = xp.arange(n, dtype=xp.int64)
@@ -305,6 +346,9 @@ class _BaseView:
                 return
 
         values = _value_to_series(name, value, n)
+        if values.dtype == pl.Null and name in df.columns:
+            # Writing only None keeps the column's dtype and stores nulls.
+            values = values.cast(df.schema[name])
 
         # --- whole-population fast path (root AgentList only) ---------------
         if full and type(self) is AgentList:
@@ -314,7 +358,9 @@ class _BaseView:
             return
 
         # --- subset scatter-write (unique ids, existing numeric column) -----
-        if n > 0 and name in df.columns:
+        # NumPy and device arrays have no nulls, so values with nulls take the
+        # update join below.
+        if n > 0 and name in df.columns and not has_nulls:
             try:
                 if positions is None:  # a subview in full table order
                     positions = np.arange(n, dtype=np.int64)
@@ -359,9 +405,20 @@ class _BaseView:
         # --- general update join --------------------------------------------
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
+        if has_nulls and values.dtype != df.schema[name]:
+            # Keep the column dtype, as the scatter write above does for
+            # values without nulls (2.5 into Int64 stores 2). A value the cast
+            # rejects, such as an overflow, leaves the update to widen it.
+            try:
+                values = values.cast(df.schema[name])
+            except (pl.exceptions.PolarsError, TypeError, ValueError):
+                pass
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
+        # include_nulls: a None written to a row is stored as null there.
         model._set_frame(
-            df.update(update_df, on="id", how="left"), written_columns=[name], target_ids=ids
+            df.update(update_df, on="id", how="left", include_nulls=True),
+            written_columns=[name],
+            target_ids=ids,
         )
 
     @property

@@ -26,6 +26,22 @@ Canonical operations on a view:
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
 
+Column types on assignment:
+
+* Assigning to a whole column (``agents.col = value``) gives the column the
+  type Polars infers for the value: a Python ``int`` gives Int64 and a
+  ``float`` gives Float64, so ``agents.x = 0`` turns a Float64 column into
+  Int64.
+* A write through a view (``agents.where(...).col = value``) keeps the
+  column's type and converts the value to it, so 2.5 written to an Int64
+  column stores 2.
+* ``None`` stores nulls and keeps the column's type on either route.
+
+These rules are the same on CPU and under ``model.gpu().run()``. A
+device-resident column that receives a value of another type, or a null, is
+updated on the host; its device copy is refreshed, or released while the
+column holds nulls.
+
 AgentList
 ---------
 
