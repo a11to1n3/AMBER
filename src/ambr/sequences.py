@@ -31,6 +31,7 @@ from .model import Model
 from ._auto_batch import try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
+from ._dtypes import array_exact, exact_cast, kept_type, numpy_dtype, partial_write_dtype
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -115,94 +116,27 @@ def _contains_nulls(value: Any) -> bool:
     return False
 
 
-def _array_lossless(xp: Any, values: Any, dtype: Any) -> bool:
-    """True when every element of ``values`` converts to ``dtype`` exactly.
-
-    Works on NumPy and CuPy arrays without leaving the device. Only Boolean,
-    integer and float types convert: an integer target needs integers, or
-    finite integral floats, in range; a float or Boolean target needs each
-    value to come back unchanged (NaN stays NaN). A conversion that would
-    truncate, wrap around or round is not exact.
-    """
-    source = np.dtype(values.dtype)
-    dtype = np.dtype(dtype)
-    if source == dtype:
-        return True
-    if source.kind not in "biuf" or dtype.kind not in "biuf":
-        return False
-    if values.size == 0:
-        return True
-    if dtype.kind in "iu":
-        if source.kind == "b":
-            return True
-        info = np.iinfo(dtype)
-        if source.kind in "iu":
-            return bool(values.min() >= info.min) and bool(values.max() <= info.max)
-        if not bool(xp.isfinite(values).all()) or not bool((values == xp.trunc(values)).all()):
-            return False
-        return bool(values.min() >= float(info.min)) and bool(values.max() < float(info.max) + 1.0)
-    with np.errstate(all="ignore"):
-        back = values.astype(dtype).astype(source)
-    same = back == values
-    if source.kind == "f":
-        same = same | (xp.isnan(back) & xp.isnan(values))
-    return bool(same.all())
-
-
-_NUMPY_DTYPES: Dict[Any, Optional[np.dtype]] = {}
-# NumPy has no 128-bit integers, and some Polars versions panic (a
-# BaseException) when asked to convert them, so they are never converted.
-_WIDE_INTEGER_DTYPES = tuple(
-    dtype for dtype in (getattr(pl, "Int128", None), getattr(pl, "UInt128", None)) if dtype is not None
-)
-
-
-def _numpy_dtype(dtype: Any) -> Optional[np.dtype]:
-    """The NumPy dtype of a Boolean, integer or float Polars dtype, else None."""
-    if dtype in _WIDE_INTEGER_DTYPES:
-        return None
-    if dtype not in _NUMPY_DTYPES:
-        try:
-            numpy_dtype = np.dtype(pl.Series("_", [], dtype=dtype).to_numpy().dtype)
-        except Exception:
-            numpy_dtype = None
-        _NUMPY_DTYPES[dtype] = numpy_dtype if numpy_dtype is not None and numpy_dtype.kind in "biuf" else None
-    return _NUMPY_DTYPES[dtype]
-
-
-def _exact_cast(values: pl.Series, dtype: Any) -> Optional[pl.Series]:
-    """``values`` cast to ``dtype`` when every value converts exactly, else None.
-
-    Nulls convert to any dtype. Other values convert only between Boolean,
-    integer and float types, and only when none is truncated, wrapped around
-    or rounded (:func:`_array_lossless`); ``"1"`` is not converted to ``1``.
-    """
-    if values.dtype == dtype:
-        return values
-    if dtype == pl.Null:
-        return None
-    if values.dtype == pl.Null:
-        return values.cast(dtype)
-    source, target = _numpy_dtype(values.dtype), _numpy_dtype(dtype)
-    if source is None or target is None:
-        return None
-    present = values.drop_nulls() if values.null_count() else values
-    if not _array_lossless(np, present.to_numpy(), target):
-        return None
-    return values.cast(dtype)
-
-
 def _kept_type(values: pl.Series, df: pl.DataFrame, name: str) -> pl.Series:
-    """Give ``values`` the existing column's dtype when they convert exactly.
+    """``values`` in the existing column's dtype when they convert exactly."""
+    return kept_type(values, df.schema[name]) if name in df.columns else values
 
-    Otherwise they are returned unchanged: a whole-column write then gives the
-    column the values' dtype, and the update join of a partial write widens
-    the column to a dtype that holds both.
+
+def _widened(df: pl.DataFrame, values: pl.Series, name: str):
+    """Give a partial write and its column a dtype that holds both exactly.
+
+    Returns the frame, with the column cast when it widens, and the values in
+    that dtype. Raises TypeError when no dtype holds both (see
+    :func:`ambr._dtypes.partial_write_dtype`).
     """
-    if name not in df.columns:
-        return values
-    cast = _exact_cast(values, df.schema[name])
-    return values if cast is None else cast
+    if name not in df.columns or values.dtype == df.schema[name]:
+        return df, values
+    target = partial_write_dtype(df[name], values, name)
+    if target is None:
+        # Strings, lists, structs, objects: the update join chooses the type.
+        return df, values
+    if df.schema[name] != target:
+        df = df.with_columns(df[name].cast(target))
+    return df, values.cast(target)
 
 
 def _device_value(xp: Any, value: Any) -> Any:
@@ -418,8 +352,11 @@ class _BaseView:
                 module = (
                     xp if getattr(type(checked), "__module__", "").startswith("cupy") else np
                 )
-                if checked is not None and _array_lossless(
-                    module, checked, get_device_column(model, name).dtype
+                device_dtype = np.dtype(get_device_column(model, name).dtype)
+                if (
+                    checked is not None
+                    and numpy_dtype(df.schema.get(name)) == device_dtype
+                    and array_exact(module, checked, device_dtype)
                 ):
                     pos = xp.arange(n, dtype=xp.int64)
                     if isinstance(value, pl.Series):
@@ -458,7 +395,7 @@ class _BaseView:
             and name in df.columns
             and not has_nulls
             and values.dtype == df.schema[name]
-            and _numpy_dtype(values.dtype) is not None
+            and numpy_dtype(values.dtype) is not None
             and not df[name].null_count()
         ):
             try:
@@ -507,7 +444,7 @@ class _BaseView:
         # widen the column to a dtype that holds the old and new values.
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
-        values = _kept_type(values, df, name)
+        df, values = _widened(df, _kept_type(values, df, name), name)
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
         # include_nulls: a None written to a row is stored as null there.
         model._set_frame(
@@ -787,8 +724,10 @@ class _BaseView:
                 target_ids=ids,
             )
         else:
-            # Subset: ensure columns exist, then hash-join update.
+            # Subset: ensure columns exist, widen where needed, then update.
             df = _ensure_columns(df, names)
+            for name in names:
+                df, series_by_name[name] = _widened(df, series_by_name[name], name)
             update_df = pl.DataFrame(
                 [ids.rename("id")]
                 + [s.rename(name) for name, s in series_by_name.items()]
@@ -936,9 +875,14 @@ class _BaseView:
         domains: Dict[str, str] = {}
         null_masks: Dict[str, np.ndarray] = {}
         for col_name, delta in delta_np.items():
-            if col_name in df.columns:
-                column = df[col_name]
-                if column.null_count() and column.dtype != pl.Null:
+            existing = df[col_name] if col_name in df.columns else None
+            if existing is not None and existing.dtype == pl.Null:
+                # An all-null column stays null: null combined with x is null.
+                null_masks[col_name] = np.ones(df.height, dtype=bool)
+                base = np.zeros(df.height, dtype=delta.dtype)
+            elif existing is not None:
+                column = existing
+                if column.null_count():
                     # A null cell stays null, as null + x is null in Polars.
                     # Folding into zeros keeps the dtype instead of NaN.
                     null_masks[col_name] = column.is_null().to_numpy()
@@ -947,14 +891,21 @@ class _BaseView:
                 base = column.to_numpy().copy()
             else:
                 base = np.zeros(df.height, dtype=delta.dtype)
+            if base.dtype.kind in "biuf" and getattr(delta, "dtype", np.dtype(object)).kind in "biuf":
+                # Widen as needed, but only to a type that holds the existing
+                # values exactly (an Int64 column beyond 2**53 cannot become
+                # Float64).
+                result_dtype = np.result_type(base.dtype, delta.dtype)
+                if result_dtype != base.dtype:
+                    if not array_exact(np, base, result_dtype):
+                        raise TypeError(
+                            f"Cannot reduce {delta.dtype} values into the {existing.dtype if existing is not None else base.dtype} "
+                            f"column {col_name!r}: {result_dtype} cannot hold its existing values exactly."
+                        )
+                    base = base.astype(result_dtype)
             if operator == "+":
                 out = apply_scatter_add(base, positions, delta)
             else:
-                # Promote first, as apply_scatter_add does: a float maximum in
-                # an integer column is not truncated.
-                result_dtype = np.result_type(base.dtype, delta.dtype)
-                if base.dtype != result_dtype:
-                    base = base.astype(result_dtype)
                 np.maximum.at(base, positions, delta)
                 out = base
             domains[col_name] = str(getattr(out, "dtype", delta.dtype))
@@ -963,6 +914,12 @@ class _BaseView:
                 folded = pl.select(
                     pl.when(pl.Series(null_masks[col_name])).then(None).otherwise(folded).alias(col_name)
                 ).to_series()
+            if existing is not None and existing.dtype not in (pl.Null, folded.dtype):
+                # Keep the column type when every result fits it exactly
+                # (an Int32 column after += 1 stays Int32).
+                kept = exact_cast(folded, existing.dtype)
+                if kept is not None:
+                    folded = kept
             new_columns.append(folded)
 
         # Reductions may commit repeatedly within a step.

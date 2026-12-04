@@ -232,3 +232,116 @@ def test_a_column_released_for_nulls_returns_to_the_device():
     frame = _run(model, "gpu", steps=3)
     assert seen == ["cupy"]
     assert frame["x"].to_list() == [1.0, 2.0, 1.0, 1.0]
+
+
+_BIG = np.array([2**53 + 1, 2**53 + 3, 0, 0], dtype=np.int64)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda a: setattr(a.where(a.w >= 2), "k", 2.5),
+        lambda a: a.at[[3]].scatter_add(k=0.5),
+        lambda a: a.at[[3]].scatter_max(k=0.5),
+        lambda a: a.where(a.w >= 2).set(k=2.5),
+    ],
+    ids=["view", "scatter_add", "scatter_max", "set"],
+)
+def test_a_partial_write_that_would_round_existing_values_raises(write, device):
+    model = _stepwise([write], k=_BIG)
+    with pytest.raises(TypeError, match="'k'"):
+        _run(model, device)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_an_integer_written_into_a_datetime_column_raises(device):
+    import datetime as _dt
+
+    model = _stepwise(
+        [lambda a: setattr(a.where(a.w >= 2), "d", 5)], d=np.array([_dt.datetime(2020, 1, 1)] * N)
+    )
+    with pytest.raises(TypeError, match="'d'"):
+        _run(model, device)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_a_coarser_datetime_written_into_a_finer_column_keeps_its_unit(device):
+    import datetime as _dt
+    import polars as pl
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(N, w=np.arange(N, dtype=np.int64))
+            self.agents.d = pl.Series([_dt.datetime(2020, 1, 1, 0, 0, 0, 123)] * N)
+
+        def step_vectorized(self):
+            self.agents.where(self.agents.w >= 2).d = pl.Series(
+                [_dt.datetime(2021, 1, 1)] * 2, dtype=pl.Datetime("ms")
+            )
+
+    frame = _run(Model, device)
+    assert str(frame.schema["d"]) == "Datetime(time_unit='us', time_zone=None)"
+    assert frame["d"][0].microsecond == 123
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_scatter_add_keeps_the_column_type_when_the_result_fits(device):
+    model = _stepwise([lambda a: a.at[[0, 1]].scatter_add(k=1)], k=np.zeros(N, dtype=np.int32))
+    frame = _run(model, device)
+    assert str(frame.schema["k"]) == "Int32"
+    assert frame["k"].to_list() == [1, 1, 0, 0]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    ("column", "value", "dtype", "expected"),
+    [
+        ("u8", 5, "UInt8", [5] * N),
+        ("b", 1, "Boolean", [True] * N),
+        ("i64", 0.0, "Int64", [0] * N),
+        ("f32", 0.5, "Float32", [0.5] * N),
+        ("i64", 2.5, "Float64", [2.5] * N),
+    ],
+)
+def test_agent_attribute_writes_follow_the_same_rule(column, value, dtype, expected, device):
+    class Person(am.Agent):
+        def step(self):
+            setattr(self, column, value)
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(
+                N,
+                agent_class=Person,
+                u8=np.zeros(N, dtype=np.uint8),
+                b=np.zeros(N, dtype=bool),
+                i64=np.arange(N, dtype=np.int64),
+                f32=np.zeros(N, dtype=np.float32),
+            )
+
+        def step(self):
+            self.agents.step()
+
+    model = Model({"steps": 1, "seed": 1, "show_progress": False})
+    (model.gpu() if device == "gpu" else model.cpu(mode="oop")).run()
+    frame = model.agents_df.sort("id")
+    assert str(frame.schema[column]) == dtype
+    assert frame[column].to_list() == expected
+
+
+@pytest.mark.skipif(not GPU_AVAILABLE, reason="needs CuPy and a CUDA device")
+@pytest.mark.parametrize(
+    ("column", "dtype", "value"),
+    [("f32", "int32", 2**31 - 1), ("f64", "int64", 2**63 - 1), ("f64", "uint64", 2**64 - 1)],
+)
+def test_a_gpu_whole_column_write_does_not_round_integers_into_floats(column, dtype, value):
+    import cupy as cp
+
+    model = _stepwise(
+        [lambda a: setattr(a, column, cp.full(N, value, dtype=dtype))],
+        f32=np.zeros(N, dtype=np.float32),
+        f64=np.zeros(N, dtype=np.float64),
+    )
+    frame = _run(model, "gpu")
+    assert frame[column].to_list() == [value] * N

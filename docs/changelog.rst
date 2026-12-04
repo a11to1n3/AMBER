@@ -10,11 +10,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 -------------
 
 * Column writes keep the column's type when every value converts exactly
-  and otherwise change it, never truncating, rounding or wrapping a value.
-  The rule is the same on CPU and GPU and for whole-column, view, ``at[...]``
-  and ``set()`` writes and scatter reductions. ``agents.x = 0`` now keeps a
-  Float64 column, and 2.5 written through a view to an Int64 column gives
-  Float64. See :doc:`api/sequences`.
+  and otherwise change it, never truncating, rounding, wrapping or
+  reinterpreting a value; a partial write that no numeric or temporal type
+  can hold exactly raises ``TypeError``. The rule is the same on CPU and GPU
+  and for whole-column, view, ``at[...]``, ``set()`` and agent attribute
+  writes and scatter reductions. ``agents.x = 0`` now keeps a Float64
+  column, and 2.5 written through a view to an Int64 column gives Float64.
+  See :doc:`api/sequences`.
 * Writing ``None`` stores nulls and keeps the column dtype on every route and
   device, and a column holding nulls keeps them through later writes.
 

@@ -4,21 +4,32 @@
 
 - Column writes follow one rule on CPU and GPU: when every written value
   converts to the column's type exactly, the column keeps its type;
-  otherwise a whole-column write gives the column the value's type and a
-  write through a view, `at[...]` or `set()` widens the column to a type that
-  holds the old and new values. No write truncates, rounds or wraps a value
-  any more. Behaviour changes:
+  otherwise a whole-column write gives the column the value's type, and a
+  partial write (view, `at[...]`, `set()`, agent attribute, `scatter_add`,
+  `scatter_max`) widens the column to a type that holds its existing and new
+  values exactly, or raises `TypeError` naming the column when Boolean,
+  integer, float, datetime and duration types offer none. No write truncates,
+  rounds, wraps or reinterprets a value any more; writes involving strings,
+  lists, structs or objects keep the type Polars chooses. Behaviour changes:
   - CPU: `agents.x = 0` keeps a Float64 column Float64 (it gave Int64), and
     `agents.f32 = 0.5` keeps Float32 (it gave Float64).
   - CPU and GPU: a view write of 2.5 to an Int64 column gives Float64 (it
     stored 2), and 300 written through a view to a UInt8 column gives Int64
-    (it stored 44). `set()` on a view follows the same rule.
+    (it stored 44). `set()` on a view and agent attribute writes follow the
+    same rule: `agent.u8 = 5` keeps UInt8 and `agent.b = 1` keeps Boolean
+    (both gave Int64).
+  - An integer written to some rows of a Datetime column, or a fraction to
+    some rows of an Int64 column holding integers beyond 2**53, raises
+    `TypeError`; it turned the column into Int64 or rounded the integers.
   - GPU: whole-column assignment gives the CPU result: 300 to a UInt8 column
-    gives Int64 (it stored 44) and 2.5 to an Int64 column gives Float64 (it
-    stored 2).
-  - `scatter_add` and `scatter_max` of a float into an integer column give
-    Float64 on CPU and GPU; GPU `scatter_add` and both devices'
-    `scatter_max` truncated.
+    gives Int64 (it stored 44), 2.5 to an Int64 column gives Float64 (it
+    stored 2), and large integers written to a float column are no longer
+    rounded.
+  - `scatter_add` and `scatter_max` keep the column type when every result
+    fits (an Int32 column after `+= 1` stays Int32) and otherwise widen as
+    above; GPU `scatter_add` and both devices' `scatter_max` truncated a
+    float into an integer column, and CPU `scatter_add` widened Int32 to
+    Int64.
   `commit` still keeps the column type and converts values.
 - Writing `None` to a column, whole, through a view, `at[...]` or `set()`,
   stores nulls and keeps the column dtype. A view write stored 0, NaN, `True`

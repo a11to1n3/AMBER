@@ -590,12 +590,40 @@ class Model(BaseModel):
 
         touched_ids = list({aid for col_map in pending.values() for aid in col_map})
 
+        # Each existing column keeps its type when the written values convert
+        # exactly, and otherwise widens to a type that holds the existing and
+        # new values. This runs before the fast path, so a write no type can
+        # hold raises TypeError here instead of falling back.
+        from ._dtypes import partial_write_dtype
+
+        targets: Dict[str, Any] = {}
+        for col, id_to_val in pending.items():
+            if col in df.columns:
+                written = pl.Series(col, list(id_to_val.values()), strict=False)
+                targets[col] = partial_write_dtype(df[col], written, col)
+
         # Fast path: shared id→row index + list scatter (keeps None, not nan).
         try:
             ids_np = np.asarray(touched_ids)
             positions = resolve_positions(self, df, ids_np)
             new_cols = []
             for col, id_to_val in pending.items():
+                target = targets.get(col)
+                if target is not None:
+                    # Cast the column and the written values to the chosen
+                    # type (both convert exactly), then scatter, so no value
+                    # passes through an inferred type that could round it.
+                    written_at = [
+                        (int(pos), id_to_val[aid])
+                        for aid, pos in zip(touched_ids, positions)
+                        if aid in id_to_val
+                    ]
+                    written = pl.Series(col, [value for _, value in written_at], strict=False)
+                    column = df[col] if df.schema[col] == target else df[col].cast(target)
+                    new_cols.append(
+                        column.clone().scatter([pos for pos, _ in written_at], written.cast(target))
+                    )
+                    continue
                 base = (
                     df[col].to_list()
                     if col in df.columns

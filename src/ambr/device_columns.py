@@ -184,15 +184,28 @@ def device_scatter_reduce(
     )
     if col_name in ex.agent_writes:
         sync_device_column_to_frame(model, col_name)
-    # As on CPU, the column takes the dtype that holds both, so a float value
-    # into an integer column is not truncated.
+    # As on CPU: widen to a dtype that holds both, but only when it holds the
+    # existing values exactly, and narrow back when every result fits.
+    original_dtype = base.dtype
     result_dtype = xp.result_type(base.dtype, d.dtype)
     if base.dtype != result_dtype:
+        from ._dtypes import array_exact
+
+        if not array_exact(xp, base, result_dtype):
+            raise TypeError(
+                f"Cannot reduce {d.dtype} values into the {original_dtype} column "
+                f"{col_name!r}: {result_dtype} cannot hold its existing values exactly."
+            )
         base = base.astype(result_dtype)
     if operator == "+":
         scatter_add(base, pos, d)
     else:
         xp.maximum.at(base, pos, d)
+    if base.dtype != original_dtype:
+        from ._dtypes import array_exact
+
+        if array_exact(xp, base, original_dtype):
+            base = base.astype(original_dtype)
     ex.device_columns[col_name] = base
     ex.dirty_columns.add(col_name)
     domain = str(getattr(base, "dtype", getattr(d, "dtype", "")))
