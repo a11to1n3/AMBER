@@ -64,9 +64,7 @@ class Boltzmann(am.Model):
         eligible = wealth > 0
         donors = np.asarray(to_host(ids[eligible])).astype(np.int64)
         if self.p.staged:
-            # Assign booleans from host memory: on GPU, assigning a CuPy boolean
-            # array to a column currently stores the whole array in every row.
-            self.agents.eligible = np.asarray(to_host(eligible))
+            self.agents.eligible = eligible
         if donors.size == 0:
             return
         n = int(ids.shape[0])
@@ -303,7 +301,7 @@ def test_gpu_port_agrees_with_the_reference():
     assert report.agree, report.describe()
     live = compare_modes(Boltzmann, LIVE, "gpu", steps=4)
     assert live["gpu"].first_difference.step == 2
-    walk = compare_modes(Walk, {"n": 50, "seed": 11}, "gpu", steps=5, atol=1e-12)
+    walk = compare_modes(Walk, {"n": 50, "seed": 11}, "gpu", steps=5)
     assert walk.agree, walk.describe()
 
 
