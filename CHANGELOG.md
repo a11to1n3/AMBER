@@ -23,6 +23,9 @@
   the project AMBER ABM, to set it apart from the Amber molecular dynamics
   package. The PyPI name and the import name stay `ambr`.
 - A conda-forge recipe for `ambr` is in `packaging/conda-forge/recipe.yaml`.
+- With Polars 1.x, a step in which a thousand or more agents write an
+  attribute that holds Python objects, such as a `deque`, no longer fails
+  inside Polars; the column keeps the Object type.
 - `model.agents` keeps the ids of its agent objects between column reads
   and writes such as `agents.array()`, `agents.x = ...` and `agents.ids`,
   and reads them again only after the agent list or an agent's `id`

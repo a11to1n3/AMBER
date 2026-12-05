@@ -740,7 +740,7 @@ class Model(BaseModel):
                     new_cols.append(declared[col]._with_cells(df[col], rows))
                     continue
                 target = targets.get(col)
-                if target is not None:
+                if target is not None and target != pl.Object:
                     # Cast the column and the written values to the chosen
                     # type (both convert exactly), then scatter, so no value
                     # passes through an inferred type that could round it.
@@ -763,7 +763,13 @@ class Model(BaseModel):
                 for aid, pos in zip(touched_ids, positions):
                     if aid in id_to_val:
                         base[int(pos)] = id_to_val[aid]
-                new_cols.append(pl.Series(col, base, strict=False))
+                # Polars cannot scatter into an Object column, and its
+                # update-by-join fallback can fail on one; rebuild it instead.
+                new_cols.append(
+                    pl.Series(col, base, dtype=pl.Object)
+                    if target == pl.Object
+                    else pl.Series(col, base, strict=False)
+                )
             self.population.replace_frame(df.with_columns(new_cols))
             return
         except Exception:
