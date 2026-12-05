@@ -1,6 +1,6 @@
 context:
   name: ambr
-  version: "0.7.1"
+  version: "0.8.0"
 
 package:
   name: ${{ name }}
@@ -8,7 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/${{ name[0] }}/${{ name }}/ambr-${{ version }}.tar.gz
-  sha256: 73e6e604c3451b2687b1eb49f6663bbe927f77a5e63be3d4df15de33b36a9f2f
+  sha256: b7d467a8eef8b7542fe3a59f4bec3753cde1e4a1597eaf79af5a27a27773a2d6
 
 build:
   number: 0
