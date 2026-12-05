@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.8.0] - 2026-12-05
+--------------------
+
+Feature release over 0.7.1. Full item list: ``CHANGELOG.md``.
+
 * ``ambr.Network`` stores edges between agents as compressed sparse row
   arrays. ``sum``, ``mean``, ``min``, ``max`` and ``count`` aggregate a column
   over each agent's neighbours in a pass over those arrays on the CPU or a
