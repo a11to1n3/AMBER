@@ -37,7 +37,8 @@ Building a network
   missing.
 * :meth:`~ambr.Network.add_edges` and :meth:`~ambr.Network.remove_edges`
   change the edges during a run. Adding an edge that exists keeps its place
-  and takes the new weight, as in networkx.
+  and takes the new weight, or keeps its weight when none is given, as in
+  networkx.
 * :meth:`~ambr.Network.to_networkx` returns a networkx graph with every
   agent as a node.
 
