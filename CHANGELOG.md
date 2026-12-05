@@ -23,6 +23,11 @@
   the project AMBER ABM, to set it apart from the Amber molecular dynamics
   package. The PyPI name and the import name stay `ambr`.
 - A conda-forge recipe for `ambr` is in `packaging/conda-forge/recipe.yaml`.
+- `model.agents` keeps the ids of its agent objects between column reads
+  and writes such as `agents.array()`, `agents.x = ...` and `agents.ids`,
+  and reads them again only after the agent list or an agent's `id`
+  changes. Each such call used to read every agent's id in Python, about
+  130 ms at a million agents.
 
 ## v0.7.1 - 2026-12-04
 

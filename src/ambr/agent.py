@@ -22,6 +22,15 @@ _MEMORY_NAMES: set = set()
 # routed to the DataFrame when assigned on a Python Agent instance.
 _AGENT_PROTECTED_ATTRS = frozenset({"model", "id", "p"})
 
+# Number of assignments to ``agent.id`` so far. AgentList keeps the ids of
+# its agents between calls and rebuilds them when this number changes.
+_id_assignments = 0
+
+
+def id_assignments() -> int:
+    """How many times an agent's ``id`` has been assigned in this process."""
+    return _id_assignments
+
 
 def _read_container_cell(attrs, name, column, position, value):
     """Reuse a Python container while its committed cell is unchanged."""
@@ -147,6 +156,9 @@ class Agent(BaseAgent):
         """
         if name in _AGENT_PROTECTED_ATTRS or name.startswith("_"):
             object.__setattr__(self, name, value)
+            if name == "id":
+                global _id_assignments
+                _id_assignments += 1
             return
         if name in _MEMORY_NAMES:
             model = object.__getattribute__(self, "__dict__").get("model")
