@@ -15,6 +15,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   CUDA kernel during ``model.gpu().run()``, and return one value per agent. The CPU and
   GPU give the result of the Python loop over the neighbours in networkx
   order, bit for bit; integer sums are exact or raise ``OverflowError``.
+* ``ambr.Memory`` keeps the last ``window`` values pushed for each agent in
+  one ``Array(dtype, window)`` column of the agent table, with vectorized
+  ``push()`` and ``clear()`` and the rolling statistics ``count``, ``sum``,
+  ``mean``, ``min``, ``max`` and ``last``, which match the Python loop bit
+  for bit on the CPU and GPU. ``agent.<name>`` gives the same operations for
+  one agent, and a method that only pushes own fields or constants into
+  memories runs as one vectorized push per memory.
 
 [0.7.1] - 2026-12-04
 --------------------

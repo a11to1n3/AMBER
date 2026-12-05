@@ -80,6 +80,10 @@ class ActiveExecution:
     # Device columns moved to the host because they hold nulls. A later host
     # write that leaves them numeric and null-free puts them back.
     released_columns: set[str] = field(default_factory=set)
+    # Agent memories (ambr.Memory) held on the device: ``(values, valid)``
+    # arrays of shape (agents, window). A memory listed in dirty_columns is
+    # newer on the device than in the host frame.
+    memory_columns: Dict[str, Any] = field(default_factory=dict)
 
 
 def resolve_config(
@@ -213,8 +217,9 @@ def begin_execution(model: "Model", config: ExecutionConfig) -> None:
         df = model.agents_df
         if exposed == id(df):
             ex.exposed_frame = (df, df.clone())
+        memories = _memory_names(model)
         for name in df.columns:
-            if name == "step":
+            if name == "step" or name in memories:
                 continue
             arr = _numeric_host_array(df[name], allow_boolean=ex.tracked_agents)
             if arr is not None and (not ex.tracked_agents or not df[name].null_count()):
@@ -259,10 +264,49 @@ def begin_fast_execution(
     model._execution = ex
 
 
+def _memory_names(model: "Model"):
+    return getattr(model, "__dict__", {}).get("_memories") or {}
+
+
+def _sync_memory_to_frame(model: "Model", ex: ActiveExecution, name: str) -> None:
+    """Write a memory changed on the device into the host frame."""
+    if name not in ex.dirty_columns:
+        return
+    values, valid = ex.memory_columns[name]
+    memory = _memory_names(model)[name]
+    series = memory._encode(to_host(values), to_host(valid))
+    model.population.replace_frame(model.population.data.with_columns(series))
+    ex.dirty_columns.discard(name)
+
+
+def sync_device_memories(model: "Model") -> None:
+    """Write every memory changed on the device into the host frame."""
+    ex = active_execution(model)
+    if ex is None or not ex.memory_columns:
+        return
+    for name in list(ex.memory_columns):
+        _sync_memory_to_frame(model, ex, name)
+
+
+def _drop_device_memories(ex: ActiveExecution, columns=None) -> None:
+    """Forget device memories whose host column was written or replaced."""
+    if not ex.memory_columns:
+        return
+    names = list(ex.memory_columns) if columns is None else [
+        name for name in columns if name in ex.memory_columns
+    ]
+    for name in names:
+        del ex.memory_columns[name]
+        ex.dirty_columns.discard(name)
+
+
 def sync_device_column_to_frame(model: "Model", name: str) -> None:
     ex = active_execution(model)
     if ex is not None and ex.exposed_frame is not None:
         reconcile_host_frame(model, ex)
+    if ex is not None and name in ex.memory_columns:
+        _sync_memory_to_frame(model, ex, name)
+        return
     if ex is None or name not in ex.device_columns:
         return
     host = to_host(ex.device_columns[name])
@@ -297,7 +341,7 @@ def reconcile_host_frame(model: "Model", ex: ActiveExecution) -> None:
 
     changed = set(frame.columns) ^ set(snapshot.columns)
     for name in set(frame.columns) & set(snapshot.columns):
-        if name not in ex.device_columns:
+        if name not in ex.device_columns and name not in ex.memory_columns:
             continue
         before, after = snapshot[name], frame[name]
         if before.dtype != after.dtype or not before.equals(after):
@@ -331,6 +375,8 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
     ex = active_execution(model)
     if ex is None or ex.config.device != "gpu":
         return
+    _drop_device_memories(ex, columns)
+    memories = _memory_names(model)
     if not ex.tracked_agents:
         if columns is None:
             return
@@ -347,6 +393,8 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
         )
         columns = frame.columns
     for name in columns:
+        if name in memories:
+            continue
         arr = _numeric_host_array(frame[name], allow_boolean=True) if name in frame.columns else None
         current = ex.device_columns.get(name)
         nulls = name in frame.columns and frame[name].null_count() > 0
@@ -370,7 +418,7 @@ def sync_all_device_columns(model: "Model", *, dirty_only: bool = False) -> None
     ex = active_execution(model)
     if ex is None or ex.config.device != "gpu":
         return
-    names = ex.dirty_columns if dirty_only else ex.device_columns
+    names = ex.dirty_columns if dirty_only else (ex.device_columns.keys() | ex.memory_columns.keys())
     for name in list(names):
         sync_device_column_to_frame(model, name)
 

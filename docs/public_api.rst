@@ -14,6 +14,7 @@ Core modelling
 * ``GridEnvironment``, ``SpaceEnvironment``, ``NetworkEnvironment``
 * ``Network``
 * ``RunResults``
+* ``Memory``
 
 Execution & lanes
 -----------------

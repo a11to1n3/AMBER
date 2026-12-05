@@ -47,6 +47,7 @@ DOC_PATHS = [
     "docs/api/experiment.rst",
     "docs/api/gpu.rst",
     "docs/api/gpu_ensemble.rst",
+    "docs/api/memory.rst",
     "docs/api/model.rst",
     "docs/api/optimization.rst",
     "docs/api/performance.rst",

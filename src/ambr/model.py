@@ -66,7 +66,9 @@ from .execution import (
     sync_agent_writes,
     sync_all_device_columns,
     sync_device_column_to_frame,
+    sync_device_memories,
 )
+from .memory import ensure_memory_columns, memories
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -601,6 +603,8 @@ class Model(BaseModel):
             for name in selected:
                 del pending[name]
         self._apply_pending_writes(selected)
+        if selected.keys() & memories(self).keys():
+            ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
@@ -638,7 +642,10 @@ class Model(BaseModel):
         from ._dtypes import partial_write_dtype
 
         targets: Dict[str, Any] = {}
+        declared = memories(self)
         for col, id_to_val in pending.items():
+            if col in declared:
+                continue  # A memory keeps its array type; pushes check each value.
             if col in df.columns:
                 written = pl.Series(col, list(id_to_val.values()), strict=False)
                 targets[col] = partial_write_dtype(df[col], written, col)
@@ -649,6 +656,11 @@ class Model(BaseModel):
             positions = resolve_positions(self, df, ids_np)
             new_cols = []
             for col, id_to_val in pending.items():
+                if col in declared and col in df.columns:
+                    rows = [(int(pos), id_to_val[aid]) for aid, pos in zip(touched_ids, positions)
+                            if aid in id_to_val]
+                    new_cols.append(declared[col]._with_cells(df[col], rows))
+                    continue
                 target = targets.get(col)
                 if target is not None:
                     # Cast the column and the written values to the chosen
@@ -1602,6 +1614,7 @@ class Model(BaseModel):
         "_ids_arange_cache",
         "_keyed_seed",
         "_last_progress_time",
+        "_memories",
         "_model_data",
         "_pending_writes",
         "_pre_step_globals",
@@ -3854,6 +3867,7 @@ class Model(BaseModel):
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             sync_all_device_columns(self, dirty_only=True)
+        sync_device_memories(self)
         # Forward Python attributes set on the instance (e.g. ``agent.wealth = 5``
         # before this call) into the population row.
         attributes = {
@@ -3863,6 +3877,7 @@ class Model(BaseModel):
         }
         self.population.add_agent(agent.id, self.t, **attributes)
         self._bump_id_version()
+        ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
         from .sequences import AgentList
@@ -3892,6 +3907,7 @@ class Model(BaseModel):
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             sync_all_device_columns(self, dirty_only=True)
+        sync_device_memories(self)
 
         start_id = (
             self.population.data['id'].max() + 1
@@ -3941,11 +3957,13 @@ class Model(BaseModel):
                     if not pending:
                         self._pending_writes.pop(column)
             self._bump_id_version()
+            ensure_memory_columns(self)
             refresh_tracked_device_columns(self)
             return self.agents
 
         self.population.batch_add_agents(n, step=self.t, **columns)
         self._bump_id_version()
+        ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
         if not isinstance(self.agents, AgentList):

@@ -155,6 +155,8 @@ class TestPackageInitialization:
             # Snapshot-view contract conformance checking
             'ContractCertificate', 'ContractViolation', 'ContractViolationError',
             'ContractMonitor', 'CONTRACT_MODES',
+            # Fixed-window agent memory (0.8)
+            'Memory',
             # Step-by-step comparison of execution modes (0.7.x)
             'compare_modes', 'ModeComparisonReport', 'ModeComparison',
             'StepDifference', 'ColumnDifference',

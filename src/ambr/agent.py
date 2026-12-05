@@ -1,4 +1,5 @@
 from operator import index as integer_index
+import threading
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import polars as pl
@@ -12,6 +13,10 @@ from .gpu import host_value
 
 if TYPE_CHECKING:
     from .model import Model
+
+# Every name declared as an ambr.Memory by some model. Attribute access
+# checks the model's own memories only for these names.
+_MEMORY_NAMES: set = set()
 
 # Names that are set during __init__ or are internal and should NOT be
 # routed to the DataFrame when assigned on a Python Agent instance.
@@ -89,6 +94,12 @@ class Agent(BaseAgent):
         model = attrs.get("model")
         agent_id = attrs.get("id")
         model_attrs = getattr(model, "__dict__", {})
+        if name in _MEMORY_NAMES and not getattr(_RAW_READS, "active", False):
+            declared = model_attrs.get("_memories")
+            if declared and name in declared:
+                from .memory import AgentMemory
+
+                return AgentMemory(self, declared[name])
         root = model_attrs.get("agents")
         tracked = getattr(root, "__dict__", {}).get("_agents_by_id", {})
         if tracked.get(agent_id) is self:
@@ -137,6 +148,13 @@ class Agent(BaseAgent):
         if name in _AGENT_PROTECTED_ATTRS or name.startswith("_"):
             object.__setattr__(self, name, value)
             return
+        if name in _MEMORY_NAMES:
+            model = object.__getattribute__(self, "__dict__").get("model")
+            declared = getattr(model, "__dict__", {}).get("_memories")
+            if declared and name in declared:
+                raise TypeError(
+                    f"{name!r} is a memory; use agent.{name}.push(value) or agent.{name}.clear()"
+                )
         object.__setattr__(self, name, value)
         cells = object.__getattribute__(self, "__dict__").get("_ambr_container_cells")
         if cells is not None:
@@ -208,3 +226,47 @@ class Agent(BaseAgent):
         if condition is not None:
             neighbors = neighbors.filter(condition)
         return neighbors
+
+
+# Set while a memory reads its raw cell through Agent.__getattribute__.
+_RAW_READS = threading.local()
+
+
+def read_attribute(agent: "Agent", name: str) -> Any:
+    """The stored value of ``name`` for ``agent``, or None when it has none.
+
+    A memory reads its cell this way: as an attribute read, but returning
+    the cell instead of the :class:`~ambr.memory.AgentMemory` view.
+    """
+    previous = getattr(_RAW_READS, "active", False)
+    _RAW_READS.active = True
+    try:
+        return Agent.__getattribute__(agent, name)
+    except AttributeError:
+        return None
+    finally:
+        _RAW_READS.active = previous
+
+
+def write_attribute(agent: "Agent", name: str, value: Any) -> None:
+    """Queue a write of ``name`` as an assignment would, for memory pushes.
+
+    A tracked agent's value lives in the agent table, so only an agent
+    without a row keeps the value on the instance (for ``add_agents`` to
+    forward), as with an attribute set during ``setup``.
+    """
+    attrs = object.__getattribute__(agent, "__dict__")
+    model = attrs.get("model")
+    agent_id = attrs.get("id")
+    root = getattr(model, "__dict__", {}).get("agents")
+    if getattr(root, "__dict__", {}).get("_agents_by_id", {}).get(agent_id) is not agent:
+        attrs[name] = value
+    cells = attrs.get("_ambr_container_cells")
+    if cells is not None:
+        cells.pop(name, None)
+    queue_write = getattr(model, "_queue_write", None)
+    if queue_write is not None:
+        queue_write(name, agent_id, value)
+        monitor = getattr(model, "_contract", None)
+        if monitor is not None and monitor.active:
+            monitor.record_activation_write(name, agent_id, value)
