@@ -292,7 +292,12 @@ class Memory:
         )
 
     def _empty(self, size: int) -> pl.Series:
-        return pl.Series(self._name, [[None] * self._window] * size, dtype=self._array_dtype)
+        if not size:
+            return pl.Series(self._name, [], dtype=self._array_dtype)
+        # Build the null cells as one flat column: a Python list of cells
+        # costs seconds at ten million agents.
+        flat = pl.repeat(None, size * self._window, dtype=self._array_dtype.inner, eager=True)
+        return flat.reshape((size, self._window)).cast(self._array_dtype).alias(self._name)
 
     def _decode(self, series: pl.Series):
         """Host arrays ``(values, valid)`` of shape ``(agents, window)``."""
