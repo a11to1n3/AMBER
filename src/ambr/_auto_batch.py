@@ -18,7 +18,7 @@ import polars as pl
 from ._keyed_rng import keyed_uniform
 from .agent import Agent, _AGENT_PROTECTED_ATTRS, instance_changes
 from .execution import reconcile_host_frame
-from .model import Model
+from .model import Model, _ColumnWrites
 from .population import Population
 
 
@@ -297,6 +297,10 @@ def _float_column(frame, pending, ids, field):
     buffered = pending.get(field)
     if not buffered:
         return column.to_numpy(), None
+    if type(buffered) is _ColumnWrites:
+        whole = buffered.whole_column(frame)
+        if whole is not None and whole.dtype == pl.Float64 and not whole.null_count():
+            return whole.to_numpy(), None
     values = column.to_numpy().copy()
     positions = {aid: position for position, aid in enumerate(ids)}
     for aid, value in buffered.items():
@@ -713,6 +717,11 @@ def _read_column(frame, pending, ids, field, *, allow_boolean=False):
             return None
         return pl.Series(field, ids, dtype=pl.Int64)
     buffered = pending.get(field)
+    if type(buffered) is _ColumnWrites:
+        # A batch wrote every agent's value; read them in row order at once.
+        column = buffered.whole_column(frame)
+        if column is not None and column.dtype == pl.Int64 and not column.null_count():
+            return column
     if buffered and len(buffered) == len(ids):
         values = [buffered.get(aid) for aid in ids]
         if allow_boolean and all(type(value) is bool for value in values):
@@ -1079,6 +1088,32 @@ def _queue_batch_updates(pending, ids, bindings, updates):
     for field, values in updates:
         writes = pending.setdefault(field, {})
         writes.update(zip(ids, values))
+    _bind_batch_values(bindings, updates)
+
+
+def _queue_batch_columns(pending, frame, ids, bindings, columns):
+    """Queue a batch that wrote every agent's value of each column.
+
+    The writes stay pending until the next flush, as the scalar calls leave
+    them, but as :class:`ambr.model._ColumnWrites` that also keep the Series,
+    so the flush writes each column at once. Any earlier pending write of
+    those fields belongs to an agent of the sweep (the read checked that),
+    so the new values replace all of them. Without table rows to follow
+    (``frame`` is empty), the writes are queued one per agent.
+    """
+    updates = [(column.name, column.to_list()) for column in columns]
+    if frame.is_empty():
+        _queue_batch_updates(pending, ids, bindings, updates)
+        return
+    frame_ids = frame["id"]
+    for column, (field, values) in zip(columns, updates):
+        pending[field] = _ColumnWrites(zip(ids, values), column, frame_ids)
+    _bind_batch_values(bindings, updates)
+
+
+def _bind_batch_values(bindings, updates):
+    """Give each updated agent its new value on the instance, as a scalar write does."""
+    for field, values in updates:
         for attrs, value in zip(bindings, values):
             attrs[field] = value
 
@@ -1131,7 +1166,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
                 # Match Python min/max, including ties and unordered comparisons.
                 bounded = xp.where(moved < update.upper, moved, update.upper)
                 bounded = xp.where(update.lower < bounded, bounded, update.lower)
-                updates.append((update.field, bounded if device else bounded.tolist()))
+                updates.append((update.field, bounded))
     except UnicodeEncodeError:
         return _EVENT_NAME
     if device:
@@ -1140,7 +1175,9 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
             execution.agent_writes[field] = None
             execution.dirty_columns.add(field)
     else:
-        _queue_batch_updates(pending, ids, bindings, updates)
+        _queue_batch_columns(pending, frame, ids, bindings, [
+            pl.Series(field, values, dtype=pl.Float64) for field, values in updates
+        ])
     return None
 
 
@@ -1256,7 +1293,7 @@ def _batch(agents, method_name):
         selected_ids = [ids[pos] for pos in selected_rows]
         selected_bindings = [bindings[pos] for pos in selected_rows]
 
-    updates = []
+    columns = []
     if selected_ids:
         for field, delta in plan.adjustments:
             column = _read_column(frame, pending, ids, field)
@@ -1267,9 +1304,14 @@ def _batch(agents, method_name):
             low, high = column.min(), column.max()
             if low + delta < _MIN_I64 or high + delta > _MAX_I64:
                 return 0, _overflow(field)
-            updates.append((field, (column + delta).to_list()))
+            columns.append((column + delta).alias(field))
 
-    _queue_batch_updates(pending, selected_ids, selected_bindings, updates)
+    if mask is None:
+        _queue_batch_columns(pending, frame, ids, bindings, columns)
+    else:
+        # Only the selected agents are written, so the writes stay per agent.
+        _queue_batch_updates(pending, selected_ids, selected_bindings,
+                             [(column.name, column.to_list()) for column in columns])
     state["_auto_batches"] += 1
     state["_auto_batched_agent_calls"] += len(ids)
     return len(ids), None

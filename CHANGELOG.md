@@ -39,6 +39,16 @@
   over a million agents took about 270 ms and takes about 2.5 ms.
   Writes through `object.__setattr__` or `agent.__dict__` after a sweep has
   kept its checks are not seen by later sweeps.
+- On the CPU, a batched sweep that updates every agent, such as
+  `self.age += 1` or a bounded random walk, queues each updated field as one
+  column instead of one pending write per agent, and the flush at the end of
+  the step writes that column into the agent table at once. The writes stay
+  pending until the flush, as in the Python loop. If code changes the
+  pending writes of that field before the flush, for example with a Python
+  write to one agent, the flush applies them one agent at a time as before.
+  A batched CPU step of `self.age += 1` over a million agents took about
+  290 ms and takes about 65 ms. Conditional sweeps still queue one write per
+  selected agent.
 
 ## v0.7.1 - 2026-12-04
 

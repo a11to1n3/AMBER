@@ -951,3 +951,170 @@ def test_kept_checks_still_look_for_each_new_method_name():
     ]
     columns = ["id", "age", "energy"]
     assert result.agents.select(columns).equals(reference.agents.select(columns))
+
+
+# A sweep that updates every agent queues its writes as one whole-column
+# pending write (``ambr.model._ColumnWrites``). The writes stay pending until
+# the flush, which writes the column at once unless something changed them.
+
+
+def _after_batch(model):
+    return None
+
+
+def _scalar_int_write(model):
+    model.agents.by_id(5).age = 1000
+
+
+def _scalar_float_write(model):
+    # Widens the Int64 column to Float64, as the same scalar write does alone.
+    model.agents.by_id(5).age = 2.5
+
+
+def _sweep(model):
+    # ``agents.advance_age()`` reads the agents' columns, which flushes the
+    # pending writes first; ``agents.call`` batches on top of them.
+    if model.p.how == "call":
+        model.agents.call("advance_age")
+    else:
+        model.agents.advance_age()
+
+
+def _second_sweep(model):
+    _sweep(model)
+
+
+def _scalar_write_then_sweep(model):
+    model.agents.by_id(5).age = 1000
+    _sweep(model)
+
+
+def _scalar_float_write_then_sweep(model):
+    model.agents.by_id(5).age = 2.5
+    _sweep(model)
+
+
+def _new_agents(model):
+    model.add_agents(3, agent_class=Counter)
+
+
+def _reorder_table(model):
+    model.population.replace_frame(model.population.data.reverse())
+
+
+AFTER_BATCH = {
+    "nothing": _after_batch,
+    "scalar_int_write": _scalar_int_write,
+    "scalar_float_write": _scalar_float_write,
+    "second_sweep": _second_sweep,
+    "scalar_write_then_sweep": _scalar_write_then_sweep,
+    "scalar_float_write_then_sweep": _scalar_float_write_then_sweep,
+    "new_agents": _new_agents,
+    "reorder_table": _reorder_table,
+}
+
+
+class WholeColumn(Counters):
+    record_initial = False
+
+    def setup(self):
+        self.add_agents(self.p.n, agent_class=Counter)
+        self.pending_types = []
+        self.committed = []
+
+    def step(self):
+        before = self.population.data["age"].to_list()
+        _sweep(self)
+        self.pending_types.append(type(self._pending_writes.get("age")).__name__)
+        self.committed.append(self.population.data["age"].to_list() == before)
+        AFTER_BATCH[self.p.after](self)
+
+
+@pytest.mark.parametrize("how", ["broadcast", "call"])
+@pytest.mark.parametrize("after", sorted(AFTER_BATCH))
+def test_whole_column_writes_stay_pending_and_match_the_loop(after, how):
+    params = {"n": N, "steps": STEPS, "after": after, "how": how}
+    model = WholeColumn(params)
+    result = model.run()
+    reference = WholeColumn(params).run(auto_batch=False)
+    # A Float64 age column stops the later sweeps from batching. Reversing
+    # the table again in step 2 lets step 3 batch through the broadcast,
+    # which reads the table first; through ``call`` the row positions cached
+    # in step 2 are out of date. The second sweep doubles the batches.
+    batches = {"scalar_float_write": 1, "scalar_float_write_then_sweep": 1,
+               "reorder_table": 2 if how == "broadcast" else 1,
+               "second_sweep": 2 * STEPS, "scalar_write_then_sweep": 2 * STEPS}
+    assert result.info["auto_batch"]["batches"] == batches.get(after, STEPS)
+    batched_steps = 1 if after in ("reorder_table", "scalar_float_write",
+                                   "scalar_float_write_then_sweep") else STEPS
+    assert model.pending_types[:batched_steps] == ["_ColumnWrites"] * batched_steps
+    assert model.committed[:batched_steps] == [True] * batched_steps
+    assert result.agents.equals(reference.agents)
+    assert result.agent_vars.equals(reference.agent_vars)
+    tracked = [object.__getattribute__(agent, "__dict__")["age"] for agent in model.agents]
+    assert tracked == [model.agents.by_id(agent.id).age for agent in model.agents]
+
+
+def test_a_walk_queues_whole_float_columns():
+    class Recording(Walk):
+        def step(self):
+            super().step()
+            self.queued = type(self._pending_writes.get("x")).__name__
+
+    params = {"steps": 3, "seed": 3, "how": "broadcast"}
+    model = Recording(params)
+    result = model.run()
+    assert model.queued == "_ColumnWrites"
+    assert result.agents.equals(Walk(params).run(auto_batch=False).agents)
+
+
+class TwoWalks(am.Model):
+    def setup(self):
+        self.add_agents(N, agent_class=Walker)
+
+    def step(self):
+        self.agents.call("step")
+        if self.p.write:
+            self.agents.by_id(3).x = 100.0
+        self.agents.call("step")
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_a_second_walk_reads_the_pending_float_column(write):
+    params = {"steps": 3, "seed": 3, "write": write}
+    result = TwoWalks(params).run()
+    assert result.info["auto_batch"]["batches"] == 6
+    assert result.agents.equals(TwoWalks(params).run(auto_batch=False).agents)
+
+
+@pytest.mark.parametrize("change", [
+    lambda writes: writes.__setitem__(0, 9),
+    lambda writes: writes.__delitem__(0),
+    lambda writes: writes.pop(0),
+    lambda writes: writes.pop("absent", None),
+    lambda writes: writes.popitem(),
+    lambda writes: writes.setdefault(0, 9),
+    lambda writes: writes.update({0: 9}),
+    lambda writes: writes.__ior__({0: 9}),
+    lambda writes: writes.clear(),
+])
+def test_column_writes_fall_back_after_any_change(change):
+    import polars as pl
+    from ambr.model import _ColumnWrites
+
+    ids = pl.Series("id", [0, 1, 2])
+    frame = pl.DataFrame({"id": [0, 1, 2], "age": [0, 0, 0]})
+    writes = _ColumnWrites(zip([0, 1, 2], [5, 6, 7]), pl.Series("age", [5, 6, 7]), ids)
+    assert writes.whole_column(frame).to_list() == [5, 6, 7]
+    change(writes)
+    assert writes.whole_column(frame) is None
+
+
+def test_column_writes_follow_only_the_table_rows_they_were_made_for():
+    import polars as pl
+    from ambr.model import _ColumnWrites
+
+    writes = _ColumnWrites(zip([0, 1, 2], [5, 6, 7]), pl.Series("age", [5, 6, 7]), pl.Series("id", [0, 1, 2]))
+    assert writes.whole_column(pl.DataFrame({"id": [2, 1, 0], "age": [0, 0, 0]})) is None
+    assert writes.whole_column(pl.DataFrame({"id": [0, 1, 2, 3], "age": [0, 0, 0, 0]})) is None
+    assert writes.whole_column(pl.DataFrame({"age": [0, 0, 0]})) is None
