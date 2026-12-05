@@ -16,7 +16,7 @@ import numpy as np
 import polars as pl
 
 from ._keyed_rng import keyed_uniform
-from .agent import Agent, _AGENT_PROTECTED_ATTRS
+from .agent import Agent, _AGENT_PROTECTED_ATTRS, instance_changes
 from .execution import reconcile_host_frame
 from .model import Model
 from .population import Population
@@ -761,10 +761,10 @@ def _checked_condition_mask(condition: _Condition, frame, pending, ids):
     return (~selected if condition.negate else selected), None
 
 
-def _draw_context(model_type, cls, state, frame, bindings):
+def _draw_context(model_type, cls, state, frame, bindings, agents=None):
     if (getattr_static(cls, "draw", None) is not _AGENT_DRAW
             or any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model"))
-            or any("draw" in attrs for attrs in bindings)
+            or _agents_hold(agents, bindings, "draw")
             or "draw" in frame.columns
             or "draw" in state["_pending_writes"]
             or "draw" in state["_execution"].device_columns
@@ -914,9 +914,105 @@ def _tracked_sweep_rows(agents, method_name, state, cls):
     return _checked_sweep_rows(agents, method_name, state, cls)[0]
 
 
+class _SweepChecks:
+    """The per-agent checks a sweep passed, kept while nothing they read changes.
+
+    They read the roster (its ``changes`` count), the agent instances (the
+    count from :func:`ambr.agent.instance_changes`), and the model's id
+    positions (``_id_version`` and the two position caches, which are
+    replaced, never edited). ``names`` holds attribute names that no agent
+    has on its instance; ``fields`` holds sets of fields that hold no
+    callable. Both stay true until the instance count changes, because only
+    counted changes add instance attributes or store callables.
+    """
+
+    __slots__ = ("roster", "model", "cls", "positions", "stamp", "ids", "id_series",
+                 "bindings", "names", "fields")
+
+    def __init__(self, roster, model, cls, state, stamp, ids, id_series, bindings):
+        self.roster = roster
+        self.model = model
+        self.cls = cls
+        self.positions = state.get("_id_pos_cache")
+        self.stamp = stamp
+        self.ids = ids
+        self.id_series = id_series
+        self.bindings = bindings
+        self.names = set()
+        self.fields = set()
+
+
+def _sweep_stamp(roster, state):
+    changes = getattr(roster, "changes", None)
+    if changes is None:
+        return None
+    return changes, instance_changes(), state["_id_version"], state.get("_ids_arange_cache")
+
+
+def _current_checks(agents, state, cls):
+    """The kept checks of ``agents``, or None when something they read changed."""
+    checks = agents.__dict__.get("_sweep_checks")
+    if checks is None:
+        return None
+    roster = agents._agent_objects
+    if (checks.roster is not roster or checks.model is not agents.model or checks.cls is not cls
+            or checks.positions is not state.get("_id_pos_cache")
+            or checks.stamp != _sweep_stamp(roster, state)):
+        return None
+    return checks
+
+
+def _kept_checks(agents, bindings):
+    """The kept checks that produced ``bindings`` in this sweep, if any."""
+    checks = agents.__dict__.get("_sweep_checks") if agents is not None else None
+    return checks if checks is not None and checks.bindings is bindings else None
+
+
+def _agents_hold(agents, bindings, name):
+    """True when an agent of the sweep has an instance attribute ``name``."""
+    checks = _kept_checks(agents, bindings)
+    if checks is not None and name in checks.names:
+        return False
+    if any(name in attrs for attrs in bindings):
+        return True
+    if checks is not None:
+        checks.names.add(name)
+    return False
+
+
+def _fields_hold_callables(agents, bindings, fields):
+    """True when an agent stores a callable under one of ``fields``."""
+    checks = _kept_checks(agents, bindings)
+    key = frozenset(fields)
+    if checks is not None and key in checks.fields:
+        return False
+    if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
+        return True
+    if checks is not None:
+        checks.fields.add(key)
+    return False
+
+
 def _checked_sweep_rows(agents, method_name, state, cls):
-    """Return ``(frame, ids, bindings)``, or ``None`` and the reason they disagree."""
+    """Return ``(frame, ids, bindings)``, or ``None`` and the reason they disagree.
+
+    The per-agent checks run in Python, so a sweep that passed them keeps
+    them (see :class:`_SweepChecks`); later calls compare only the table's
+    id column and look for an instance attribute named like the method.
+    """
     model = agents.model
+    checks = _current_checks(agents, state, cls)
+    if checks is not None:
+        if _agents_hold(agents, checks.bindings, method_name):
+            return None, _INSTANCE_METHOD
+        frame = state["population"].data
+        if type(frame) is not pl.DataFrame:
+            return None, _ROWS
+        if not frame.is_empty() and ("id" not in frame.columns or not frame["id"].equals(checks.id_series)):
+            return None, _ROWS
+        return (frame, checks.ids, checks.bindings), None
+    object.__setattr__(agents, "_sweep_checks", None)
+    stamp = _sweep_stamp(agents._agent_objects, state)
     bindings = []
     ids = []
     for agent in agents._agent_objects:
@@ -952,6 +1048,15 @@ def _checked_sweep_rows(agents, method_name, state, cls):
     if positions is not None and positions[0] == version:
         if any(positions[1].get(aid) != pos for pos, aid in enumerate(ids)):
             return None, _STALE_POSITIONS
+    if stamp is not None and stamp == _sweep_stamp(agents._agent_objects, state):
+        try:
+            id_series = pl.Series("id", ids, dtype=pl.Int64)
+        except (OverflowError, TypeError, ValueError, pl.exceptions.PolarsError):
+            id_series = None
+        if id_series is not None:
+            checks = _SweepChecks(agents._agent_objects, model, cls, state, stamp, ids, id_series, bindings)
+            checks.names.add(method_name)
+            object.__setattr__(agents, "_sweep_checks", checks)
     return (frame, ids, bindings), None
 
 
@@ -983,7 +1088,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
     if any(method.__globals__.get(name, method.__builtins__.get(name)) is not builtin
            for name, builtin in _CLAMP_BUILTINS.items()):
         return _CLAMP
-    context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
+    context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
     if context is None:
         return _KEYED_DRAWS
     seed, step = context
@@ -1100,7 +1205,7 @@ def _batch(agents, method_name):
         return 0, reason
     frame, ids, bindings = rows
     pending = state["_pending_writes"]
-    if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
+    if _fields_hold_callables(agents, bindings, fields):
         return 0, _CALLABLE_FIELD
     if push_plan:
         reason = _apply_push_plan(agents.model, push_plan, state, len(ids))
@@ -1119,7 +1224,7 @@ def _batch(agents, method_name):
     condition = plan.condition
     draw_mask = None
     if isinstance(condition, _DrawCondition):
-        context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
+        context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
         if context is None:
             return 0, _KEYED_DRAWS
         seed, step = context

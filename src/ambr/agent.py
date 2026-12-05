@@ -32,6 +32,28 @@ def id_assignments() -> int:
     return _id_assignments
 
 
+# Number of agent instance changes that can decide whether a batched sweep
+# may run (see ``ambr._auto_batch``): assigning ``id``, ``model``,
+# ``__class__`` or ``__dict__``, adding an instance attribute, assigning a
+# callable, deleting an attribute, and the framework's bulk rewrites of
+# instance attributes. A sweep keeps its per-agent checks until it changes.
+# ``object.__setattr__(agent, ...)`` and writes to ``agent.__dict__`` entries
+# bypass this count.
+_instance_changes = 0
+_IDENTITY_NAMES = frozenset({"id", "model"})
+
+
+def instance_changes() -> int:
+    """How many agent instance changes the batched sweeps have to recheck."""
+    return _instance_changes
+
+
+def note_instance_change() -> None:
+    """Record a framework rewrite of agent instance attributes."""
+    global _instance_changes
+    _instance_changes += 1
+
+
 def _read_container_cell(attrs, name, column, position, value):
     """Reuse a Python container while its committed cell is unchanged."""
     is_list = isinstance(value, pl.Series)
@@ -51,6 +73,8 @@ def _read_container_cell(attrs, name, column, position, value):
     if is_list:
         value = value.to_list()
     cells[name] = cell
+    if name not in attrs:
+        note_instance_change()
     attrs[name] = value
     return value
 
@@ -154,21 +178,29 @@ class Agent(BaseAgent):
         * Everything else is queued to the DataFrame. The instance copy is
           available during setup before the agent has a row.
         """
+        global _id_assignments, _instance_changes
+        attrs = object.__getattribute__(self, "__dict__")
+        # A new instance attribute can hide a method, and a callable value
+        # stops a batch; both make batched sweeps check the agents again.
+        changes_sweep = name not in attrs or callable(value)
         if name in _AGENT_PROTECTED_ATTRS or name.startswith("_"):
             object.__setattr__(self, name, value)
             if name == "id":
-                global _id_assignments
                 _id_assignments += 1
+            if changes_sweep or name in _IDENTITY_NAMES:
+                _instance_changes += 1
             return
         if name in _MEMORY_NAMES:
-            model = object.__getattribute__(self, "__dict__").get("model")
+            model = attrs.get("model")
             declared = getattr(model, "__dict__", {}).get("_memories")
             if declared and name in declared:
                 raise TypeError(
                     f"{name!r} is a memory; use agent.{name}.push(value) or agent.{name}.clear()"
                 )
         object.__setattr__(self, name, value)
-        cells = object.__getattribute__(self, "__dict__").get("_ambr_container_cells")
+        if changes_sweep:
+            _instance_changes += 1
+        cells = attrs.get("_ambr_container_cells")
         if cells is not None:
             cells.pop(name, None)
         model = getattr(self, "model", None)
@@ -182,6 +214,13 @@ class Agent(BaseAgent):
             monitor = getattr(model, "_contract", None)
             if monitor is not None and monitor.active:
                 monitor.record_activation_write(name, agent_id, written)
+
+    def __delattr__(self, name: str) -> None:
+        global _id_assignments, _instance_changes
+        object.__delattr__(self, name)
+        if name == "id":
+            _id_assignments += 1
+        _instance_changes += 1
 
     def setup(self):
         """Override in subclasses to initialize agent attributes."""
