@@ -9,6 +9,58 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.8.0] - 2026-12-05
+--------------------
+
+Feature release over 0.7.1. Full item list: ``CHANGELOG.md``.
+
+* ``ambr.Network`` stores edges between agents as compressed sparse row
+  arrays. ``sum``, ``mean``, ``min``, ``max`` and ``count`` aggregate a column
+  over each agent's neighbours in a pass over those arrays on the CPU or a
+  CUDA kernel during ``model.gpu().run()``, and return one value per agent. The CPU and
+  GPU give the result of the Python loop over the neighbours in networkx
+  order, bit for bit; integer sums are exact or raise ``OverflowError``.
+* ``ambr.Memory`` keeps the last ``window`` values pushed for each agent in
+  one ``Array(dtype, window)`` column of the agent table, with vectorized
+  ``push()`` and ``clear()`` and the rolling statistics ``count``, ``sum``,
+  ``mean``, ``min``, ``max`` and ``last``, which match the Python loop bit
+  for bit on the CPU and GPU. ``agent.<name>`` gives the same operations for
+  one agent, and a method that only pushes own fields or constants into
+  memories runs as one vectorized push per memory.
+* Package metadata, the citation file, the README and the documentation name
+  the project AMBER ABM, to set it apart from the Amber molecular dynamics
+  package. The PyPI name and the import name stay ``ambr``.
+* A conda-forge recipe for ``ambr`` is in ``packaging/conda-forge/recipe.yaml``.
+* With Polars 1.x, a step in which a thousand or more agents write an
+  attribute that holds Python objects, such as a ``deque``, no longer fails
+  inside Polars; the column keeps the Object type.
+* ``model.agents`` keeps the ids of its agent objects between column reads
+  and writes such as ``agents.array()``, ``agents.x = ...`` and
+  ``agents.ids``, and reads them again only after the agent list or an
+  agent's ``id`` changes. Each such call used to read every agent's id in
+  Python, about 130 ms at a million agents.
+* Batched agent methods (``agents.step()``, ``agents.call(...)``,
+  ``activate_agents()``) keep the per-agent checks a sweep passed: class,
+  ``id``, ``model``, instance attributes that replace the method, and
+  callable field values. The next sweep over the same agents checks them
+  again only after the agent list or the ids in the agent table change, or
+  after an agent gains or loses an attribute, stores a callable, or has its
+  ``id``, ``model``, ``__class__`` or ``__dict__`` assigned. Each call used
+  to check every agent object in Python. On an RTX 3090, a batched GPU step of
+  ``self.age += 1`` over a million agents took about 270 ms and takes about
+  2.5 ms. Writes through ``object.__setattr__`` or ``agent.__dict__``
+  after a sweep has kept its checks are not seen by later sweeps.
+* On the CPU, a batched sweep that updates every agent, such as
+  ``self.age += 1`` or a bounded random walk, queues each updated field as
+  one column instead of one pending write per agent, and the flush at the
+  end of the step writes that column into the agent table at once. The
+  writes stay pending until the flush, as in the Python loop. If code
+  changes the pending writes of that field before the flush, for example
+  with a Python write to one agent, the flush applies them one agent at a
+  time as before. A batched CPU step of ``self.age += 1`` over a million
+  agents took about 290 ms and takes about 65 ms. Conditional sweeps still
+  queue one write per selected agent.
+
 [0.7.1] - 2026-12-04
 --------------------
 

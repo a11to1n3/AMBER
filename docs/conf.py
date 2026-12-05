@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.abspath('../src'))
 
 # -- Project information -----------------------------------------------------
 
-project = 'AMBER'
+project = 'AMBER ABM'
 copyright = '2024-2026, a11to1n3'
 author = 'a11to1n3'
 
@@ -30,7 +30,7 @@ author = 'a11to1n3'
 try:
     release = metadata_version('ambr')
 except PackageNotFoundError:
-    release = '0.7.1'
+    release = '0.8.0'
 version = release
 
 # -- General configuration ---------------------------------------------------

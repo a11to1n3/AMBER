@@ -34,12 +34,19 @@ _OUTSIDE = "write_outside_agent"
 _SHARED = "shared_random"
 
 _OWN_FIELDS = "Batched methods only update the agent's own fields."
-_ALLOWED_CALLS = "Batched methods call only self.draw(), min() and max()."
+_ALLOWED_CALLS = (
+    "Batched methods call only self.draw(), min() and max(), or only push() into memories."
+)
+_PUSH_FORM = (
+    "A method batches its pushes when its body holds only statements such as "
+    "self.prices.push(self.price) or self.prices.push(1): an ambr.Memory of the agent, "
+    "and an own field or a constant."
+)
 _GENERIC = _Reason(
     _UNSUPPORTED,
     "The method is not one of the batched forms: integer additions or subtractions "
-    "of constants on the agent's own fields behind at most one if test, or a "
-    "bounded keyed random walk.",
+    "of constants on the agent's own fields behind at most one if test, a "
+    "bounded keyed random walk, or pushes of own fields or constants into memories.",
 )
 
 _SHARED_STREAMS = frozenset({"random", "rng", "nprandom"})
@@ -484,6 +491,8 @@ def _chain_reason(base, index, names, called, receiver, line, flow):
             if called:
                 return (None, True) if names[0] == "draw" else calls(dotted)
             return None, False
+        if called and len(names) == 2 and names[1] == "push":
+            return _unsupported(f"The method calls {dotted}(). {_PUSH_FORM}", line), False
         if called:
             return calls(dotted)
         return _unsupported(

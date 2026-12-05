@@ -26,7 +26,7 @@ import polars as pl
 
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
-from .agent import Agent
+from .agent import Agent, id_assignments
 from .model import Model
 from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
@@ -235,6 +235,13 @@ class _BaseView:
         if model is None:
             raise AttributeError(name)
         df = model._frame_for_columns()
+        execution = model.__dict__.get("_execution")
+        if execution is not None and name in execution.memory_columns:
+            # A memory changed on the device is copied to the host when read.
+            from .execution import sync_device_column_to_frame
+
+            sync_device_column_to_frame(model, name)
+            df = model.population.data
         has_column = name in df.columns
         # Tracked agents may define step() alongside the creation-step column.
         if broadcast and (name == "step" or not has_column):
@@ -1000,6 +1007,73 @@ class _AtIndexer:
         return _scatter_view_from_key(model, view, key)
 
 
+class _Roster(list):
+    """The agent objects an :class:`AgentList` tracks, with a count of changes.
+
+    Each list method that changes the list adds one to ``changes``, also on
+    the list that ``AgentList.agents`` returns, so ``AgentList`` rebuilds the
+    ids of its agents only after a change.
+    """
+
+    changes = 0
+
+    def append(self, item):
+        list.append(self, item)
+        self.changes += 1
+
+    def insert(self, index, item):
+        list.insert(self, index, item)
+        self.changes += 1
+
+    def extend(self, items):
+        try:
+            list.extend(self, items)
+        finally:
+            self.changes += 1
+
+    def remove(self, item):
+        list.remove(self, item)
+        self.changes += 1
+
+    def pop(self, index=-1):
+        item = list.pop(self, index)
+        self.changes += 1
+        return item
+
+    def clear(self):
+        list.clear(self)
+        self.changes += 1
+
+    def sort(self, *, key=None, reverse=False):
+        try:
+            list.sort(self, key=key, reverse=reverse)
+        finally:
+            self.changes += 1
+
+    def reverse(self):
+        list.reverse(self)
+        self.changes += 1
+
+    def __setitem__(self, index, value):
+        list.__setitem__(self, index, value)
+        self.changes += 1
+
+    def __delitem__(self, index):
+        list.__delitem__(self, index)
+        self.changes += 1
+
+    def __iadd__(self, items):
+        try:
+            return list.__iadd__(self, items)
+        finally:
+            self.changes += 1
+
+    def __imul__(self, times):
+        result = list.__imul__(self, times)
+        self.changes += 1
+        return result
+
+
 class AgentList(_BaseView):
     """Full view over a model's population. Lives at ``model.agents``."""
 
@@ -1010,7 +1084,7 @@ class AgentList(_BaseView):
         agent_type: Optional[Type[Agent]] = None,
     ):
         object.__setattr__(self, "model", model)
-        object.__setattr__(self, "_agent_objects", [])
+        object.__setattr__(self, "_agent_objects", _Roster())
         object.__setattr__(self, "_agents_by_id", {})
 
         if agents_or_n is None:
@@ -1052,9 +1126,21 @@ class AgentList(_BaseView):
     def _ids_series(self) -> pl.Series:
         # When Agent objects are tracked, return only their IDs — not
         # the entire population. This keeps each AgentList isolated.
-        if self._agent_objects:
-            ids = [a.id for a in self._agent_objects]
-            return pl.Series("id", ids, dtype=pl.Int64)
+        roster = self._agent_objects
+        if roster:
+            # Reading every agent's id costs a Python attribute access per
+            # agent, so keep the ids until the roster or an id changes.
+            changes = getattr(roster, "changes", None)
+            stamp = (changes, id_assignments())
+            cached = self.__dict__.get("_ids_cache")
+            if changes is None or cached is None or cached[0] is not roster or cached[1] != stamp:
+                ids = pl.Series("id", [a.id for a in roster], dtype=pl.Int64)
+                if changes is None:
+                    return ids
+                cached = (roster, stamp, ids)
+                object.__setattr__(self, "_ids_cache", cached)
+            # A clone shares the data but not later in-place changes.
+            return cached[2].clone()
         # Fall back to the full DataFrame for view-only or vectorized usage.
         df = self.model._frame_for_columns()
         return df["id"] if "id" in df.columns else pl.Series("id", [], dtype=pl.Int64)

@@ -16,9 +16,9 @@ import numpy as np
 import polars as pl
 
 from ._keyed_rng import keyed_uniform
-from .agent import Agent, _AGENT_PROTECTED_ATTRS
+from .agent import Agent, _AGENT_PROTECTED_ATTRS, instance_changes
 from .execution import reconcile_host_frame
-from .model import Model
+from .model import Model, _ColumnWrites
 from .population import Population
 
 
@@ -164,6 +164,21 @@ _BORROWED = _Reason(
 )
 
 
+def _not_memory(field):
+    return _Reason(
+        "unsupported_operation",
+        f"{field} is not an ambr.Memory of the model, so {field}.push() runs in the Python loop.",
+    )
+
+
+def _memory_values(field, error):
+    return _Reason(
+        "column_data",
+        f"A value pushed into the memory {field} cannot be stored there ({error}). The Python "
+        "loop raises the error at the agent that pushes it.",
+    )
+
+
 def _field_on_class(field):
     return _Reason(
         "custom_attribute_access",
@@ -282,6 +297,10 @@ def _float_column(frame, pending, ids, field):
     buffered = pending.get(field)
     if not buffered:
         return column.to_numpy(), None
+    if type(buffered) is _ColumnWrites:
+        whole = buffered.whole_column(frame)
+        if whole is not None and whole.dtype == pl.Float64 and not whole.null_count():
+            return whole.to_numpy(), None
     values = column.to_numpy().copy()
     positions = {aid: position for position, aid in enumerate(ids)}
     for aid, value in buffered.items():
@@ -400,6 +419,112 @@ def _clipped_draw_update(code, instructions):
                     or lower > upper or scale < 0 or offset < 0):
                 return None
             return _ClippedDrawUpdate(field, constants["event"], constants[7], lower, upper, scale, offset)
+    return None
+
+
+class _MemoryPush(NamedTuple):
+    memory: str
+    field: Optional[str]
+    constant: object
+
+
+def _push_field_example(agent):
+    agent.memory.push(agent.field)
+
+
+def _push_constant_example(agent):
+    agent.memory.push(7)
+
+
+_PUSH_SHAPES = []
+for _example in (_push_field_example, _push_constant_example):
+    _ops = [op for op in dis.get_instructions(_example) if op.opname not in _IGNORED_OPS]
+    _pop = next(i for i, op in enumerate(_ops) if op.opname == "POP_TOP")
+    _PUSH_SHAPES.append(_call_shape(_example.__code__, _ops[:_pop + 1]))
+
+
+def _memory_push(code, instructions):
+    """The push of one ``self.<memory>.push(self.<field> or constant)`` statement, or None."""
+    shape = _call_shape(code, instructions)
+    for template in _PUSH_SHAPES:
+        if len(shape) != len(template):
+            continue
+        memory = field = None
+        constant: object = None
+        for (name, value), (want_name, want_value) in zip(shape, template):
+            if name != want_name:
+                break
+            if want_value == "memory":
+                memory = value
+            elif want_value == "field":
+                field = value
+            elif name == "constant":
+                if type(value) not in (bool, int, float):
+                    break
+                constant = value
+            elif value != want_value:
+                break
+        else:
+            if type(memory) is not str or memory.startswith("_") or memory in _AGENT_PROTECTED_ATTRS:
+                return None
+            if field is not None and (
+                type(field) is not str or field.startswith("_") or field in ("model", "p")
+            ):
+                return None
+            return _MemoryPush(memory, field, constant)
+    return None
+
+
+@lru_cache(maxsize=256)
+def _memory_push_plan(code: CodeType) -> tuple[_MemoryPush, ...]:
+    """Recognize a method whose body only pushes own fields or constants into memories."""
+    unsupported = CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    if (code.co_argcount != 1 or code.co_kwonlyargcount or code.co_flags & unsupported
+            or getattr(code, "co_exceptiontable", b"")):
+        return ()
+    instructions = list(islice((op for op in dis.get_instructions(code) if op.opname not in _IGNORED_OPS), 61))
+    end = _return_size(instructions)
+    if not end or len(instructions) > 60:
+        return ()
+    pushes = []
+    start = 0
+    body = instructions[:-end]
+    for index, instruction in enumerate(body):
+        if instruction.opname != "POP_TOP":
+            continue
+        push = _memory_push(code, body[start:index + 1])
+        if push is None:
+            return ()
+        pushes.append(push)
+        start = index + 1
+    return tuple(pushes) if pushes and start == len(body) and len(pushes) <= 4 else ()
+
+
+def _apply_push_plan(model, plan, state, size):
+    """Push into the memories for every agent; return ``None``, or the reason it did not run."""
+    declared = state.get("_memories") or {}
+    for push in plan:
+        if push.memory not in declared:
+            return _not_memory(push.memory)
+        if push.field is not None and push.field in declared:
+            return _memory_values(push.memory, f"{push.field} is a memory, not one value per agent")
+    execution = state["_execution"]
+    device = execution.config.device == "gpu"
+    xp = execution.xp if device else np
+    if device and (not execution.tracked_agents or "id" in execution.dirty_columns):
+        return _DEVICE_ROWS
+    staged = []
+    # Read and check every value first: the loop would raise at the first
+    # value that cannot be stored, before later agents push anything.
+    for push in plan:
+        memory = declared[push.memory]
+        source = push.field if push.field is not None else push.constant
+        try:
+            staged.append((memory, memory._incoming(source, size, xp, device)))
+        except (TypeError, ValueError, KeyError) as error:
+            return _memory_values(push.memory, error)
+    for memory, values in staged:
+        memory.push(values)
     return None
 
 
@@ -592,6 +717,11 @@ def _read_column(frame, pending, ids, field, *, allow_boolean=False):
             return None
         return pl.Series(field, ids, dtype=pl.Int64)
     buffered = pending.get(field)
+    if type(buffered) is _ColumnWrites:
+        # A batch wrote every agent's value; read them in row order at once.
+        column = buffered.whole_column(frame)
+        if column is not None and column.dtype == pl.Int64 and not column.null_count():
+            return column
     if buffered and len(buffered) == len(ids):
         values = [buffered.get(aid) for aid in ids]
         if allow_boolean and all(type(value) is bool for value in values):
@@ -640,10 +770,10 @@ def _checked_condition_mask(condition: _Condition, frame, pending, ids):
     return (~selected if condition.negate else selected), None
 
 
-def _draw_context(model_type, cls, state, frame, bindings):
+def _draw_context(model_type, cls, state, frame, bindings, agents=None):
     if (getattr_static(cls, "draw", None) is not _AGENT_DRAW
             or any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model"))
-            or any("draw" in attrs for attrs in bindings)
+            or _agents_hold(agents, bindings, "draw")
             or "draw" in frame.columns
             or "draw" in state["_pending_writes"]
             or "draw" in state["_execution"].device_columns
@@ -793,9 +923,105 @@ def _tracked_sweep_rows(agents, method_name, state, cls):
     return _checked_sweep_rows(agents, method_name, state, cls)[0]
 
 
+class _SweepChecks:
+    """The per-agent checks a sweep passed, kept while nothing they read changes.
+
+    They read the roster (its ``changes`` count), the agent instances (the
+    count from :func:`ambr.agent.instance_changes`), and the model's id
+    positions (``_id_version`` and the two position caches, which are
+    replaced, never edited). ``names`` holds attribute names that no agent
+    has on its instance; ``fields`` holds sets of fields that hold no
+    callable. Both stay true until the instance count changes, because only
+    counted changes add instance attributes or store callables.
+    """
+
+    __slots__ = ("roster", "model", "cls", "positions", "stamp", "ids", "id_series",
+                 "bindings", "names", "fields")
+
+    def __init__(self, roster, model, cls, state, stamp, ids, id_series, bindings):
+        self.roster = roster
+        self.model = model
+        self.cls = cls
+        self.positions = state.get("_id_pos_cache")
+        self.stamp = stamp
+        self.ids = ids
+        self.id_series = id_series
+        self.bindings = bindings
+        self.names = set()
+        self.fields = set()
+
+
+def _sweep_stamp(roster, state):
+    changes = getattr(roster, "changes", None)
+    if changes is None:
+        return None
+    return changes, instance_changes(), state["_id_version"], state.get("_ids_arange_cache")
+
+
+def _current_checks(agents, state, cls):
+    """The kept checks of ``agents``, or None when something they read changed."""
+    checks = agents.__dict__.get("_sweep_checks")
+    if checks is None:
+        return None
+    roster = agents._agent_objects
+    if (checks.roster is not roster or checks.model is not agents.model or checks.cls is not cls
+            or checks.positions is not state.get("_id_pos_cache")
+            or checks.stamp != _sweep_stamp(roster, state)):
+        return None
+    return checks
+
+
+def _kept_checks(agents, bindings):
+    """The kept checks that produced ``bindings`` in this sweep, if any."""
+    checks = agents.__dict__.get("_sweep_checks") if agents is not None else None
+    return checks if checks is not None and checks.bindings is bindings else None
+
+
+def _agents_hold(agents, bindings, name):
+    """True when an agent of the sweep has an instance attribute ``name``."""
+    checks = _kept_checks(agents, bindings)
+    if checks is not None and name in checks.names:
+        return False
+    if any(name in attrs for attrs in bindings):
+        return True
+    if checks is not None:
+        checks.names.add(name)
+    return False
+
+
+def _fields_hold_callables(agents, bindings, fields):
+    """True when an agent stores a callable under one of ``fields``."""
+    checks = _kept_checks(agents, bindings)
+    key = frozenset(fields)
+    if checks is not None and key in checks.fields:
+        return False
+    if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
+        return True
+    if checks is not None:
+        checks.fields.add(key)
+    return False
+
+
 def _checked_sweep_rows(agents, method_name, state, cls):
-    """Return ``(frame, ids, bindings)``, or ``None`` and the reason they disagree."""
+    """Return ``(frame, ids, bindings)``, or ``None`` and the reason they disagree.
+
+    The per-agent checks run in Python, so a sweep that passed them keeps
+    them (see :class:`_SweepChecks`); later calls compare only the table's
+    id column and look for an instance attribute named like the method.
+    """
     model = agents.model
+    checks = _current_checks(agents, state, cls)
+    if checks is not None:
+        if _agents_hold(agents, checks.bindings, method_name):
+            return None, _INSTANCE_METHOD
+        frame = state["population"].data
+        if type(frame) is not pl.DataFrame:
+            return None, _ROWS
+        if not frame.is_empty() and ("id" not in frame.columns or not frame["id"].equals(checks.id_series)):
+            return None, _ROWS
+        return (frame, checks.ids, checks.bindings), None
+    object.__setattr__(agents, "_sweep_checks", None)
+    stamp = _sweep_stamp(agents._agent_objects, state)
     bindings = []
     ids = []
     for agent in agents._agent_objects:
@@ -831,6 +1057,15 @@ def _checked_sweep_rows(agents, method_name, state, cls):
     if positions is not None and positions[0] == version:
         if any(positions[1].get(aid) != pos for pos, aid in enumerate(ids)):
             return None, _STALE_POSITIONS
+    if stamp is not None and stamp == _sweep_stamp(agents._agent_objects, state):
+        try:
+            id_series = pl.Series("id", ids, dtype=pl.Int64)
+        except (OverflowError, TypeError, ValueError, pl.exceptions.PolarsError):
+            id_series = None
+        if id_series is not None:
+            checks = _SweepChecks(agents._agent_objects, model, cls, state, stamp, ids, id_series, bindings)
+            checks.names.add(method_name)
+            object.__setattr__(agents, "_sweep_checks", checks)
     return (frame, ids, bindings), None
 
 
@@ -853,6 +1088,32 @@ def _queue_batch_updates(pending, ids, bindings, updates):
     for field, values in updates:
         writes = pending.setdefault(field, {})
         writes.update(zip(ids, values))
+    _bind_batch_values(bindings, updates)
+
+
+def _queue_batch_columns(pending, frame, ids, bindings, columns):
+    """Queue a batch that wrote every agent's value of each column.
+
+    The writes stay pending until the next flush, as the scalar calls leave
+    them, but as :class:`ambr.model._ColumnWrites` that also keep the Series,
+    so the flush writes each column at once. Any earlier pending write of
+    those fields belongs to an agent of the sweep (the read checked that),
+    so the new values replace all of them. Without table rows to follow
+    (``frame`` is empty), the writes are queued one per agent.
+    """
+    updates = [(column.name, column.to_list()) for column in columns]
+    if frame.is_empty():
+        _queue_batch_updates(pending, ids, bindings, updates)
+        return
+    frame_ids = frame["id"]
+    for column, (field, values) in zip(columns, updates):
+        pending[field] = _ColumnWrites(zip(ids, values), column, frame_ids)
+    _bind_batch_values(bindings, updates)
+
+
+def _bind_batch_values(bindings, updates):
+    """Give each updated agent its new value on the instance, as a scalar write does."""
+    for field, values in updates:
         for attrs, value in zip(bindings, values):
             attrs[field] = value
 
@@ -862,7 +1123,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
     if any(method.__globals__.get(name, method.__builtins__.get(name)) is not builtin
            for name, builtin in _CLAMP_BUILTINS.items()):
         return _CLAMP
-    context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
+    context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
     if context is None:
         return _KEYED_DRAWS
     seed, step = context
@@ -905,7 +1166,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
                 # Match Python min/max, including ties and unordered comparisons.
                 bounded = xp.where(moved < update.upper, moved, update.upper)
                 bounded = xp.where(update.lower < bounded, bounded, update.lower)
-                updates.append((update.field, bounded if device else bounded.tolist()))
+                updates.append((update.field, bounded))
     except UnicodeEncodeError:
         return _EVENT_NAME
     if device:
@@ -914,7 +1175,9 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
             execution.agent_writes[field] = None
             execution.dirty_columns.add(field)
     else:
-        _queue_batch_updates(pending, ids, bindings, updates)
+        _queue_batch_columns(pending, frame, ids, bindings, [
+            pl.Series(field, values, dtype=pl.Float64) for field, values in updates
+        ])
     return None
 
 
@@ -956,11 +1219,19 @@ def _batch(agents, method_name):
         return 0, _IDENTITY
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
-    if plan is None and not clipped_plan:
+    push_plan = _memory_push_plan(method.__code__) if plan is None and not clipped_plan else ()
+    if plan is None and not clipped_plan and not push_plan:
         if _wrapped(method) is not None:
             return 0, _decorated(method)
         return 0, _method_reason(method.__code__)
-    fields = _plan_fields(plan) if plan is not None else {update.field for update in clipped_plan}
+    if plan is not None:
+        fields = _plan_fields(plan)
+    elif clipped_plan:
+        fields = {update.field for update in clipped_plan}
+    else:
+        fields = {push.memory for push in push_plan} | {
+            push.field for push in push_plan if push.field is not None
+        }
     for field in fields:
         if getattr_static(cls, field, _MISSING) is not _MISSING:
             return 0, _field_on_class(field)
@@ -971,8 +1242,15 @@ def _batch(agents, method_name):
         return 0, reason
     frame, ids, bindings = rows
     pending = state["_pending_writes"]
-    if any(callable(attrs.get(field)) for field in fields for attrs in bindings):
+    if _fields_hold_callables(agents, bindings, fields):
         return 0, _CALLABLE_FIELD
+    if push_plan:
+        reason = _apply_push_plan(agents.model, push_plan, state, len(ids))
+        if reason is not None:
+            return 0, reason
+        state["_auto_batches"] += 1
+        state["_auto_batched_agent_calls"] += len(ids)
+        return len(ids), None
     if clipped_plan:
         reason = _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings)
         if reason is not None:
@@ -983,7 +1261,7 @@ def _batch(agents, method_name):
     condition = plan.condition
     draw_mask = None
     if isinstance(condition, _DrawCondition):
-        context, _ = _draw_context(type(agents.model), cls, state, frame, bindings)
+        context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
         if context is None:
             return 0, _KEYED_DRAWS
         seed, step = context
@@ -1015,7 +1293,7 @@ def _batch(agents, method_name):
         selected_ids = [ids[pos] for pos in selected_rows]
         selected_bindings = [bindings[pos] for pos in selected_rows]
 
-    updates = []
+    columns = []
     if selected_ids:
         for field, delta in plan.adjustments:
             column = _read_column(frame, pending, ids, field)
@@ -1026,9 +1304,14 @@ def _batch(agents, method_name):
             low, high = column.min(), column.max()
             if low + delta < _MIN_I64 or high + delta > _MAX_I64:
                 return 0, _overflow(field)
-            updates.append((field, (column + delta).to_list()))
+            columns.append((column + delta).alias(field))
 
-    _queue_batch_updates(pending, selected_ids, selected_bindings, updates)
+    if mask is None:
+        _queue_batch_columns(pending, frame, ids, bindings, columns)
+    else:
+        # Only the selected agents are written, so the writes stay per agent.
+        _queue_batch_updates(pending, selected_ids, selected_bindings,
+                             [(column.name, column.to_list()) for column in columns])
     state["_auto_batches"] += 1
     state["_auto_batched_agent_calls"] += len(ids)
     return len(ids), None

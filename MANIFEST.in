@@ -10,6 +10,7 @@ prune .github
 prune benchmarks
 prune docs
 prune examples
+prune packaging
 prune paper
 prune tests
 prune smac3_output

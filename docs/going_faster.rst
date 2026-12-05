@@ -128,6 +128,17 @@ AMBER inspects each method once and records reasons only while
 ``auto_batch`` is on. The list does not change which sweeps batch, and
 ``results.save()`` keeps it.
 
+Before a sweep batches, AMBER checks every agent object: its class, its
+``id`` and ``model``, that no instance attribute replaces the method, and
+that no updated field holds a callable. Later sweeps over the same agents
+reuse these checks until the agent list or the ids in the agent table
+change, or until an agent changes through attribute assignment or deletion:
+a new instance attribute, a callable value, or a new ``id``, ``model``,
+``__class__`` or ``__dict__``. Writes that bypass the agent's own
+``__setattr__``, such as ``object.__setattr__(agent, name, value)`` or
+``agent.__dict__[name] = value``, are not seen by a later sweep; assign the
+attribute on the agent instead.
+
 A condition can also compare a keyed draw with a constant, such as
 ``self.draw("move", index=2) < 0.45``; AMBER generates the same keyed draws
 on the host for CPU and GPU runs. Bounded random walks batch as well when the
@@ -156,6 +167,10 @@ positions are Float64 columns. The two axes below use independent draw keys:
 Use the same model with ``gpu().run()`` on NVIDIA with CuPy. AMBER keeps
 batched columns on the device across steps until a host read, an agent-state
 snapshot, or teardown needs the data.
+
+A method whose body only pushes own fields or constants into an
+:class:`ambr.Memory`, such as ``self.prices.push(self.price)``, batches as one
+vectorized push per memory; see :doc:`api/memory`.
 See :doc:`from_agentpy` for the OOP API.
 
 Lane 2 — Vectorized column operations

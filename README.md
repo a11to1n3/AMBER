@@ -1,4 +1,4 @@
-# AMBER
+# AMBER ABM
 
 **Agent-based modeling in Python on a columnar store. Write ordinary agent
 methods; run them as a Python loop, as batched column operations, or on an
@@ -17,12 +17,12 @@ NVIDIA GPU.**
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
 
-AMBER (Agent-based Modeling with Blazingly Efficient Records) keeps the whole
-population in one Polars table, and each agent object is a view of its row.
-The same model can therefore run agent by agent, as whole-column operations on
-CPU, or on an NVIDIA GPU through CuPy. AMBER batches supported agent rules
-automatically and can check whether a step depends on the order in which
-agents act.
+AMBER ABM (Agent-based Modeling with Blazingly Efficient Records) keeps the
+whole population in one Polars table, and each agent object is a view of its
+row. The same model can therefore run agent by agent, as whole-column
+operations on CPU, or on an NVIDIA GPU through CuPy. AMBER batches supported
+agent rules automatically and can check whether a step depends on the order
+in which agents act. It is unrelated to the Amber molecular dynamics package.
 
 ## Install
 
