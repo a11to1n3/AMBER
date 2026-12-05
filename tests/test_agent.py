@@ -258,3 +258,31 @@ class TestAgentIntegration:
         ids = [agent.id for agent in agents]
         assert ids == [0, 1, 2, 3, 4]
         assert len(set(ids)) == 5  # All unique
+
+
+def test_object_attributes_written_by_many_agents_stay_python_objects():
+    """Polars cannot scatter into an Object column; writes rebuild it instead."""
+    from collections import deque
+
+    import polars as pl
+
+    class Keeper(Agent):
+        def setup(self):
+            self.hist = deque(maxlen=3)
+
+        def step(self):
+            self.x += 1.0
+            self.hist.append(self.x)
+
+    class Many(am.Model):
+        def setup(self):
+            self.add_agents(2000, agent_class=Keeper, x=0.0)
+
+        def step(self):
+            self.agents.step()
+
+    model = Many({"steps": 4, "show_progress": False, "seed": 1})
+    model.run()
+    frame = model.agents_df
+    assert frame.schema["hist"] == pl.Object
+    assert all(list(h) == [2.0, 3.0, 4.0] for h in frame["hist"].to_list())

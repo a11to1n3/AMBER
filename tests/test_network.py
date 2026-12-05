@@ -173,6 +173,29 @@ def test_weights_added_later_make_the_network_weighted():
     assert network.sum("x", weighted=True).tolist() == [2.0 + 1.5, 1.0 + 3.0, 2.0 + 0.5]
 
 
+@pytest.mark.parametrize("directed", [False, True])
+def test_adding_an_existing_edge_without_a_weight_keeps_its_weight(directed):
+    model = _model(3, x=[1.0, 2.0, 3.0])
+    network = am.Network(model, [0, 0], [1, 2], [5.0, 7.0], directed=directed)
+    network.add_edges([0, 1], [1, 2])  # (0, 1) exists; (1, 2) is new
+    graph = nx.DiGraph() if directed else nx.Graph()
+    graph.add_edge(0, 1, weight=5.0)
+    graph.add_edge(0, 2, weight=7.0)
+    graph.add_edge(0, 1)
+    graph.add_edge(1, 2, weight=1.0)
+    assert sorted(network.to_networkx().edges(data="weight")) == sorted(graph.edges(data="weight"))
+    assert network.sum("x", weighted=True)[0] == 2.0 * 5.0 + 3.0 * 7.0
+
+
+def test_an_empty_weight_list_makes_the_network_weighted():
+    model = _model(3, x=[1.0, 2.0, 3.0])
+    network = am.Network(model, [], [], [])
+    assert network.weighted
+    assert network.sum("x", weighted=True).tolist() == [0.0, 0.0, 0.0]
+    network.add_edges([0], [1])
+    assert network.sum("x", weighted=True).tolist() == [2.0, 1.0, 0.0]
+
+
 def test_min_and_max_follow_python_min_and_max():
     n = 40
     graph = _random_graph(n, 160, seed=5)

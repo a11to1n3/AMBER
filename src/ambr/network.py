@@ -325,19 +325,25 @@ class Network:
         """Add edges from ``sources[k]`` to ``targets[k]`` in order.
 
         An edge that already exists keeps its position among each agent's
-        neighbours and takes the new weight. Weights given to an unweighted
-        network make it weighted, with weight 1.0 on the existing edges.
+        neighbours and takes the new weight; without ``weights`` it keeps its
+        weight, and new edges of a weighted network get 1.0. Weights given to
+        an unweighted network make it weighted, with weight 1.0 on the
+        existing edges.
         """
         sources = _as_ids(sources, "sources")
         targets = _as_ids(targets, "targets")
         if sources.shape != targets.shape:
             raise ValueError("sources and targets must have the same length")
         values = _as_weights(weights, len(sources))
-        if not len(sources):
-            return
         if values is not None and not self._weighted:
             self._make_weighted()
-        if values is None and self._weighted:
+            self._version = next(_STAMPS)
+        if not len(sources):
+            return
+        # Without weights, new edges of a weighted network get 1.0 and edges
+        # that exist keep theirs, as networkx keeps an existing edge's data.
+        keep_weights = values is None and self._weighted
+        if keep_weights:
             values = np.ones(len(sources), dtype=np.float64)
 
         a, b = self._canonical(sources, targets)
@@ -358,7 +364,7 @@ class Network:
             keys = new_keys
 
         present = _member(keys, old_keys)
-        if values is not None and present.any():
+        if values is not None and present.any() and not keep_weights:
             self._update_weights(a[present], b[present], values[present])
         fresh = ~present
         if fresh.any():
