@@ -50,6 +50,7 @@ from .contract import (
 from .base import BaseModel, BaseAgent
 from .sequences import AgentList
 from .environments import GridEnvironment, SpaceEnvironment, NetworkEnvironment
+from .network import Network
 from .experiment import Experiment, Sample, IntRange
 from .optimization import (
     ParameterSpace,
@@ -160,6 +161,7 @@ __all__ = [
     'GridEnvironment',
     'SpaceEnvironment',
     'NetworkEnvironment',
+    'Network',
     'Experiment',
     'Sample',
     'IntRange',

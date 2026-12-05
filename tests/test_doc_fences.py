@@ -43,6 +43,7 @@ DOC_PATHS = [
     "docs/api/compare.rst",
     "docs/api/contract.rst",
     "docs/api/environments.rst",
+    "docs/api/network.rst",
     "docs/api/experiment.rst",
     "docs/api/gpu.rst",
     "docs/api/gpu_ensemble.rst",

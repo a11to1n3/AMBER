@@ -12,6 +12,7 @@ Core modelling
 * ``Model``, ``Agent``, ``BaseModel``, ``BaseAgent``
 * ``AgentList``, ``Population``, ``BatchUpdateContext``
 * ``GridEnvironment``, ``SpaceEnvironment``, ``NetworkEnvironment``
+* ``Network``
 * ``RunResults``
 * ``Memory``
 

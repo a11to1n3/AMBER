@@ -14,6 +14,7 @@ Core Components
    memory
    population
    environments
+   network
    sequences
    scheduling
    viz
