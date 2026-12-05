@@ -1,7 +1,7 @@
-AMBER Documentation
-===================
+AMBER ABM Documentation
+=======================
 
-**AMBER** (Agent-based Modeling with Blazingly Efficient Records) is a powerful Python framework for building and running agent-based models. It provides a comprehensive toolkit for researchers and practitioners to create complex simulations with ease.
+**AMBER ABM** (Agent-based Modeling with Blazingly Efficient Records) is a powerful Python framework for building and running agent-based models. It provides a comprehensive toolkit for researchers and practitioners to create complex simulations with ease. It is unrelated to the Amber molecular dynamics package.
 
 .. image:: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml/badge.svg
    :target: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml

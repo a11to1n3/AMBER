@@ -1,11 +1,11 @@
 cff-version: 1.2.0
 message: "If you use AMBER in research, please cite this software."
 type: software
-title: "AMBER (Agent-based Modeling with Blazingly Efficient Records)"
+title: "AMBER ABM: Agent-based Modeling with Blazingly Efficient Records"
 abstract: >-
-  AMBER is a Python framework for agent-based modeling that uses Polars for
-  efficient columnar population state, with vectorized and optional GPU
-  execution lanes.
+  AMBER ABM is a Python framework for agent-based modeling that uses Polars
+  for efficient columnar population state, with vectorized and optional GPU
+  execution lanes. It is unrelated to the Amber molecular dynamics package.
 authors:
   - family-names: Pham
     given-names: Anh-Duy
