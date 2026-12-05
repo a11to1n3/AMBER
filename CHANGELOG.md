@@ -23,6 +23,22 @@
   the project AMBER ABM, to set it apart from the Amber molecular dynamics
   package. The PyPI name and the import name stay `ambr`.
 - A conda-forge recipe for `ambr` is in `packaging/conda-forge/recipe.yaml`.
+- `model.agents` keeps the ids of its agent objects between column reads
+  and writes such as `agents.array()`, `agents.x = ...` and `agents.ids`,
+  and reads them again only after the agent list or an agent's `id`
+  changes. Each such call used to read every agent's id in Python, about
+  130 ms at a million agents.
+- Batched agent methods (`agents.step()`, `agents.call(...)`,
+  `activate_agents()`) keep the per-agent checks a sweep passed: class,
+  `id`, `model`, instance attributes that replace the method, and callable
+  field values. The next sweep over the same agents checks them again only
+  after the agent list or the ids in the agent table change, or after an
+  agent gains or loses an attribute, stores a callable, or has its `id`,
+  `model`, `__class__` or `__dict__` assigned. Each call used to check every
+  agent object in Python. On an RTX 3090, a batched GPU step of `self.age += 1`
+  over a million agents took about 270 ms and takes about 2.5 ms.
+  Writes through `object.__setattr__` or `agent.__dict__` after a sweep has
+  kept its checks are not seen by later sweeps.
 
 ## v0.7.1 - 2026-12-04
 

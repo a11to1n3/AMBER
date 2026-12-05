@@ -754,3 +754,200 @@ def test_bounded_walk_batches_every_step_without_a_host_read(how):
     assert result.info["auto_batch"]["batches"] == 5
     assert result.info["auto_batch"]["fallbacks"] == []
     assert result.agents.equals(reference.agents)
+
+
+# A sweep keeps the per-agent checks it passed (``ambr._auto_batch._SweepChecks``)
+# until the roster, an agent instance or the table's ids change. Each case below
+# batches two calls, so the third starts from kept checks, then changes the
+# agents and expects the third call to see it.
+HAZARD_STEPS = 4
+
+
+class CallableInt(int):
+    def __call__(self):
+        return int(self)
+
+
+def _shadow_method(model):
+    # An instance attribute named like a method also becomes a column, so
+    # this case calls the method through agents.call().
+    agent = model.agents.by_id(3)
+    agent.step = lambda: setattr(agent, "age", -5)
+
+
+def _swap_ids(model):
+    first, second = model.agents.by_id(1), model.agents.by_id(2)
+    first.id, second.id = 2, 1
+
+
+def _bind_other_model(model):
+    model.agents.by_id(3).model = Counters({"n": 1, "dispatch": "broadcast"})
+
+
+def _delete_model(model):
+    del model.agents.by_id(3).model
+
+
+def _replace_table(model):
+    model.agents_df = model.agents_df.reverse()
+
+
+def _replace_table_in_place(model):
+    model.population.replace_frame(model.population.data.reverse())
+
+
+def _add_agents(model):
+    model.add_agents(4, agent_class=Counter)
+
+
+def _replace_instance_dict(model):
+    agent = model.agents.by_id(3)
+    agent.__dict__ = dict(vars(agent))
+
+
+HAZARDS = {
+    "none": lambda model: None,
+    "shadow_method": _shadow_method,
+    "store_callable": lambda model: setattr(model.agents.by_id(3), "age", CallableInt(7)),
+    "change_class": lambda model: setattr(model.agents.by_id(3), "__class__", Younger),
+    "swap_ids": _swap_ids,
+    "bind_other_model": _bind_other_model,
+    "delete_model": _delete_model,
+    "reverse_agents": lambda model: model.agents.reverse(),
+    "sort_agents": lambda model: model.agents._agent_objects.sort(key=lambda a: -a.id),
+    "replace_table": _replace_table,
+    "replace_table_in_place": _replace_table_in_place,
+    "add_agents": _add_agents,
+    "replace_instance_dict": _replace_instance_dict,
+}
+
+
+class Hazards(Counters):
+    def setup(self):
+        super().setup()
+        self.calls = 0
+        self.kept = []
+
+    def step(self):
+        self.calls += 1
+        if self.calls == 3:
+            HAZARDS[self.p.hazard](self)
+        if self.p.dispatch == "call":
+            self.agents.call("step")
+        else:
+            self.agents.advance_age()
+        self.kept.append(vars(self.agents).get("_sweep_checks"))
+
+
+def _hazard_run(hazard, **kwargs):
+    dispatch = "call" if hazard == "shadow_method" else "broadcast"
+    model = Hazards({"n": N, "steps": HAZARD_STEPS, "dispatch": dispatch, "hazard": hazard})
+    return model, model.run(**kwargs)
+
+
+def test_unchanged_agents_reuse_the_kept_checks():
+    model, result = _hazard_run("none")
+    assert result.info["auto_batch"]["batches"] == HAZARD_STEPS
+    assert model.kept[1] is not None and all(kept is model.kept[1] for kept in model.kept[1:])
+
+
+@pytest.mark.parametrize("hazard, reason, batches", [
+    ("shadow_method", "_INSTANCE_METHOD", 2),
+    # The Python loop turns the callable back into an int, so step 4 batches.
+    ("store_callable", "_CALLABLE_FIELD", 3),
+    ("change_class", "_MIXED", 2),
+    ("swap_ids", "_IDS", 2),
+    ("bind_other_model", "_IDS", 2),
+    ("delete_model", "_IDS", 2),
+    ("reverse_agents", "_ROWS", 2),
+    ("sort_agents", "_ROWS", 2),
+    ("replace_table", "_ROWS", 2),
+    ("replace_table_in_place", "_ROWS", 2),
+])
+def test_kept_checks_rerun_after_the_agents_change(hazard, reason, batches):
+    from ambr import _auto_batch
+
+    model, result = _hazard_run(hazard)
+    _, reference = _hazard_run(hazard, auto_batch=False)
+    assert model.kept[1] is not None
+    info = result.info["auto_batch"]
+    assert info["batches"] == batches
+    assert [entry["reason"] for entry in info["fallbacks"]] == [getattr(_auto_batch, reason).text]
+    columns = ["id", "age", "energy"]
+    assert result.agents.select(columns).equals(reference.agents.select(columns))
+
+
+def test_new_agents_join_the_next_batch():
+    model, result = _hazard_run("add_agents")
+    _, reference = _hazard_run("add_agents", auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == HAZARD_STEPS
+    assert result.info["auto_batch"]["fallbacks"] == []
+    assert len(model.kept[-1].ids) == N + 4
+    assert result.agents.equals(reference.agents)
+
+
+def test_a_replaced_instance_dict_receives_batched_writes():
+    model, result = _hazard_run("replace_instance_dict")
+    assert result.info["auto_batch"]["batches"] == HAZARD_STEPS
+    attrs = object.__getattribute__(model.agents.by_id(3), "__dict__")
+    assert attrs["age"] == model.agents_df.filter(am_id_is(3))["age"].item()
+
+
+def am_id_is(aid):
+    import polars as pl
+
+    return pl.col("id") == aid
+
+
+class ShadowedDraw(Walk):
+    def setup(self):
+        super().setup()
+        self.calls = 0
+
+    def step(self):
+        self.calls += 1
+        if self.calls == 3:
+            # One agent's own draw would also make a column that the others
+            # read, so every agent gets one.
+            for agent in self.agents:
+                agent.draw = lambda key: 0.5
+        super().step()
+
+
+def test_an_instance_draw_stops_kept_draw_batches():
+    from ambr import _auto_batch
+
+    params = {"steps": HAZARD_STEPS, "seed": 3, "how": "broadcast"}
+    result = ShadowedDraw(params).run()
+    reference = ShadowedDraw(params).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == 2
+    assert [entry["reason"] for entry in result.info["auto_batch"]["fallbacks"]] == [
+        _auto_batch._KEYED_DRAWS.text,
+    ]
+    assert result.agents.select("id", "x").equals(reference.agents.select("id", "x"))
+
+
+class SecondMethodShadowed(Counters):
+    def setup(self):
+        super().setup()
+        agent = self.agents.by_id(3)
+        agent.step = lambda: setattr(agent, "age", -5)
+
+    def step(self):
+        self.agents.advance_age()
+        self.agents.call("step")
+
+
+def test_kept_checks_still_look_for_each_new_method_name():
+    from ambr import _auto_batch
+
+    params = {"n": N, "steps": HAZARD_STEPS}
+    result = SecondMethodShadowed(params).run()
+    reference = SecondMethodShadowed(params).run(auto_batch=False)
+    info = result.info["auto_batch"]
+    assert info["batches"] == HAZARD_STEPS
+    assert [(entry["method"], entry["reason"], entry["sweeps"]) for entry in info["fallbacks"]] == [
+        ("step", _auto_batch._INSTANCE_METHOD.text, HAZARD_STEPS),
+    ]
+    columns = ["id", "age", "energy"]
+    assert result.agents.select(columns).equals(reference.agents.select(columns))

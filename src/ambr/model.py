@@ -69,6 +69,7 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
+from .agent import note_instance_change
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -2844,6 +2845,7 @@ class Model(BaseModel):
             except Exception:
                 ok = False
                 fail(oid)
+        note_instance_change()
         try:
             desired = {
                 key: self._replay_resolve(ref, nodes) for key, ref in bindings
@@ -3276,6 +3278,7 @@ class Model(BaseModel):
         Returns False when a private array could not be written back.
         """
         ok = True
+        note_instance_change()
         for agent, attrs, contents in saved:
             live = object.__getattribute__(agent, "__dict__")
             live.clear()
@@ -3311,6 +3314,7 @@ class Model(BaseModel):
         if "id" not in df.columns:
             return
         rows = {agent_id: index for index, agent_id in enumerate(df["id"].to_list())}
+        note_instance_change()
         for agent in self._agent_objects():
             row = rows.get(agent.id)
             if row is None:
