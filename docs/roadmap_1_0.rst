@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.7.1** is the current release. This page lists what each release
+Status: **0.8.0** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -33,7 +33,8 @@ Version     Intent
 0.6.1       CuPy column writes; replay that leaves the run unchanged (**done**)
 0.7.0       Keyed counter-based generator for the timed GPU paths (**done**)
 0.7.1       Correctness fixes and batching diagnostics (**done**)
-0.8.0       Agent memory and networks that stay in columns
+0.8.0       Agent memory and networks that stay in columns (**done**;
+            conda-forge package pending)
 0.9.0       Broader exact batching; API freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
 ==========  ================================================================
@@ -60,18 +61,27 @@ Version     Intent
   the swap: comparing two expressions would require serialising them, which
   pickles any Python function they hold.
 
-0.8.0 — agent memory and networks that stay in columns
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+0.8.0 — agent memory and networks that stay in columns (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* Fixed-window agent memory stored as a fixed-width array column, with
-  vectorized pushes and rolling statistics. It replaces ``deque`` attributes,
-  which are stored as Python objects, always run in the Python loop and make
-  the replay skip the swap.
-* Network environments backed by compressed sparse row arrays, so that
-  aggregating over neighbours is one sparse matrix–vector product on CPU or
-  GPU, with conversion to and from networkx.
-* A conda-forge package, and the name “AMBER ABM” in package metadata to set
-  it apart from the AMBER molecular dynamics suite.
+* :class:`ambr.Memory` keeps each agent's last ``window`` values in one
+  ``Array(dtype, window)`` column, with vectorized pushes and rolling
+  statistics that give the result of the Python loop bit for bit on CPU and
+  GPU. It replaces ``deque`` attributes, which are stored as Python objects,
+  always run in the Python loop and make the replay skip the swap.
+* :class:`ambr.Network` stores edges between agents as compressed sparse row
+  arrays. ``sum``, ``mean``, ``min``, ``max`` and ``count`` over each
+  agent's neighbours run as one pass over those arrays on the CPU or as a
+  CUDA kernel on the GPU, in networkx neighbour order, so they give the
+  result of the Python loop bit for bit. Networks convert to and from
+  networkx.
+* Batched agent methods keep the agent ids and the per-agent checks between
+  calls, and on the CPU a sweep that updates every agent writes whole
+  columns. The changelog gives the timings.
+* Package metadata names the project “AMBER ABM” to set it apart from the
+  AMBER molecular dynamics suite. A conda-forge recipe is in
+  ``packaging/conda-forge/recipe.yaml``; the conda-forge package is still to
+  be submitted.
 
 0.9.0 — broader exact batching and API freeze candidate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

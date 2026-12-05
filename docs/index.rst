@@ -83,7 +83,8 @@ Create your first model:
    print(am.recommend(10_000))
 
 For more examples, check the ``examples/`` directory in the repository.
-See :doc:`changelog` for **0.7.1** (column writes that keep values exact on
+See :doc:`changelog` for **0.8.0** (agent memory and networks stored in
+columns, faster batched sweeps), **0.7.1** (column writes that keep values exact on
 CPU and GPU, fallback reasons, ``compare_modes``, replay witnesses),
 **0.7.0** (keyed counter-based GPU draws), **0.6.1** (GPU column writes from CuPy arrays,
 activation replay that leaves the run unchanged, certificate scope),

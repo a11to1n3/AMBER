@@ -8,6 +8,8 @@ null. Pushes and rolling statistics work on every agent at once: on the CPU,
 or during ``model.gpu().run()`` on the GPU, where the memory stays on the
 device until the host reads the agent table.
 
+.. versionadded:: 0.8.0
+
 .. code-block:: python
 
    import ambr as am

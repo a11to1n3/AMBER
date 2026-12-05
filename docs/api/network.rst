@@ -7,6 +7,8 @@ over those arrays on the CPU, or a CUDA kernel with one thread per agent
 during ``model.gpu().run()``, and returns one value per agent, aligned with
 the rows of ``model.agents``.
 
+.. versionadded:: 0.8.0
+
 .. code-block:: python
 
    import networkx as nx
