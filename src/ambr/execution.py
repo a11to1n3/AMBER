@@ -318,10 +318,19 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
         pending = model._pending_writes.get(name, {})
         ids = df["id"].to_list()
         values = host.tolist()
+        added = False
         for position in selected:
             aid = ids[position]
             if aid in bindings and aid not in pending:
-                object.__getattribute__(bindings[aid], "__dict__")[name] = values[position]
+                attrs = object.__getattribute__(bindings[aid], "__dict__")
+                added = added or name not in attrs
+                attrs[name] = values[position]
+        if added:
+            # Values from the device are numbers; only a new instance
+            # attribute can change what a batched sweep checked.
+            from .agent import note_instance_change
+
+            note_instance_change()
         del ex.agent_writes[name]
     model.population.replace_frame(df.with_columns(pl.Series(name, host)))
     if name not in ex.borrowed_columns:

@@ -69,6 +69,7 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
+from .agent import note_instance_change
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -94,6 +95,65 @@ class _ReplayAliasMismatch(Exception):
 
 class _ReplayUnsupported(Exception):
     """A reachable value cannot be restored, so the swap cannot be isolated."""
+
+
+class _ColumnWrites(dict):
+    """Pending agent writes that cover every row of a column, from one batch.
+
+    Readers see the usual ``{agent_id: value}`` dict of ``_pending_writes``.
+    The batch also keeps the same values as one Series (``column``) in the
+    order of the table's id column at that time (``ids``), so the flush can
+    write the column at once instead of entry by entry. Any change through
+    the dict methods marks it ``changed``, and the flush then applies it
+    entry by entry like any other pending writes.
+    """
+
+    __slots__ = ("column", "ids", "changed")
+
+    def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series) -> None:
+        super().__init__(pairs)
+        self.column = column
+        self.ids = ids
+        self.changed = False
+
+    def whole_column(self, frame: pl.DataFrame) -> Optional[pl.Series]:
+        """The values in ``frame`` row order, or None if they cannot be written at once."""
+        if (self.changed or len(self) != frame.height or len(self.column) != frame.height
+                or "id" not in frame.columns or not frame["id"].equals(self.ids)):
+            return None
+        return self.column
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        self.changed = True
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key: Any) -> None:
+        self.changed = True
+        super().__delitem__(key)
+
+    def __ior__(self, other: Any) -> "_ColumnWrites":
+        self.changed = True
+        return super().__ior__(other)
+
+    def pop(self, *args: Any) -> Any:
+        self.changed = True
+        return super().pop(*args)
+
+    def popitem(self) -> Tuple[Any, Any]:
+        self.changed = True
+        return super().popitem()
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        self.changed = True
+        return super().setdefault(key, default)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        self.changed = True
+        super().update(*args, **kwargs)
+
+    def clear(self) -> None:
+        self.changed = True
+        super().clear()
 
 
 # Type flags (CPython ``Py_TPFLAGS_*``). A static type, or a heap type marked
@@ -633,16 +693,34 @@ class Model(BaseModel):
                 [pl.Series(c, [None] * df.height, strict=False) for c in missing]
             )
 
-        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
-
         # Each existing column keeps its type when the written values convert
         # exactly, and otherwise widens to a type that holds the existing and
         # new values. This runs before the fast path, so a write no type can
         # hold raises TypeError here instead of falling back.
         from ._dtypes import partial_write_dtype
 
-        targets: Dict[str, Any] = {}
         declared = memories(self)
+        # A batch that wrote every row of a column left its values as one
+        # Series: write those columns at once, with the same type rules.
+        whole = []
+        for col, id_to_val in pending.items():
+            if type(id_to_val) is not _ColumnWrites or col in declared or col in missing:
+                continue
+            column = id_to_val.whole_column(df)
+            target = None if column is None else partial_write_dtype(df[col], column, col)
+            if target is not None:
+                whole.append(column.alias(col) if column.dtype == target else column.cast(target).alias(col))
+        if whole:
+            df = df.with_columns(whole)
+            done = {column.name for column in whole}
+            pending = {col: id_to_val for col, id_to_val in pending.items() if col not in done}
+            if not pending:
+                self.population.replace_frame(df)
+                return
+
+        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
+
+        targets: Dict[str, Any] = {}
         for col, id_to_val in pending.items():
             if col in declared:
                 continue  # A memory keeps its array type; pushes check each value.
@@ -2850,6 +2928,7 @@ class Model(BaseModel):
             except Exception:
                 ok = False
                 fail(oid)
+        note_instance_change()
         try:
             desired = {
                 key: self._replay_resolve(ref, nodes) for key, ref in bindings
@@ -3282,6 +3361,7 @@ class Model(BaseModel):
         Returns False when a private array could not be written back.
         """
         ok = True
+        note_instance_change()
         for agent, attrs, contents in saved:
             live = object.__getattribute__(agent, "__dict__")
             live.clear()
@@ -3317,6 +3397,7 @@ class Model(BaseModel):
         if "id" not in df.columns:
             return
         rows = {agent_id: index for index, agent_id in enumerate(df["id"].to_list())}
+        note_instance_change()
         for agent in self._agent_objects():
             row = rows.get(agent.id)
             if row is None:
