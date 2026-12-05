@@ -50,6 +50,7 @@ from .contract import (
 from .base import BaseModel, BaseAgent
 from .sequences import AgentList
 from .environments import GridEnvironment, SpaceEnvironment, NetworkEnvironment
+from .network import Network
 from .experiment import Experiment, Sample, IntRange
 from .optimization import (
     ParameterSpace,
@@ -81,6 +82,7 @@ from .gpu_ensemble import (
     smac_batch_calibrate,
 )
 from .results import RunResults
+from .memory import Memory
 from .compare import (
     ColumnDifference,
     ModeComparison,
@@ -155,9 +157,11 @@ __all__ = [
     'BaseModel',
     'BaseAgent',
     'AgentList',
+    'Memory',
     'GridEnvironment',
     'SpaceEnvironment',
     'NetworkEnvironment',
+    'Network',
     'Experiment',
     'Sample',
     'IntRange',

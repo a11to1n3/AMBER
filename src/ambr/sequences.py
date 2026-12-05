@@ -235,6 +235,13 @@ class _BaseView:
         if model is None:
             raise AttributeError(name)
         df = model._frame_for_columns()
+        execution = model.__dict__.get("_execution")
+        if execution is not None and name in execution.memory_columns:
+            # A memory changed on the device is copied to the host when read.
+            from .execution import sync_device_column_to_frame
+
+            sync_device_column_to_frame(model, name)
+            df = model.population.data
         has_column = name in df.columns
         # Tracked agents may define step() alongside the creation-step column.
         if broadcast and (name == "step" or not has_column):

@@ -11,8 +11,10 @@ Core Components
 
    model
    agent
+   memory
    population
    environments
+   network
    sequences
    scheduling
    viz
@@ -64,6 +66,7 @@ Quick Reference
 **Data Structures:**
 
 * :class:`ambr.AgentList` - List-like container for agents with additional functionality
+* :class:`ambr.Memory` - Fixed-window agent memory stored as one array column
 
 **Optimization:**
 

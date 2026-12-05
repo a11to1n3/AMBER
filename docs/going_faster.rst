@@ -156,6 +156,10 @@ positions are Float64 columns. The two axes below use independent draw keys:
 Use the same model with ``gpu().run()`` on NVIDIA with CuPy. AMBER keeps
 batched columns on the device across steps until a host read, an agent-state
 snapshot, or teardown needs the data.
+
+A method whose body only pushes own fields or constants into an
+:class:`ambr.Memory`, such as ``self.prices.push(self.price)``, batches as one
+vectorized push per memory; see :doc:`api/memory`.
 See :doc:`from_agentpy` for the OOP API.
 
 Lane 2 — Vectorized column operations

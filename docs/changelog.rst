@@ -9,6 +9,19 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``ambr.Network`` stores edges between agents as compressed sparse row
+  arrays. ``sum``, ``mean``, ``min``, ``max`` and ``count`` aggregate a column
+  over each agent's neighbours in a pass over those arrays on the CPU or a
+  CUDA kernel during ``model.gpu().run()``, and return one value per agent. The CPU and
+  GPU give the result of the Python loop over the neighbours in networkx
+  order, bit for bit; integer sums are exact or raise ``OverflowError``.
+* ``ambr.Memory`` keeps the last ``window`` values pushed for each agent in
+  one ``Array(dtype, window)`` column of the agent table, with vectorized
+  ``push()`` and ``clear()`` and the rolling statistics ``count``, ``sum``,
+  ``mean``, ``min``, ``max`` and ``last``, which match the Python loop bit
+  for bit on the CPU and GPU. ``agent.<name>`` gives the same operations for
+  one agent, and a method that only pushes own fields or constants into
+  memories runs as one vectorized push per memory.
 * Package metadata, the citation file, the README and the documentation name
   the project AMBER ABM, to set it apart from the Amber molecular dynamics
   package. The PyPI name and the import name stay ``ambr``.
