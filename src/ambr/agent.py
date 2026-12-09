@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Optional, Tuple
 
 import polars as pl
 
-from .base import BaseAgent, end_active_sweep, instance_dict, set_instance_dict
+from .base import AttrDict, BaseAgent, end_active_sweep, instance_dict, set_instance_dict
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_position
 from ._keyed_rng import keyed_uniform
@@ -574,6 +574,32 @@ class Agent(BaseAgent):
         super().__init_subclass__(**kwargs)
         _registry(cls)
 
+    def __init__(self, model: Any, agent_id: int) -> None:
+        global _id_assignments, _instance_changes
+        cls = type(self)
+        if (
+            cls.__setattr__ is not _AGENT_SETATTR
+            or getattr(cls, "model", None) is not None
+            or getattr(cls, "id", None) is not None
+            or getattr(cls, "p", None) is not None
+        ):
+            super().__init__(model, agent_id)
+            return
+        # The three writes of BaseAgent.__init__ as __setattr__ makes them
+        # when the class defines none of the names: into the instance dict,
+        # ending a running sweep and counting the changes.
+        if _held_columns:
+            end_active_sweep()
+        attrs = instance_dict(self)
+        attrs["model"] = model
+        attrs["id"] = agent_id
+        _id_assignments += 1
+        _instance_changes += 2
+        p = model.p if model is not None else AttrDict({})
+        if "p" not in attrs or callable(p):
+            _instance_changes += 1
+        attrs["p"] = p
+
     def __repr__(self):
         return f"Agent(id={self.id})"
 
@@ -834,4 +860,5 @@ def write_attribute(agent: "Agent", name: str, value: Any) -> None:
 
 
 _AGENT_DRAW = Agent.draw
+_AGENT_SETATTR = Agent.__setattr__
 Agent._ambr_columns = (Agent, {}, True)

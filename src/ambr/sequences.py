@@ -1142,7 +1142,8 @@ class AgentList(_BaseView):
             sweep.end()
 
     def _track_agent(self, agent: Agent) -> None:
-        self._end_own_sweep()
+        if _base._active_sweep is not None:
+            self._end_own_sweep()
         self._agent_objects.append(agent)
         aid = getattr(agent, "id", None)
         if aid is not None:
