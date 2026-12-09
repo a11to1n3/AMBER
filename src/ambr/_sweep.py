@@ -44,6 +44,7 @@ import numpy as np
 import polars as pl
 
 from . import base
+from ._dtypes import written_series
 from .agent import (
     _AGENT_PROTECTED_ATTRS,
     _HOST_TYPES,
@@ -227,7 +228,7 @@ class _Sweep:
             writes = pending.get(name)
             if writes is None and frame_ids is not None and count == len(new):
                 try:
-                    column = pl.Series(name, new, strict=False)
+                    column = written_series(name, new)
                 except Exception:
                     column = None
                 if column is not None:

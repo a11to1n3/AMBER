@@ -6,7 +6,7 @@ import numpy as np
 from ._deprecation import warn_deprecated
 from .base import end_active_sweep
 from .gpu import host_value
-from ._dtypes import partial_write_dtype
+from ._dtypes import partial_write_dtype, written_series
 
 if TYPE_CHECKING:
     pass
@@ -174,7 +174,9 @@ class Population:
             elif isinstance(v, (list, np.ndarray)):
                 if len(v) != count:
                     raise ValueError(f"Attribute {k} length mismatch")
-                new_data[k] = list(v) if isinstance(v, np.ndarray) else v
+                # A list holds each value exactly (2.5 after an integer gives
+                # Float64, not a Polars error or a truncation).
+                new_data[k] = list(v) if isinstance(v, np.ndarray) else written_series(k, v)
             else:
                 new_data[k] = [v] * count
 

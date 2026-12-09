@@ -45,6 +45,7 @@ from .base import AttrDict, BaseModel, end_active_sweep, raw_dict
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
+from ._dtypes import written_series
 from .gpu import DeviceRNG, _is_cupy_array, to_host
 from .contract import (
     ContractCertificate,
@@ -97,7 +98,7 @@ class _ReplayUnsupported(Exception):
     """A reachable value cannot be restored, so the swap cannot be isolated."""
 
 
-def _scattered(column: pl.Series, positions: List[int], values: pl.Series) -> pl.Series:
+def _scattered(column: pl.Series, positions: Any, values: pl.Series) -> pl.Series:
     """``column`` with ``values`` at ``positions`` (unique), in the column's type.
 
     Polars scatters only flat types; a List or Array column takes the values
@@ -728,7 +729,7 @@ class Model(BaseModel):
             for col, id_to_val in pending.items():
                 data_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
             self.population.replace_frame(pl.DataFrame(
-                [pl.Series(k, v, strict=False) for k, v in data_cols.items()]
+                [written_series(k, v) for k, v in data_cols.items()]
             ))
             self._bump_id_version()
             return
@@ -770,12 +771,16 @@ class Model(BaseModel):
 
         touched_ids = list({aid for col_map in pending.values() for aid in col_map})
 
+        # The values of each column as one Series that holds each exactly
+        # (agents write them one by one), with the ids they belong to.
         targets: Dict[str, Any] = {}
+        written_by_col: Dict[str, Tuple[List[Any], pl.Series]] = {}
         for col, id_to_val in pending.items():
             if col in declared:
                 continue  # A memory keeps its array type; pushes check each value.
             if col in df.columns:
-                written = pl.Series(col, list(id_to_val.values()), strict=False)
+                written = written_series(col, list(id_to_val.values()))
+                written_by_col[col] = (list(id_to_val), written)
                 targets[col] = partial_write_dtype(df[col], written, col)
 
         # Fast path: shared id→row index + list scatter (keeps None, not nan).
@@ -794,16 +799,10 @@ class Model(BaseModel):
                     # Cast the column and the written values to the chosen
                     # type (both convert exactly), then scatter, so no value
                     # passes through an inferred type that could round it.
-                    written_at = [
-                        (int(pos), id_to_val[aid])
-                        for aid, pos in zip(touched_ids, positions)
-                        if aid in id_to_val
-                    ]
-                    written = pl.Series(col, [value for _, value in written_at], strict=False)
+                    keys, written = written_by_col[col]
                     column = df[col] if df.schema[col] == target else df[col].cast(target)
-                    new_cols.append(
-                        _scattered(column, [pos for pos, _ in written_at], written.cast(target))
-                    )
+                    where = resolve_positions(self, df, np.asarray(keys))
+                    new_cols.append(_scattered(column, where, written.cast(target)))
                     continue
                 base = (
                     df[col].to_list()
@@ -829,9 +828,13 @@ class Model(BaseModel):
         update_cols: Dict[str, list] = {"id": touched_ids}
         for col, id_to_val in pending.items():
             update_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
-        update_df = pl.DataFrame(
-            [pl.Series(k, v, strict=False) for k, v in update_cols.items()]
-        )
+        update = [written_series(k, v) for k, v in update_cols.items()]
+        # Written values and their columns take the chosen type (both convert
+        # exactly), so the join does not choose another.
+        chosen = {col: t for col, t in targets.items() if t is not None and t != pl.Object}
+        update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
+        df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
+        update_df = pl.DataFrame(update)
         self.population.replace_frame(df.update(update_df, on="id", how="left"))
 
     # --- snapshot-view contract seams ---------------------------------------

@@ -120,6 +120,19 @@
   NaN, so `mean()` gave NaN for those agents.
 - `None` assigned to a List or Array attribute of an agent is stored as a
   null. Before, the write was dropped and the old list kept.
+- Values written one by one reach the agent table without a change: agent
+  attributes set before the table is next read (one at a time or in a sweep
+  of `agents.step()`), and the items of a Python list assigned to a view or
+  passed to `add_agents`. Polars gave such values one inferred type and
+  converted the others to it, so `2**53 + 1` set on one agent and `2.5` on
+  another stored a rounded integer, `2.5` after a NumPy integer was stored as
+  2, `2.5` after a NumPy Boolean as `True` (1.0 in a float column), and a
+  string after a NumPy
+  integer as null. The values now take the inferred type when it holds them
+  all, and otherwise the first type that holds them all exactly; when there
+  is none, `TypeError` names the column and the table keeps its values.
+  `add_agents(2, x=[1, 2.5])` gives Float64 instead of raising a Polars
+  error, and `add_agents(2, x=[[1], [2.5]])` stores `[2.5]` instead of `[2]`.
 
 ## v0.8.0 - 2026-12-05
 

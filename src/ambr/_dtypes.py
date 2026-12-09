@@ -279,6 +279,137 @@ def partial_write_dtype(column: Optional[pl.Series], values: pl.Series, name: st
     )
 
 
+_NUMBER_KINDS = ("int", "float", "bool")
+
+
+def _kind(value: Any) -> Optional[str]:
+    """``'bool'``, ``'int'``, ``'float'`` or ``'none'`` for a value, else None.
+
+    A list, tuple or NumPy array takes the kind of its elements: ``'float'``
+    if any element is a float, else ``'int'`` if any is an integer, and so
+    on. Any other element (a string, a datetime) gives None.
+    """
+    if value is None:
+        return "none"
+    if isinstance(value, (bool, np.bool_)):
+        return "bool"
+    if isinstance(value, (int, np.integer)):
+        return "int"
+    if isinstance(value, (float, np.floating)):
+        return "float"
+    if isinstance(value, np.ndarray) and value.dtype.kind in "biuf":
+        return {"b": "bool", "i": "int", "u": "int", "f": "float"}[value.dtype.kind] if value.size else "none"
+    if isinstance(value, (list, tuple, np.ndarray)):
+        found = set()
+        for item in value:
+            kind = _kind(item)
+            if kind is None:
+                return None
+            found.add(kind)
+        return next((kind for kind in ("float", "int", "bool") if kind in found), "none")
+    return None
+
+
+def _same(left: Any, right: Any) -> bool:
+    """``left == right`` for values and nested lists, with NaN equal to NaN."""
+    if isinstance(right, (np.ndarray, np.generic)):
+        right = right.tolist()
+    if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
+        return (
+            isinstance(left, (list, tuple))
+            and isinstance(right, (list, tuple))
+            and len(left) == len(right)
+            and all(map(_same, left, right))
+        )
+    if left == right:
+        return True
+    return isinstance(left, float) and isinstance(right, float) and left != left and right != right
+
+
+def _number_leaf(dtype: Any) -> bool:
+    """A Boolean, integer or float type, or a list or array of one."""
+    nesting = _nesting(dtype)
+    while nesting is not None:
+        dtype = nesting[1]
+        nesting = _nesting(dtype)
+    return numpy_dtype(dtype) is not None or dtype in WIDE_INTEGER_DTYPES
+
+
+def written_series(name: str, values: List[Any]) -> pl.Series:
+    """Python values written one by one, as one Series that holds each exactly.
+
+    Polars gives a list of values one inferred type and converts the others
+    to it without a check: ``2**53 + 1`` next to ``2.5`` gives Float64 and is
+    rounded, and ``2.5`` after a NumPy integer gives Int64 and becomes 2.
+    When the values mix Boolean, integer and float numbers, or lists of them,
+    and the inferred Series does not hold them, each kind is converted on its
+    own and the Series takes the first type that holds them all exactly, as a
+    partial write chooses; :class:`TypeError` is raised when there is none.
+    Values of other types keep the type Polars infers.
+    """
+    series = pl.Series(name, values, strict=False)
+    kinds = set(map(type, values))
+    kinds.discard(type(None))
+    if (len(kinds) <= 1 and not kinds & {list, tuple, np.ndarray}) or not _number_leaf(series.dtype):
+        return series
+    # NumPy scalars compare through float64, which would hide a rounding, and
+    # Polars converts the values after a NumPy scalar to its type.
+    plain = (
+        [value.item() if isinstance(value, np.generic) else value for value in values]
+        if any(issubclass(kind, np.generic) for kind in kinds)
+        else values
+    )
+    if np.ndarray in kinds:
+        if all(map(_same, series.to_list(), values)):
+            return series
+    elif series.to_list() == plain:
+        return series
+    positions: Dict[str, List[int]] = {}
+    for index, value in enumerate(values):
+        kind = _kind(value)
+        if kind is None:
+            # Not only numbers: the type Polars infers from Python values.
+            return series if plain is values else pl.Series(name, plain, strict=False)
+        positions.setdefault(kind, []).append(index)
+    parts = []
+    nested = bool(kinds & {list, tuple, np.ndarray})
+    for kind in _NUMBER_KINDS:
+        if kind not in positions:
+            continue
+        chosen = [values[index] for index in positions[kind]]
+        if nested:
+            part = pl.Series(name, chosen, strict=False)
+            if not all(map(_same, part.to_list(), chosen)):
+                raise TypeError(
+                    f"A list written to column {name!r} mixes integers and floats that "
+                    f"no element type holds exactly; convert its elements first."
+                )
+        else:
+            convert = {"int": int, "float": float, "bool": bool}[kind]
+            part = pl.Series(name, [convert(value) for value in chosen], strict=False)
+        parts.append((positions[kind], part))
+    if not parts:
+        return series
+    order, joined = parts[0]
+    for where, part in parts[1:]:
+        try:
+            target = partial_write_dtype(joined, part, name)
+        except TypeError:
+            raise TypeError(
+                f"The values written to column {name!r} since the agent table was last "
+                f"read include {joined.dtype} and {part.dtype} values that no column type "
+                f"holds exactly; convert them to one type before assigning them."
+            ) from None
+        if target is None:
+            return series
+        joined = pl.concat([joined.cast(target), part.cast(target)])
+        order = order + where
+    if "none" in positions:
+        joined = pl.concat([joined, pl.Series(name, [None] * len(positions["none"]), dtype=joined.dtype)])
+        order = order + positions["none"]
+    return joined.gather(np.argsort(np.asarray(order), kind="stable")).alias(name)
+
+
 def expression_write_dtype(column: pl.Series, new: pl.Series, chosen: Any, name: str) -> Any:
     """The dtype for a column after a Polars expression write, or None to keep ``chosen``.
 

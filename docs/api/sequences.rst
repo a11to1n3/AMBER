@@ -89,6 +89,14 @@ wrapping a value.
   takes the type that a partial write of the new values gives it, and the
   write raises ``TypeError`` when no type holds both. When the expression
   gives a value for every row, only the new values must fit.
+* Values written one by one are written together without changing any of
+  them: agent attributes set before the agent table is next read, and the
+  items of a Python list assigned to a view or passed to ``add_agents``. They
+  take the type Polars infers for them when it holds every value, and
+  otherwise the first type that holds them all exactly, so ``np.int64(1)``
+  and ``2.5`` give Float64 and ``2**53 + 1`` and ``4.0`` give Int64; when no
+  type holds them, as for ``2**53 + 1`` and ``2.5``, reading the table (or
+  the assignment) raises ``TypeError`` and the table keeps its values.
 * New agents keep the type of a NumPy array or Polars Series passed to
   ``add_agents``. When their values meet an existing column of another type,
   in ``add_agents`` or ``add_agent``, the column keeps its type if the values

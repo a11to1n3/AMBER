@@ -43,6 +43,7 @@ from ._dtypes import (
     null_elements,
     numpy_dtype,
     partial_write_dtype,
+    written_series,
 )
 
 
@@ -100,12 +101,11 @@ def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
     value = host_value(value)
     if isinstance(value, pl.Series):
         series = value
+    elif isinstance(value, list):
+        # A list of values (agents' or the caller's) holds each one exactly.
+        series = written_series(name, value)
     else:
-        data = (
-            value
-            if isinstance(value, (list, np.ndarray))
-            else [value] * n
-        )
+        data = value if isinstance(value, np.ndarray) else [value] * n
         series = pl.Series(name, data, strict=False)
     if series.len() != n:
         raise ValueError(
