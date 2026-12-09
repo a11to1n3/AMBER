@@ -35,7 +35,15 @@ from .model import Model
 from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
-from ._dtypes import array_exact, exact_cast, expression_write_dtype, kept_type, numpy_dtype, partial_write_dtype
+from ._dtypes import (
+    array_exact,
+    exact_cast,
+    expression_write_dtype,
+    kept_type,
+    null_elements,
+    numpy_dtype,
+    partial_write_dtype,
+)
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -136,7 +144,7 @@ def _widened(df: pl.DataFrame, values: pl.Series, name: str):
         return df, values
     target = partial_write_dtype(df[name], values, name)
     if target is None:
-        # Strings, lists, structs, objects: the update join chooses the type.
+        # Strings, structs, objects, lists of these: the update join chooses the type.
         return df, values
     if df.schema[name] != target:
         df = df.with_columns(df[name].cast(target))
@@ -444,6 +452,9 @@ class _BaseView:
             and values.dtype == df.schema[name]
             and numpy_dtype(values.dtype) is not None
             and not df[name].null_count()
+            # An Array with a null element becomes NaN or 0 in NumPy.
+            and not null_elements(values)
+            and not null_elements(df[name])
         ):
             try:
                 if positions is None:  # a subview in full table order

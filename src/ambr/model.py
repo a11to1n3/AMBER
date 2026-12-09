@@ -97,6 +97,24 @@ class _ReplayUnsupported(Exception):
     """A reachable value cannot be restored, so the swap cannot be isolated."""
 
 
+def _scattered(column: pl.Series, positions: List[int], values: pl.Series) -> pl.Series:
+    """``column`` with ``values`` at ``positions`` (unique), in the column's type.
+
+    Polars scatters only flat types; a List or Array column takes the values
+    by a gather and a mask instead.
+    """
+    if _nested(column.dtype):
+        index = np.full(column.len(), -1, dtype=np.int64)
+        index[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions), dtype=np.int64)
+        mask = pl.Series(index >= 0)
+        return values.gather(np.maximum(index, 0)).zip_with(mask, column).alias(column.name)
+    return column.clone().scatter(positions, values)
+
+
+def _nested(dtype: Any) -> bool:
+    return isinstance(dtype, (pl.List, pl.Array))
+
+
 class _ColumnWrites(dict):
     """Pending agent writes that cover every row of a column, from one batch.
 
@@ -784,7 +802,7 @@ class Model(BaseModel):
                     written = pl.Series(col, [value for _, value in written_at], strict=False)
                     column = df[col] if df.schema[col] == target else df[col].cast(target)
                     new_cols.append(
-                        column.clone().scatter([pos for pos, _ in written_at], written.cast(target))
+                        _scattered(column, [pos for pos, _ in written_at], written.cast(target))
                     )
                     continue
                 base = (

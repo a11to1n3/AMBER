@@ -65,9 +65,16 @@ wrapping a value.
   holds integers beyond 2**53, which Float64 cannot represent.
 * Exact conversions are between Boolean, integer and float types, and
   between datetimes or durations of different units with the same time zone.
-  Writes that involve other types, such as strings, lists, structs or Python
-  objects, keep the type Polars chooses: a string written into an Int64
-  column gives a String column, as before.
+  Lists and Arrays of these types follow the same rules element by element:
+  ``[2.5]`` written to a List(Int64) column gives List(Float64), and a
+  partial write of ``[2**53 + 1]`` to a List(Float64) column raises
+  ``TypeError``. When a partial write or new agents widen an Array column, it
+  stays an Array if every new list has its width, and becomes a List column
+  if not, for example for an empty list.
+  Writes that involve other types, such as strings, structs, Python objects,
+  lists of these, or lists nested to another depth, keep the type Polars
+  chooses: a string written into an Int64 column gives a String column, as
+  before.
 * ``None`` stores nulls and keeps the column's type on every route, including
   ``set(col=None)``. Later writes keep the type and the remaining nulls, and
   scatter reductions leave a null cell null.

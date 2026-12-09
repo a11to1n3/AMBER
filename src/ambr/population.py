@@ -74,9 +74,10 @@ class Population:
         exactly, and otherwise takes the first type that holds both exactly
         (:func:`ambr._dtypes.partial_write_dtype`); TypeError is raised when
         Boolean, integer, float, datetime or duration values have none.
-        Columns of other types (strings, lists, structs, objects) take the
-        existing column's type, or String with a warning when the new values
-        do not convert.
+        Lists and arrays of these types are checked element by element.
+        Columns of other types (strings, structs, objects, lists of these)
+        take the existing column's type, or String with a warning when the
+        new values do not convert.
         """
         data = self._data
         if data.is_empty():

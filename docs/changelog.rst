@@ -115,6 +115,21 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   existing columns in the order given. Before, their order depended on
   Python's string hashing, so it could differ between runs of the same
   model.
+* Lists and Arrays of Boolean, integer, float, datetime and duration values
+  follow the type rules of single values element by element, on every write
+  route and in ``add_agents``. Before, Polars cast their elements without a
+  check: ``[3.5]`` added to a List(Int64) column was stored as ``[3]``,
+  ``[300]`` added to a List(UInt8) column raised, and a write could round integers
+  beyond 2**53 in a list. Now ``[3.5]`` gives List(Float64), ``[300]`` gives
+  List(Int64), and a list that no type holds exactly raises ``TypeError``. An
+  Array column that widens stays an Array when the new lists have its width.
+* A write of an Array of the column's type through a view no longer
+  changes null elements. Before, null elements of the column became NaN (and
+  an integer Array column became Float64), null elements of the written
+  values became 0, and the empty slots of a ``Memory`` written this way became
+  NaN, so ``mean()`` gave NaN for those agents.
+* ``None`` assigned to a List or Array attribute of an agent is stored as a
+  null. Before, the write was dropped and the old list kept.
 
 [0.8.0] - 2026-12-05
 --------------------
