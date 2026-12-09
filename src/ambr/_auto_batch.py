@@ -17,7 +17,7 @@ import polars as pl
 
 from ._keyed_rng import keyed_uniform
 from .agent import Agent, _AGENT_PROTECTED_ATTRS, class_attribute, ensure_columns, instance_changes
-from .base import end_active_sweep, instance_dict
+from .base import defer_bindings, end_active_sweep, instance_dict, settle_bindings
 from .execution import reconcile_host_frame
 from .model import Model, _ColumnWrites
 from .population import Population
@@ -298,7 +298,7 @@ def _float_column(frame, pending, ids, field):
     buffered = pending.get(field)
     if not buffered:
         return column.to_numpy(), None
-    if type(buffered) is _ColumnWrites:
+    if isinstance(buffered, _ColumnWrites):
         whole = buffered.whole_column(frame)
         if whole is not None and whole.dtype == pl.Float64 and not whole.null_count():
             return whole.to_numpy(), None
@@ -718,7 +718,7 @@ def _read_column(frame, pending, ids, field, *, allow_boolean=False):
             return None
         return pl.Series(field, ids, dtype=pl.Int64)
     buffered = pending.get(field)
-    if type(buffered) is _ColumnWrites:
+    if isinstance(buffered, _ColumnWrites):
         # A batch wrote every agent's value; read them in row order at once.
         column = buffered.whole_column(frame)
         if column is not None and column.dtype == pl.Int64 and not column.null_count():
@@ -1086,6 +1086,7 @@ def _plan_fields(plan):
 
 def _queue_batch_updates(pending, ids, bindings, updates):
     # Preserve the scalar write boundary and Python instance bindings.
+    settle_bindings()
     for field, values in updates:
         writes = pending.setdefault(field, {})
         writes.update(zip(ids, values))
@@ -1096,20 +1097,22 @@ def _queue_batch_columns(pending, frame, ids, bindings, columns):
     """Queue a batch that wrote every agent's value of each column.
 
     The writes stay pending until the next flush, as the scalar calls leave
-    them, but as :class:`ambr.model._ColumnWrites` that also keep the Series,
-    so the flush writes each column at once. Any earlier pending write of
-    those fields belongs to an agent of the sweep (the read checked that),
-    so the new values replace all of them. Without table rows to follow
+    them, but as :class:`ambr.model._ColumnWrites` that keep the Series, so
+    the flush and the next batch read each column at once; their per-agent
+    entries are made only if code reads them one by one. Any earlier pending
+    write of those fields belongs to an agent of the sweep (the read checked
+    that), so the new values replace all of them. The instances receive the
+    values when code first reads or changes an instance dict
+    (:func:`ambr.base.settle_bindings`). Without table rows to follow
     (``frame`` is empty), the writes are queued one per agent.
     """
-    updates = [(column.name, column.to_list()) for column in columns]
     if frame.is_empty():
-        _queue_batch_updates(pending, ids, bindings, updates)
+        _queue_batch_updates(pending, ids, bindings, [(column.name, column.to_list()) for column in columns])
         return
     frame_ids = frame["id"]
-    for column, (field, values) in zip(columns, updates):
-        pending[field] = _ColumnWrites(zip(ids, values), column, frame_ids)
-    _bind_batch_values(bindings, updates)
+    for column in columns:
+        pending[column.name] = _ColumnWrites.deferred(ids, column, frame_ids)
+        defer_bindings(bindings, column.name, column)
 
 
 def _bind_batch_values(bindings, updates):

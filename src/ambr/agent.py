@@ -6,7 +6,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Iterator, Optio
 
 import polars as pl
 
-from .base import BaseAgent, end_active_sweep, instance_dict, set_instance_dict
+from .base import (
+    BaseAgent, binding_debts, end_active_sweep, instance_dict, set_instance_dict, settle_bindings,
+    write_hooks,
+)
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_position
 from ._keyed_rng import keyed_uniform
@@ -71,6 +74,8 @@ def note_instance_change() -> None:
 
 def _read_container_cell(attrs, name, column, position, value):
     """Reuse a Python container while its committed cell is unchanged."""
+    if binding_debts:
+        settle_bindings()
     is_list = isinstance(value, pl.Series)
     cell = column.slice(position, 1)
     global _container_cells_made
@@ -185,6 +190,8 @@ def class_attribute(cls: type, name: str, default: Any = None) -> Any:
 
 def _fallback(agent: Any, attrs: Dict[str, Any], name: str, column: Optional["_Column"]) -> Any:
     """The instance value, else the class value: an ordinary lookup without the column."""
+    if binding_debts:
+        settle_bindings()
     if name in attrs:
         return attrs[name]
     cls = type(agent)
@@ -245,6 +252,8 @@ def _read(agent: Any, attrs: Dict[str, Any], name: str, column: Optional["_Colum
             if not height or "id" not in columns:
                 return _MISSING if column is None else _fallback(agent, attrs, name, column)
             if name not in columns:
+                if binding_debts:
+                    settle_bindings()
                 if name in attrs:
                     raise AttributeError(f"Tracked column {name!r} does not exist")
                 return _MISSING if column is None else _fallback(agent, attrs, name, column)
@@ -362,6 +371,8 @@ class _Column:
                 if cache.live or (name in columns and cache.height and "id" in columns):
                     return _read(agent, attrs, name, self)
                 # No column of this name: a class value such as ``speed = 2``.
+                if binding_debts:
+                    settle_bindings()
                 if name in attrs and cache.height and "id" in columns:
                     raise AttributeError(f"Tracked column {name!r} does not exist")
                 return _fallback(agent, attrs, name, self)
@@ -381,9 +392,13 @@ class _Column:
         return value
 
     def __set__(self, agent: Any, value: Any) -> None:
+        if binding_debts:
+            settle_bindings()
         instance_dict(agent)[self.name] = value
 
     def __delete__(self, agent: Any) -> None:
+        if binding_debts:
+            settle_bindings()
         attrs = instance_dict(agent)
         if self.name not in attrs:
             raise AttributeError(self.name)
@@ -594,7 +609,9 @@ class Agent(BaseAgent):
 
     @property  # type: ignore[misc]
     def __dict__(self) -> Dict[str, Any]:  # type: ignore[override]
-        """The instance attributes, after pending GPU writes reach them."""
+        """The instance attributes, after pending batch and GPU writes reach them."""
+        if binding_debts:
+            settle_bindings()
         attrs = instance_dict(self)
         model = attrs.get("model")
         if model is not None:
@@ -632,7 +649,7 @@ class Agent(BaseAgent):
           available during setup before the agent has a row.
         """
         global _id_assignments, _instance_changes
-        if _held_columns:
+        if write_hooks:
             held = _held_columns.get(name)
             if held is not None:
                 attrs = held[1].get(id(self))
@@ -657,6 +674,9 @@ class Agent(BaseAgent):
                 # as a copy of a swept agent, writes the queue that the sweep
                 # has not filled yet. Both go the exact way below.
                 end_active_sweep()
+            # A sweep that holds columns starts with no values left to store.
+            if binding_debts:
+                settle_bindings()
         attrs = instance_dict(self)
         cls = type(self)
         entry = cls._ambr_columns
@@ -830,6 +850,8 @@ def write_attribute(agent: "Agent", name: str, value: Any) -> None:
     without a row keeps the value on the instance (for ``add_agents`` to
     forward), as with an attribute set during ``setup``.
     """
+    if binding_debts:
+        settle_bindings()
     attrs = instance_dict(agent)
     model = attrs.get("model")
     agent_id = attrs.get("id")

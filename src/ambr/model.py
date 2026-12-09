@@ -41,7 +41,7 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseModel, end_active_sweep, raw_dict
+from .base import AttrDict, BaseModel, end_active_sweep, raw_dict, settle_bindings
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
@@ -125,15 +125,34 @@ class _ColumnWrites(dict):
     write the column at once instead of entry by entry. Any change through
     the dict methods marks it ``changed``, and the flush then applies it
     entry by entry like any other pending writes.
+
+    :meth:`deferred` makes the dict entries only when code first reads or
+    changes them as a dict (see :class:`_DeferredColumnWrites`).
     """
 
-    __slots__ = ("column", "ids", "changed")
+    __slots__ = ("column", "ids", "changed", "agent_ids")
 
     def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series) -> None:
         super().__init__(pairs)
         self.column = column
         self.ids = ids
         self.changed = False
+        self.agent_ids = None
+
+    @staticmethod
+    def deferred(agent_ids: List[Any], column: pl.Series, ids: pl.Series) -> "_ColumnWrites":
+        """The writes ``zip(agent_ids, column)``, made into dict entries when first used.
+
+        ``agent_ids`` are unique and in the order of ``ids``, the table's id
+        column, so ``column`` already holds the values in row order; nothing
+        may change the list afterwards.
+        """
+        writes = dict.__new__(_DeferredColumnWrites)
+        writes.column = column
+        writes.ids = ids
+        writes.changed = False
+        writes.agent_ids = agent_ids
+        return writes
 
     def whole_column(self, frame: pl.DataFrame) -> Optional[pl.Series]:
         """The values in ``frame`` row order, or None if they cannot be written at once."""
@@ -173,6 +192,57 @@ class _ColumnWrites(dict):
     def clear(self) -> None:
         self.changed = True
         super().clear()
+
+
+class _DeferredColumnWrites(_ColumnWrites):
+    """:class:`_ColumnWrites` whose dict entries are not made yet.
+
+    A batch replaces most of its pending writes before any code reads them
+    one by one: the next batch and the flush read ``column`` at once. Every
+    dict method first makes the entries from ``agent_ids`` and ``column`` and
+    turns the object into a plain :class:`_ColumnWrites`, so later reads are
+    the usual dict reads. Its length and truth need no entries.
+    """
+
+    __slots__ = ()
+
+    # A method bound before the entries were made, such as ``writes.get``,
+    # still runs these functions afterwards, so each checks the class.
+
+    def _fill(self) -> None:
+        if type(self) is _DeferredColumnWrites:
+            dict.update(self, zip(self.agent_ids, self.column.to_list()))
+            self.__class__ = _ColumnWrites
+
+    def __len__(self) -> int:
+        if type(self) is _DeferredColumnWrites:
+            return len(self.agent_ids)
+        return dict.__len__(self)
+
+    def __bool__(self) -> bool:
+        return _DeferredColumnWrites.__len__(self) > 0
+
+
+def _filled(name: str) -> Any:
+    base = getattr(_ColumnWrites, name)
+
+    def method(self: _ColumnWrites, *args: Any, **kwargs: Any) -> Any:
+        if type(self) is _DeferredColumnWrites:
+            _DeferredColumnWrites._fill(self)
+        return base(self, *args, **kwargs)
+
+    method.__name__ = method.__qualname__ = name
+    return method
+
+
+for _name in (
+    "__contains__", "__getitem__", "__iter__", "__reversed__", "__eq__", "__ne__",
+    "__repr__", "__or__", "__ror__", "__ior__", "__reduce__", "__reduce_ex__",
+    "__sizeof__", "get", "keys", "values", "items", "copy", "__setitem__",
+    "__delitem__", "pop", "popitem", "setdefault", "update", "clear",
+):
+    setattr(_DeferredColumnWrites, _name, _filled(_name))
+del _name
 
 
 # Type flags (CPython ``Py_TPFLAGS_*``). A static type, or a heap type marked
@@ -800,7 +870,7 @@ class Model(BaseModel):
         # Series: write those columns at once, with the same type rules.
         whole = []
         for col, id_to_val in pending.items():
-            if type(id_to_val) is not _ColumnWrites or col in declared or col in missing:
+            if not isinstance(id_to_val, _ColumnWrites) or col in declared or col in missing:
                 continue
             column = id_to_val.whole_column(df)
             target = None if column is None else partial_write_dtype(df[col], column, col)
@@ -3431,6 +3501,7 @@ class Model(BaseModel):
         Private lists, dicts, sets, and numeric arrays also keep a copy of
         their top-level contents, which the restore writes back in place.
         """
+        settle_bindings()
         saved: List[Tuple[Any, Dict[str, Any], List[Tuple[Any, Any]]]] = []
         for agent in self._agent_objects():
             attrs: Dict[str, Any] = {}
@@ -3938,6 +4009,8 @@ class Model(BaseModel):
             run_error = exc
             raise
         finally:
+            # After the run, each agent instance holds its last written values.
+            settle_bindings()
             # Teardown must not mask the original simulation exception.
             try:
                 end_execution(self)

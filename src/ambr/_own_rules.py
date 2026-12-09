@@ -616,7 +616,7 @@ def _host_column(frame, pending, ids, field):
         series = _read_column(frame, pending, ids, "id")
         return (series.to_numpy(), "int") if series is not None else (None, _not_column(field))
     buffered = pending.get(field)
-    if type(buffered) is _ColumnWrites:
+    if isinstance(buffered, _ColumnWrites):
         whole = buffered.whole_column(frame)
         if whole is not None and whole.dtype in _KINDS and not whole.null_count():
             return whole.to_numpy(), _KINDS[whole.dtype]

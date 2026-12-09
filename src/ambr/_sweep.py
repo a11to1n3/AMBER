@@ -63,7 +63,7 @@ from .agent import (
     instance_changes,
     queue_agent_write,
 )
-from .base import instance_dict
+from .base import instance_dict, settle_bindings, write_hooks
 from .population import Population
 
 # Below this many called agents, holding the columns costs more than it
@@ -210,6 +210,8 @@ class _Sweep:
             return
         base._active_sweep = None
         _held_columns.clear()
+        if "held" in write_hooks:
+            write_hooks.remove("held")
         for owner, name, column in reversed(self.restore):
             type.__setattr__(owner, name, column)
         from .model import _ColumnWrites
@@ -376,6 +378,9 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
           by_id: Dict[int, Any], ids: List[Any], rows: Optional[List[int]], in_order: bool,
           root_attrs: Dict[str, Any], stamp: Any) -> None:
     """Hold column ``name`` for the agents of the ``held`` classes."""
+    # Writes of held columns skip ``settle_bindings``: store any values that
+    # batches left before the sweep can write the instances.
+    settle_bindings()
     if len(held) == len(classes):
         members, member_dicts, member_ids, member_rows = agents, dicts, ids, rows
         whole = in_order
@@ -450,3 +455,5 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
         sweep.restore.append((owner, name, column))
         type.__setattr__(owner, name, _SweepColumn(column, values))
     _held_columns[name] = (values, by_id)
+    if "held" not in write_hooks:
+        write_hooks.append("held")

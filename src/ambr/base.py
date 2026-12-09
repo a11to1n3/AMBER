@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 import polars as pl
 import numpy as np
 import random
@@ -121,6 +121,57 @@ def end_active_sweep() -> None:
     sweep = _active_sweep
     if sweep is not None:
         sweep.end()
+
+
+# Values that a batch wrote for every agent of a sweep (``ambr._auto_batch``)
+# and that the agents' instances do not hold yet, as ``(bindings, field,
+# values)``: the instance dicts in sweep order and a Series of the values.
+# Reads of a tracked agent's column use the agent table, not the instance,
+# so the instances need the values only when code reads or changes an
+# instance dict. Such code calls ``settle_bindings`` first, which stores
+# every value as the scalar writes would have, in the same key order: the
+# ``Agent.__dict__`` property (``vars``, copies, pickling), attribute
+# assignment and column descriptors, reads of untracked agents and of
+# columns the table lacks, and every write to an instance dict. Checks that
+# only ask whether an instance value is callable may skip it: a batch writes
+# numbers, and it runs only while no agent holds a callable in the field.
+# The list object never changes.
+binding_debts: List[Tuple[List[Dict[str, Any]], str, Any]] = []
+
+# Non-empty while an agent attribute write must do more than store the value:
+# it holds "held" while a Python-loop sweep holds columns (``ambr._sweep``)
+# and "debts" while ``binding_debts`` has entries, so that
+# ``Agent.__setattr__`` checks one list. The list object never changes.
+write_hooks: List[str] = []
+
+
+def defer_bindings(bindings: List[Dict[str, Any]], field: str, values: Any) -> None:
+    """Store ``values`` on the instances in ``bindings`` later, by ``settle_bindings``.
+
+    A later batch of the same field over the same ``bindings`` list replaces
+    the earlier values; values of the field for other agents are stored now,
+    so the list holds at most one entry per field.
+    """
+    for index, (held, name, _) in enumerate(binding_debts):
+        if name == field:
+            if held is bindings:
+                del binding_debts[index]
+            else:
+                settle_bindings()
+            break
+    binding_debts.append((bindings, field, values))
+    if "debts" not in write_hooks:
+        write_hooks.append("debts")
+
+
+def settle_bindings() -> None:
+    """Store the values that batches left to store on agent instances, oldest first."""
+    while binding_debts:
+        bindings, field, values = binding_debts.pop(0)
+        for attrs, value in zip(bindings, values.to_list()):
+            attrs[field] = value
+    if "debts" in write_hooks:
+        write_hooks.remove("debts")
 
 
 _AGENT_DICT = BaseAgent.__dict__["__dict__"]

@@ -87,6 +87,12 @@ Boolean constants:
 
 A batch writes each field only for the agents that assign it, and gives the
 same agent table and the same values on the agent objects as the Python loop.
+A batch that writes a field for every agent stores the new values on the
+agent objects when code next reads or changes an agent's attributes through
+the agent (``vars(agent)``, ``agent.__dict__``, assignment, deletion,
+copying, pickling) and at the end of the run; until then attribute reads
+return them from the agent table. A dict kept from an earlier
+``vars(agent)`` call shows them after that.
 Where Python would compute something other than an Int64 or Float64 column
 operation, that sweep runs in the Python loop instead: when some agent
 divides by zero (Python raises ``ZeroDivisionError``), when an integer result
@@ -240,10 +246,11 @@ override ``_queue_write``, or for a column while an agent holds a callable
 under its name.
 
 On an Apple M2 Pro, the ``if``/``else`` rule above runs 20 steps over 100,000
-agents in 3.2 s as a ``for`` loop. With ``run(auto_batch=False)`` it runs in
-1.1 s through ``self.agents.step()`` and in 1.0 s through
+agents in 3.1 s as a ``for`` loop. With ``run(auto_batch=False)`` it runs in
+1.1 s through ``self.agents.step()`` and through
 ``self.activate_agents("sequential")``; with batching, both calls take
-0.36 s. All five runs give the same final agent table.
+0.25 s, of which agent creation takes most. All five runs give the same final
+agent table.
 
 Lane 2 — Vectorized column operations
 ---------------------------------------

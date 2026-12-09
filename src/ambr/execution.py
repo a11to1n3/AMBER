@@ -29,7 +29,7 @@ import numpy as np
 import polars as pl
 
 from ._deprecation import warn_deprecated
-from .base import instance_dict
+from .base import binding_debts, instance_dict, settle_bindings
 from .gpu import get_array_module, make_device_rng, require_gpu, synchronize, to_device, to_host
 
 if TYPE_CHECKING:
@@ -313,6 +313,8 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
     host = to_host(ex.device_columns[name])
     df = model.population.data
     if name in ex.agent_writes:
+        if binding_debts:
+            settle_bindings()
         mask = ex.agent_writes[name]
         selected = range(len(host)) if mask is None else to_host(mask).nonzero()[0]
         bindings = model.agents._agents_by_id

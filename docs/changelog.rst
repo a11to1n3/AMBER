@@ -171,6 +171,21 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   creation, the run takes 0.38 s (Mesa: 0.34 s). On an NVIDIA RTX 3090 under
   ``gpu()``, the 20 steps take 0.03 s at 100,000 agents and 0.30 s at
   1,000,000.
+* A batched CPU sweep that updates every agent keeps each updated field as
+  one pending column and makes the per-agent pending entries only when code
+  reads or changes them one by one; the next batch and the flush read the
+  column at once. The agent objects receive the new values when code next
+  reads or changes an agent's attributes through the agent (``vars(agent)``,
+  ``agent.__dict__``, assignment, deletion, copying, pickling) and at the end
+  of ``run()``; until then attribute reads return them from the agent table.
+  A dict kept from an earlier ``vars(agent)`` call shows them after that. The
+  agent table, attribute reads and the values on the agent objects are those
+  of the Python loop. On an Apple M2 Pro, a step of the rule ``if self.wealth
+  > 0.5: self.wealth = self.wealth * 0.99``, ``else: self.wealth =
+  self.wealth + 0.1`` over 100,000 agents takes about 0.4 ms instead of 6.8
+  ms: 20 steps take 0.04 s instead of 0.16 s (Mesa 3.5.4: 0.23 s), and with
+  agent creation the run takes 0.26 s instead of 0.37 s (Mesa: 0.32 s). At
+  1,000,000 agents the 20 steps take 0.41 s instead of 1.69 s (Mesa: 2.62 s).
 
 [0.8.0] - 2026-12-05
 --------------------

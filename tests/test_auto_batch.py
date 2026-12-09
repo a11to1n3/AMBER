@@ -979,6 +979,13 @@ def test_kept_checks_still_look_for_each_new_method_name():
 # A sweep that updates every agent queues its writes as one whole-column
 # pending write (``ambr.model._ColumnWrites``). The writes stay pending until
 # the flush, which writes the column at once unless something changed them.
+# Their per-agent entries are made when code first reads them one by one.
+
+
+def _pending_kind(writes):
+    from ambr.model import _ColumnWrites
+
+    return "_ColumnWrites" if isinstance(writes, _ColumnWrites) else type(writes).__name__
 
 
 def _after_batch(model):
@@ -1048,7 +1055,7 @@ class WholeColumn(Counters):
     def step(self):
         before = self.population.data["age"].to_list()
         _sweep(self)
-        self.pending_types.append(type(self._pending_writes.get("age")).__name__)
+        self.pending_types.append(_pending_kind(self._pending_writes.get("age")))
         self.committed.append(self.population.data["age"].to_list() == before)
         AFTER_BATCH[self.p.after](self)
 
@@ -1083,7 +1090,7 @@ def test_a_walk_queues_whole_float_columns():
     class Recording(Walk):
         def step(self):
             super().step()
-            self.queued = type(self._pending_writes.get("x")).__name__
+            self.queued = _pending_kind(self._pending_writes.get("x"))
 
     params = {"steps": 3, "seed": 3, "how": "broadcast"}
     model = Recording(params)
@@ -1111,6 +1118,16 @@ def test_a_second_walk_reads_the_pending_float_column(write):
     assert result.agents.equals(TwoWalks(params).run(auto_batch=False).agents)
 
 
+def _column_writes(agent_ids, values, ids, deferred):
+    import polars as pl
+    from ambr.model import _ColumnWrites
+
+    column = pl.Series("age", values)
+    if deferred:
+        return _ColumnWrites.deferred(agent_ids, column, ids)
+    return _ColumnWrites(zip(agent_ids, values), column, ids)
+
+
 @pytest.mark.parametrize("change", [
     lambda writes: writes.__setitem__(0, 9),
     lambda writes: writes.__delitem__(0),
@@ -1122,23 +1139,23 @@ def test_a_second_walk_reads_the_pending_float_column(write):
     lambda writes: writes.__ior__({0: 9}),
     lambda writes: writes.clear(),
 ])
-def test_column_writes_fall_back_after_any_change(change):
+@pytest.mark.parametrize("deferred", [False, True])
+def test_column_writes_fall_back_after_any_change(change, deferred):
     import polars as pl
-    from ambr.model import _ColumnWrites
 
     ids = pl.Series("id", [0, 1, 2])
     frame = pl.DataFrame({"id": [0, 1, 2], "age": [0, 0, 0]})
-    writes = _ColumnWrites(zip([0, 1, 2], [5, 6, 7]), pl.Series("age", [5, 6, 7]), ids)
+    writes = _column_writes([0, 1, 2], [5, 6, 7], ids, deferred)
     assert writes.whole_column(frame).to_list() == [5, 6, 7]
     change(writes)
     assert writes.whole_column(frame) is None
 
 
-def test_column_writes_follow_only_the_table_rows_they_were_made_for():
+@pytest.mark.parametrize("deferred", [False, True])
+def test_column_writes_follow_only_the_table_rows_they_were_made_for(deferred):
     import polars as pl
-    from ambr.model import _ColumnWrites
 
-    writes = _ColumnWrites(zip([0, 1, 2], [5, 6, 7]), pl.Series("age", [5, 6, 7]), pl.Series("id", [0, 1, 2]))
+    writes = _column_writes([0, 1, 2], [5, 6, 7], pl.Series("id", [0, 1, 2]), deferred)
     assert writes.whole_column(pl.DataFrame({"id": [2, 1, 0], "age": [0, 0, 0]})) is None
     assert writes.whole_column(pl.DataFrame({"id": [0, 1, 2, 3], "age": [0, 0, 0, 0]})) is None
     assert writes.whole_column(pl.DataFrame({"age": [0, 0, 0]})) is None
