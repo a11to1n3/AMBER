@@ -153,6 +153,24 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   rows in the agent table, and the next call gave its agents the same ids,
   so ``model.agents`` listed two agents with one id. The created agents now
   leave the agent list again, with the writes their ``setup()`` queued.
+* Agent methods that read and write only the agent's own Int64, Float64 and
+  Boolean fields batch as column operations. They can use ``if``, ``elif`` and
+  ``else``, local variables, ``and``, ``or``, ``not``, conditional
+  expressions, comparisons, ``+``, ``-``, ``*``, ``/``, ``//``, ``%``,
+  ``abs()``, ``min()``, ``max()`` and integer, float and Boolean constants.
+  Before, own-field updates batched only as additions and subtractions of
+  integer constants under at most one condition. A batch writes each field
+  only for the agents that assign it and gives the same agent table and agent
+  values as the Python loop. A sweep runs in the Python loop when some agent
+  would divide by zero (new fallback kind ``division_by_zero``), an integer
+  result would leave the Int64 range, an integer beyond 2**53 meets a float,
+  or a value's type differs from its column's. On an Apple M2 Pro, the rule
+  ``if self.wealth > 0.5: self.wealth = self.wealth * 0.99``, ``else:
+  self.wealth = self.wealth + 0.1`` runs 20 steps over 100,000 agents in 0.17
+  s instead of 0.87 s in the Python loop (Mesa 3.5.4: 0.24 s); with agent
+  creation, the run takes 0.38 s (Mesa: 0.34 s). On an NVIDIA RTX 3090 under
+  ``gpu()``, the 20 steps take 0.03 s at 100,000 agents and 0.30 s at
+  1,000,000.
 
 [0.8.0] - 2026-12-05
 --------------------

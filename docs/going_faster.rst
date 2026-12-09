@@ -67,14 +67,34 @@ For custom array kernels, reuse the same optional stack::
 Lane 1 — OOP (AgentPy-shaped)
 -----------------------------
 
-On CPU and GPU, AMBER automatically batches eligible own-field
-integer additions and subtractions in sequential activation and method
-broadcasts over a homogeneous tracked population. A rule such as
-``if self.active: self.age += 1`` batches only writes to the selected agents.
-The condition can check a Boolean or integer field, or compare an integer
-field with a constant. The original Python loop
-handles other methods, including transfers between agents, shared random draws,
-and methods with custom attribute access. Monitoring and debuggers retain the
+On CPU and GPU, AMBER automatically batches agent methods that read and
+write only the agent's own fields, in sequential activation and method
+broadcasts over a homogeneous tracked population. The fields are Int64,
+Float64 or Boolean columns, and the method can use ``if``, ``elif`` and
+``else``, local variables, ``and``, ``or``, ``not``, conditional expressions,
+comparisons (chained ones too), the operators ``+``, ``-``, ``*``, ``/``,
+``//`` and ``%``, ``abs()``, ``min()`` and ``max()``, and integer, float and
+Boolean constants:
+
+.. code-block:: python
+
+   class Person(am.Agent):
+       def step(self):
+           if self.wealth > 0.5:
+               self.wealth = self.wealth * 0.99
+           else:
+               self.wealth = self.wealth + 0.1
+
+A batch writes each field only for the agents that assign it, and gives the
+same agent table and the same values on the agent objects as the Python loop.
+Where Python would compute something other than an Int64 or Float64 column
+operation, that sweep runs in the Python loop instead: when some agent
+divides by zero (Python raises ``ZeroDivisionError``), when an integer result
+leaves the Int64 range (Python integers grow), when an integer beyond 2**53
+meets a float, or when a value's type differs from its column's, such as an
+``int`` assigned to a Float64 field. The original Python loop also handles
+other methods, including transfers between agents, shared random draws, and
+methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
@@ -103,9 +123,10 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``shared_random``: the method draws from a stream shared by all agents, such
   as ``self.model.random``; use keyed draws instead.
 * ``unsupported_operation``: the method contains a construct that no batched
-  form has, such as a function call, a loop, a ``match`` statement, a local
-  variable, an ``else`` branch, a float constant, or parameters besides
-  ``self``, or a decorator wraps it.
+  form has, such as a call to a function other than ``abs()``, ``min()`` and
+  ``max()``, a loop, a ``match`` statement, the ``**`` operator, a string
+  constant, a local variable that some agents have not assigned, an attribute
+  of another object, or parameters besides ``self``, or a decorator wraps it.
 * ``too_few_agents``: the sweep covers fewer than 64 agents.
 * ``activation_order``: random or simultaneous activation.
 * ``call_arguments``: the call passes arguments to the method.
@@ -120,9 +141,14 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``mixed_classes``: the sweep contains agents of more than one class.
 * ``agent_table``: the agent list and the agent table rows differ, for
   example after sorting the list.
-* ``column_data``: in that step a field is not a non-null Int64 column
-  (Float64 for a random walk), or a ``%`` test meets a negative value.
-* ``integer_overflow``: an update would leave the Int64 range.
+* ``column_data``: in that step a field is not a non-null Int64, Float64 or
+  Boolean column, a value's type differs from its column's or between agents
+  (as in ``max(0, self.x)`` with a Float64 ``x``), an integer beyond 2**53
+  meets a float, ``//`` or ``%`` meets a float, or the ``%`` test of an
+  integer update meets a negative value.
+* ``integer_overflow``: an integer result would leave the Int64 range.
+* ``division_by_zero``: some agent divides by zero; the Python loop raises
+  ``ZeroDivisionError`` at that agent.
 
 AMBER inspects each method once and records reasons only while
 ``auto_batch`` is on. The list does not change which sweeps batch, and
@@ -213,11 +239,11 @@ agent classes that define ``__eq__`` or ``__hash__``, for models that
 override ``_queue_write``, or for a column while an agent holds a callable
 under its name.
 
-On an Apple M2 Pro, a rule that batching leaves to the Python loop (an
-``if``/``else`` that multiplies a float field) runs 20 steps over 100,000
-agents in 3.2 s as a ``for`` loop, in 1.1 s through ``self.agents.step()``
-and in 1.2 s through ``self.activate_agents("sequential")``, with the same
-final agent table.
+On an Apple M2 Pro, the ``if``/``else`` rule above runs 20 steps over 100,000
+agents in 3.2 s as a ``for`` loop. With ``run(auto_batch=False)`` it runs in
+1.1 s through ``self.agents.step()`` and in 1.0 s through
+``self.activate_agents("sequential")``; with batching, both calls take
+0.36 s. All five runs give the same final agent table.
 
 Lane 2 — Vectorized column operations
 ---------------------------------------

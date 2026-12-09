@@ -3864,7 +3864,7 @@ class Model(BaseModel):
                 fluent placement and ``parameters['mode']``.
             device: ``'cpu'`` or ``'gpu'``. Overrides :meth:`cpu` / :meth:`gpu`.
                 Legacy alias: ``backend=``.
-            auto_batch: batch eligible own-field integer updates on the selected device.
+            auto_batch: batch eligible own-field agent rules on the selected device.
                 Set to ``False`` to execute every agent call in Python.
                 ``results.info["auto_batch"]["fallbacks"]`` lists each agent
                 method that ran in the Python loop and the reason.

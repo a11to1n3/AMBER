@@ -20,14 +20,17 @@ from ambr.environments import SpaceEnvironment
 
 N = 80
 STEPS = 3
+TRY_BATCH = _auto_batch.try_batch
 
 
 @pytest.fixture(autouse=True)
 def python_loop(monkeypatch):
     # Coverage uses the tracing API that stops batching under a debugger.
     monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
-    # Keep every agent method in the Python loop, where sweeps run.
+    # Keep every agent method in the Python loop, where sweeps run, both for
+    # calls on the agent list and for activation.
     monkeypatch.setattr("ambr.sequences.try_batch", lambda agents, name: 0)
+    monkeypatch.setattr("ambr._auto_batch.try_batch", lambda agents, name: 0)
 
 
 @pytest.fixture
@@ -305,7 +308,7 @@ class Ager(am.Agent):
 
 
 def test_batched_methods_do_not_start_sweeps(monkeypatch, held):
-    monkeypatch.setattr("ambr.sequences.try_batch", _auto_batch.try_batch)
+    monkeypatch.setattr("ambr.sequences.try_batch", TRY_BATCH)
     result = make(Ager).run()
     assert result.info["auto_batch"]["batches"] == STEPS
     assert held == []
@@ -559,7 +562,7 @@ def test_a_nested_agent_call_mid_sweep_matches(monkeypatch, held):
 
 def test_a_batched_call_mid_sweep_matches(monkeypatch, held):
     batches = []
-    try_batch = _auto_batch.try_batch
+    try_batch = TRY_BATCH
 
     def only_tax(agents, name):
         if name != "tax":

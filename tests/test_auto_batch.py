@@ -226,6 +226,12 @@ class ConditionalAgent(Counter):
         else:
             self.age -= 1
 
+    def rounded_branch(self):
+        if self.active:
+            self.age += 1
+        else:
+            self.age = round(self.age / 2)
+
 
 class ConditionalModel(Counters):
     def setup(self):
@@ -245,10 +251,14 @@ def test_simple_conditions_batch_and_match_each_recorded_step(method):
     assert result.agents.equals(reference.agents)
 
 
-def test_two_nonempty_branches_use_the_python_loop():
-    result = ConditionalModel({"n": N, "steps": 1, "method": "either_branch"}).run()
-    assert result.info["auto_batch"]["batches"] == 0
-    assert result.agents["age"].to_list() == [i + (1 if i % 2 == 0 else -1) for i in range(N)]
+def test_two_nonempty_branches_batch_and_match_the_loop():
+    params = {"n": N, "steps": STEPS, "method": "either_branch"}
+    result = ConditionalModel(params).run()
+    reference = ConditionalModel(params).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == STEPS
+    assert result.info["auto_batch"]["fallbacks"] == []
+    assert result.agents.equals(reference.agents)
+    assert result.agents["age"].to_list() == [i + (STEPS if i % 2 == 0 else -STEPS) for i in range(N)]
 
 
 class PartialPending(am.Model):
@@ -351,7 +361,7 @@ class Shapes:
         self.model.total += 1  # offending
 
     def helper_call(self):
-        self.age += abs(-1)  # offending
+        self.age += round(1.5)  # offending
 
     def module_call(self):
         self.x = math.exp(self.x)  # offending
@@ -360,28 +370,23 @@ class Shapes:
         for _ in range(2):  # offending
             self.age += 1
 
-    def local_variable(self):
-        bonus = 1  # offending
-        self.age += bonus
-
-    def else_branch(self):
+    def unassigned_local(self):
         if self.active:
-            self.age += 1
-        else:
-            self.age -= 1  # offending
+            bonus = 1
+        self.age += bonus  # offending
 
-    def two_tests(self):
-        if self.active and self.age > 3:  # offending
-            self.age += 1
+    def power(self):
+        self.age = self.age ** 2  # offending
 
-    def float_constant(self):
-        self.energy -= 0.5  # offending
+    def inverted(self):
+        self.age = ~self.age  # offending
 
-    def plain_assignment(self):
-        self.age = 5  # offending
+    def text_constant(self):
+        self.label = "adult"  # offending
 
-    def other_field(self):
-        self.age += self.energy  # offending
+    def local_attribute(self):
+        model = self
+        self.age += model.energy  # offending
 
     def global_constant(self):
         self.age += N  # offending
@@ -401,15 +406,14 @@ class Shapes:
 
 @pytest.mark.parametrize("name, kind, words", [
     ("model_state", "write_outside_agent", "self.model.total"),
-    ("helper_call", "unsupported_operation", "abs()"),
+    ("helper_call", "unsupported_operation", "round()"),
     ("module_call", "unsupported_operation", "math.exp()"),
     ("loop", "unsupported_operation", "loop"),
-    ("local_variable", "unsupported_operation", "local variable bonus"),
-    ("else_branch", "unsupported_operation", "else branch"),
-    ("two_tests", "unsupported_operation", "more than one condition"),
-    ("float_constant", "unsupported_operation", "non-integer constant"),
-    ("plain_assignment", "unsupported_operation", "assigns a new value to age"),
-    ("other_field", "unsupported_operation", "adds the field energy to age"),
+    ("unassigned_local", "unsupported_operation", "local variable bonus where some agents"),
+    ("power", "unsupported_operation", "the ** operator"),
+    ("inverted", "unsupported_operation", "~ or unary +"),
+    ("text_constant", "unsupported_operation", "the constant 'adult'"),
+    ("local_attribute", "unsupported_operation", "model.energy"),
     ("global_constant", "unsupported_operation", "global name N"),
     ("returns_value", "unsupported_operation", "returns a value"),
     ("try_block", "unsupported_operation", "try"),
@@ -424,10 +428,11 @@ def test_method_reasons_point_at_the_offending_line(name, kind, words):
 
 
 def test_unsupported_method_in_a_run_points_at_its_line():
-    result = ConditionalModel({"n": N, "steps": 1, "method": "either_branch"}).run()
+    result = ConditionalModel({"n": N, "steps": 1, "method": "rounded_branch"}).run()
     entry = _fallback(result)
-    _assert_entry(entry, ConditionalAgent, "either_branch", "unsupported_operation")
-    assert entry["reason_line"] == _marked_line(ConditionalAgent.either_branch, "self.age -= 1")
+    _assert_entry(entry, ConditionalAgent, "rounded_branch", "unsupported_operation")
+    assert entry["reason_line"] == _marked_line(ConditionalAgent.rounded_branch, "round(")
+    assert "round()" in entry["reason"]
 
 
 def test_method_reason_is_computed_once_per_code_object():
@@ -590,17 +595,35 @@ def test_long_method_is_explained_in_linear_time():
     started = time.perf_counter()
     reason = explain_method(method.__code__)
     elapsed = time.perf_counter() - started
-    assert "updates f0 more than once" in reason.text and reason.line == 3
+    first = method.__code__.co_firstlineno
+    assert "longer than the batched forms allow" in reason.text
+    assert first + 1 < reason.line <= first + 3000
     assert elapsed < 3.0
 
 
-def test_many_fields_keep_the_receiver_past_extended_arguments():
+def test_many_fields_batch_past_extended_arguments():
     # 300 names need EXTENDED_ARG on every supported Python version.
-    method = _generated("many_fields", [f"self.f{i} += 1" for i in range(300)])
-    reason = explain_method(method.__code__)
-    assert reason.kind == "unsupported_operation"
-    assert "more than four fields" in reason.text
-    assert reason.line == method.__code__.co_firstlineno + 5
+    method = _generated("many_fields", [f"self.f{i} += {i % 3}" for i in range(300)])
+
+    class Many(am.Agent):
+        def setup(self):
+            for i in range(300):
+                setattr(self, f"f{i}", self.id * i)
+
+        step = method
+
+    class ManyModel(am.Model):
+        def setup(self):
+            self.add_agents(N, agent_class=Many)
+
+        def step(self):
+            self.agents.step()
+
+    result = ManyModel({"steps": STEPS}).run()
+    reference = ManyModel({"steps": STEPS}).run(auto_batch=False)
+    assert result.info["auto_batch"]["batches"] == STEPS
+    assert result.agents.equals(reference.agents)
+    assert result.agents["f299"].to_list() == [aid * 299 + 2 * STEPS for aid in range(N)]
 
 
 def helper():
@@ -1037,16 +1060,17 @@ def test_whole_column_writes_stay_pending_and_match_the_loop(after, how):
     model = WholeColumn(params)
     result = model.run()
     reference = WholeColumn(params).run(auto_batch=False)
-    # A Float64 age column stops the later sweeps from batching. Reversing
-    # the table again in step 2 lets step 3 batch through the broadcast,
-    # which reads the table first; through ``call`` the row positions cached
+    # A Float64 age column batches as an own-field rule. Through ``call`` the
+    # float write is still pending at the second sweep of step 1, in an Int64
+    # column, so that sweep runs in the loop; the broadcast reads the table
+    # first, which writes it. Reversing the table again in step 2 lets step 3
+    # batch through the broadcast; through ``call`` the row positions cached
     # in step 2 are out of date. The second sweep doubles the batches.
-    batches = {"scalar_float_write": 1, "scalar_float_write_then_sweep": 1,
+    batches = {"scalar_float_write_then_sweep": 2 * STEPS - (how == "call"),
                "reorder_table": 2 if how == "broadcast" else 1,
                "second_sweep": 2 * STEPS, "scalar_write_then_sweep": 2 * STEPS}
     assert result.info["auto_batch"]["batches"] == batches.get(after, STEPS)
-    batched_steps = 1 if after in ("reorder_table", "scalar_float_write",
-                                   "scalar_float_write_then_sweep") else STEPS
+    batched_steps = 1 if after == "reorder_table" else STEPS
     assert model.pending_types[:batched_steps] == ["_ColumnWrites"] * batched_steps
     assert model.committed[:batched_steps] == [True] * batched_steps
     assert result.agents.equals(reference.agents)

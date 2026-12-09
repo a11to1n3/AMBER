@@ -1222,66 +1222,99 @@ def _batch(agents, method_name):
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
     push_plan = _memory_push_plan(method.__code__) if plan is None and not clipped_plan else ()
+    rule = None
     if plan is None and not clipped_plan and not push_plan:
-        if _wrapped(method) is not None:
-            return 0, _decorated(method)
-        return 0, _method_reason(method.__code__)
+        rule = _rule_plan(method.__code__)
+        if rule is None:
+            if _wrapped(method) is not None:
+                return 0, _decorated(method)
+            return 0, _method_reason(method.__code__)
     if plan is not None:
         fields = _plan_fields(plan)
     elif clipped_plan:
         fields = {update.field for update in clipped_plan}
-    else:
+    elif push_plan:
         fields = {push.memory for push in push_plan} | {
             push.field for push in push_plan if push.field is not None
         }
-    for field in fields:
-        if class_attribute(cls, field, _MISSING) is not _MISSING:
-            return 0, _field_on_class(field)
-    # The batch writes these fields on the instances: read them through the table.
-    ensure_columns(cls, fields)
-    if execution.exposed_frame is not None:
-        reconcile_host_frame(agents.model, execution)
+    else:
+        fields = set(rule.fields)
+    reason = _claim_fields(agents, cls, fields)
+    if reason is not None:
+        return 0, reason
     rows, reason = _checked_sweep_rows(agents, method_name, state, cls)
     if rows is None:
         return 0, reason
     frame, ids, bindings = rows
-    pending = state["_pending_writes"]
     if _fields_hold_callables(agents, bindings, fields):
         return 0, _CALLABLE_FIELD
     if push_plan:
         reason = _apply_push_plan(agents.model, push_plan, state, len(ids))
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
-    if clipped_plan:
+    elif clipped_plan:
         reason = _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings)
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
+    elif plan is not None:
+        reason = _apply_plan(agents, plan, cls, state, frame, ids, bindings, fields)
+        if reason is not None and reason.kind == "column_data":
+            # Fields of other types, such as Float64, can still batch as an own-field
+            # rule over the same fields, which were claimed above.
+            rule = _rule_plan(method.__code__)
+            if rule is not None and rule.fields <= fields:
+                reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
+    else:
+        reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
+    if reason is not None:
+        return 0, reason
+    state["_auto_batches"] += 1
+    state["_auto_batched_agent_calls"] += len(ids)
+    return len(ids), None
+
+
+def _rule_plan(code):
+    """The own-field rule plan of a method, or ``None``."""
+    from ._own_rules import RulePlan, rule_plan
+
+    plan = rule_plan(code)
+    return plan if type(plan) is RulePlan else None
+
+
+def _apply_rule(agents, rule, method, state, frame, ids, bindings):
+    from ._own_rules import apply_rule_plan
+
+    return apply_rule_plan(agents.model, rule, method, state, frame, ids, bindings)
+
+
+def _claim_fields(agents, cls, fields):
+    """Read ``fields`` through the agent table; return the reason a field cannot be."""
+    for field in fields:
+        if class_attribute(cls, field, _MISSING) is not _MISSING:
+            return _field_on_class(field)
+    # The batch writes these fields on the instances: read them through the table.
+    ensure_columns(cls, fields)
+    execution = vars(agents.model)["_execution"]
+    if execution.exposed_frame is not None:
+        reconcile_host_frame(agents.model, execution)
+    return None
+
+
+def _apply_plan(agents, plan, cls, state, frame, ids, bindings, fields):
+    """Apply an integer plan; return ``None``, or the reason it did not run."""
+    execution = state["_execution"]
+    pending = state["_pending_writes"]
     condition = plan.condition
     draw_mask = None
     if isinstance(condition, _DrawCondition):
         context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
         if context is None:
-            return 0, _KEYED_DRAWS
+            return _KEYED_DRAWS
         seed, step = context
         try:
             draw_mask = _draw_mask(condition, (
                 keyed_uniform(seed, step, aid, condition.event, condition.draw_index) for aid in ids
             ))
         except UnicodeEncodeError:
-            return 0, _EVENT_NAME
+            return _EVENT_NAME
     if execution.config.device == "gpu":
-        reason = _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask)
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
+        return _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask)
 
     mask = None
     selected_ids = ids
@@ -1291,7 +1324,7 @@ def _batch(agents, method_name):
     elif condition is not None:
         mask, reason = _checked_condition_mask(condition, frame, pending, ids)
         if mask is None:
-            return 0, reason
+            return reason
     if mask is not None:
         selected_rows = mask.arg_true().to_list()
         selected_ids = [ids[pos] for pos in selected_rows]
@@ -1302,12 +1335,12 @@ def _batch(agents, method_name):
         for field, delta in plan.adjustments:
             column = _read_column(frame, pending, ids, field)
             if column is None:
-                return 0, _not_int64(field)
+                return _not_int64(field)
             if mask is not None:
                 column = column.filter(mask)
             low, high = column.min(), column.max()
             if low + delta < _MIN_I64 or high + delta > _MAX_I64:
-                return 0, _overflow(field)
+                return _overflow(field)
             columns.append((column + delta).alias(field))
 
     if mask is None:
@@ -1316,9 +1349,7 @@ def _batch(agents, method_name):
         # Only the selected agents are written, so the writes stay per agent.
         _queue_batch_updates(pending, selected_ids, selected_bindings,
                              [(column.name, column.to_list()) for column in columns])
-    state["_auto_batches"] += 1
-    state["_auto_batched_agent_calls"] += len(ids)
-    return len(ids), None
+    return None
 
 
 def _sweep_head(agents):
