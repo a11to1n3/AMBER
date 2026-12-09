@@ -35,11 +35,17 @@ Basic Usage
            self.add_agents(100, agent_class=MyAgent)
 
        def step(self):
-           for agent in self.agents:
-               agent.step()
+           # call step() on every agent
+           self.agents.step()
 
    results = MyModel({"steps": 5, "seed": 0, "show_progress": False}).run()
    print(results.agents.head().to_dicts())
+
+``self.agents.step()`` calls ``step`` on every agent. AMBER batches the call
+when it supports the rule, as here, and otherwise holds the agent columns
+the method uses while the call runs. A ``for agent in self.agents`` loop
+makes one plain Python call per agent and gets neither; see
+:doc:`../going_faster`.
 
 Custom Agent Classes
 --------------------

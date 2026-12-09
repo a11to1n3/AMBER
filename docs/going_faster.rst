@@ -173,6 +173,52 @@ A method whose body only pushes own fields or constants into an
 vectorized push per memory; see :doc:`api/memory`.
 See :doc:`from_agentpy` for the OOP API.
 
+Methods that run in the Python loop
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Call agent methods through ``self.agents.step()`` (with any method name),
+``self.agents.call("name")`` or ``self.activate_agents(...)`` rather than
+``for agent in self.agents: agent.step()``. AMBER batches only calls made
+through these, and for a method it leaves to the Python loop it holds the
+agent columns the method uses while the call runs. A hand-written loop gets
+neither: each attribute read and write in it goes through the agent table
+and its queue of pending writes.
+
+A call holds columns when it covers at least 64 agents and at least an
+eighth of the model's agent list. It holds the columns of numbers, Booleans
+and strings that the method's code names, including other methods of the
+class that it calls and the base-class methods that ``super()`` reaches,
+in one dict per column. Reading a held column is a dict lookup, and when
+the call ends each changed value is queued as the write it stands for.
+``activate_agents()`` holds columns in each phase it calls (``step``, and
+then ``advance`` in simultaneous mode). The final agent table, the values on
+the agent objects and what each agent reads are the same as when every write
+is queued on its own.
+
+The hold ends before code that needs the agent table or the pending writes,
+and the rest of the call reads and writes one value at a time. That code
+includes:
+
+* reads of the agent table or of a column through a view, such as
+  ``self.model.agents.wealth`` or ``self.model.agents_df``;
+* changes to the agent table, the agent list or an agent class;
+* writes of ``id``, ``model``, ``__class__`` or ``__dict__``, and attribute
+  deletions;
+* reads and writes of a held column on objects the call did not load, such
+  as copies of agents.
+
+Columns are not held while a contract monitor watches the run (for example
+under ``run(contract="check")``) or on a GPU run. They are also not held for
+agent classes that define ``__eq__`` or ``__hash__``, for models that
+override ``_queue_write``, or for a column while an agent holds a callable
+under its name.
+
+On an Apple M2 Pro, a rule that batching leaves to the Python loop (an
+``if``/``else`` that multiplies a float field) runs 20 steps over 100,000
+agents in 3.2 s as a ``for`` loop, in 1.1 s through ``self.agents.step()``
+and in 1.2 s through ``self.activate_agents("sequential")``, with the same
+final agent table.
+
 Lane 2 — Vectorized column operations
 ---------------------------------------
 

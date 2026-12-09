@@ -2443,7 +2443,7 @@ class Model(BaseModel):
         nodes: Dict[int, Any] = {}
         anchors = self._replay_anchors()
         # Locals, not attribute lookups: this runs for every private value of
-        # every agent, and the model's __getattribute__ is not free.
+        # every agent.
         scalar_types = Model._REPLAY_SCALAR_TYPES
         dict_types = Model._REPLAY_DICT_TYPES
         is_leaf = Model._is_replay_leaf

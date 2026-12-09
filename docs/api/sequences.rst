@@ -19,18 +19,33 @@ flagged as ``uncertified_mutable_borrow`` when the contract is on.
 Canonical operations on a view:
 
 * **Read** — ``view.col``, ``view.numpy('x', 'y')``, ``view.frame`` / ``view.ids``
-* **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (atomic multi-column)
+* **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (several columns)
 * **Reduce** — ``view.scatter_add(col=delta)`` (duplicate ids sum)
 * **Tensor** — ``view.borrow(col)`` / ``view.commit(**cols)``
 
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
 
+``view.set(x=…, y=…)`` writes all its columns in one table update when no
+value is a Polars expression. A Polars expression as a value, as in
+``agents.set(w=pl.col("w") * 0.99)`` or ``agents.w = pl.col("w") * 0.99``, is
+evaluated over the view's rows, so ``pl.col("w").mean()`` on a
+``where(...)`` view is the mean over that view. When the view holds every
+agent in table order, as ``model.agents`` does unless its list was
+reordered, AMBER evaluates the expression with one ``with_columns`` over the
+agent table; for other views it first selects the view's rows by id. A row
+where the expression gives null keeps its value; write ``None`` to store
+nulls. When any value passed to ``set()`` is an expression, ``set()``
+writes the columns one at a time in argument order, so in
+``agents.set(w=pl.col("w") + 1, v=pl.col("w") * 2)`` the value of ``v`` is
+twice the new ``w``.
+
 Column types on writes:
 
-A write never changes a value silently. When every written value converts
-to the column's type exactly, the column keeps its type; otherwise the column
-changes type instead of truncating, rounding or wrapping a value.
+A write of values, as opposed to a Polars expression, never changes a value
+silently. When every written value converts to the column's type exactly,
+the column keeps its type; otherwise the column changes type instead of
+truncating, rounding or wrapping a value.
 
 * Assigning to a whole column (``agents.col = value``) keeps the column's
   type when the value converts exactly, and otherwise gives the column the
@@ -56,8 +71,13 @@ changes type instead of truncating, rounding or wrapping a value.
 * ``None`` stores nulls and keeps the column's type on every route, including
   ``set(col=None)``. Later writes keep the type and the remaining nulls, and
   scatter reductions leave a null cell null.
-* ``commit`` (the tensor lane) is the exception: it keeps the column's type
+* ``commit`` (the tensor lane) is an exception: it keeps the column's type
   and converts the values, so 2.5 committed to an Int64 column stores 2.
+* A Polars expression gives the column the type Polars finds for the
+  expression's values together with the column's values, without these
+  checks: ``pl.lit(1.0)`` written to an Int64 column gives Float64, while
+  ``1.0`` keeps Int64, and the column's integers beyond 2**53 are then
+  rounded to the nearest Float64.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value it cannot hold exactly, or a
