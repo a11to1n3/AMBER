@@ -17,7 +17,7 @@ import polars as pl
 
 from ._keyed_rng import keyed_uniform
 from .agent import Agent, _AGENT_PROTECTED_ATTRS, class_attribute, ensure_columns, instance_changes
-from .base import instance_dict
+from .base import end_active_sweep, instance_dict
 from .execution import reconcile_host_frame
 from .model import Model, _ColumnWrites
 from .population import Population
@@ -1183,6 +1183,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
 
 
 def try_batch(agents, method_name: str) -> int:
+    end_active_sweep()
     """Apply an equivalent batch and return the number of calls replaced.
 
     When the sweep stays in the Python loop, record why in the model's

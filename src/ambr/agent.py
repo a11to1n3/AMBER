@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Optional, Tuple
 
 import polars as pl
 
-from .base import BaseAgent, instance_dict, set_instance_dict
+from .base import BaseAgent, end_active_sweep, instance_dict, set_instance_dict
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_position
 from ._keyed_rng import keyed_uniform
@@ -44,11 +44,23 @@ def id_assignments() -> int:
 # bypass this count.
 _instance_changes = 0
 _IDENTITY_NAMES = frozenset({"id", "model"})
+# Writes that change which agent an instance is, or its class, end a running
+# sweep (ambr._sweep) first.
+_SWEEP_ENDING_NAMES = frozenset({"id", "model", "__class__", "__dict__"})
 
 
 def instance_changes() -> int:
     """How many agent instance changes the batched sweeps have to recheck."""
     return _instance_changes
+
+
+# Whether an agent has kept a container cell (see _read_container_cell).
+_container_cells_made = False
+
+
+def container_cells_made() -> bool:
+    """Whether any agent has kept a container cell."""
+    return _container_cells_made
 
 
 def note_instance_change() -> None:
@@ -61,6 +73,8 @@ def _read_container_cell(attrs, name, column, position, value):
     """Reuse a Python container while its committed cell is unchanged."""
     is_list = isinstance(value, pl.Series)
     cell = column.slice(position, 1)
+    global _container_cells_made
+    _container_cells_made = True
     cells = attrs.setdefault("_ambr_container_cells", {})
     previous = cells.get(name)
     original = attrs.get(name)
@@ -148,6 +162,8 @@ def _class_lookup(cls: type, name: str) -> Any:
     """What the class defines under ``name``, leaving out AMBER's column descriptors."""
     for klass in cls.__mro__:
         value = klass.__dict__.get(name, _MISSING)
+        if type(value) is _SweepColumn:
+            value = value.column
         if type(value) is _Column:
             value = value.default
         if value is not _MISSING:
@@ -158,6 +174,8 @@ def _class_lookup(cls: type, name: str) -> Any:
 def class_attribute(cls: type, name: str, default: Any = None) -> Any:
     """``inspect.getattr_static(cls, name, default)``, leaving out AMBER's column descriptors."""
     value = getattr_static(cls, name, default)
+    if type(value) is _SweepColumn:
+        value = value.column
     if type(value) is _Column:
         value = _class_lookup(cls, name)
         if value is _MISSING:
@@ -375,6 +393,51 @@ class _Column:
         return f"<agent column {self.name!r}>"
 
 
+class _HeldValues(dict):
+    """The values that a running sweep holds for one column, by agent (``ambr._sweep``).
+
+    An agent that the sweep did not load, such as a copy of a swept agent or
+    an agent of another model, ends the sweep and reads through ``column``:
+    the queue it reads holds the sweep's writes only after the sweep ends.
+    """
+
+    __slots__ = ("column",)
+    column: "_Column"
+
+    def __missing__(self, agent: Any) -> Any:
+        end_active_sweep()
+        return self.column.__get__(agent, type(agent))
+
+
+class _SweepColumn(property):
+    """A column whose values a running sweep holds (``ambr._sweep``).
+
+    While a Python-loop sweep runs, it stands in on the class for a
+    ``_Column`` of a column that the swept method names. A read is a lookup in
+    ``values``, done by the property's built-in getter, and
+    ``Agent.__setattr__`` stores a swept agent's written value there and on
+    the instance (see ``_held_columns``). An agent that the sweep did not
+    load reads the column through the ``_Column``. Assigning or deleting the
+    attribute through ``object.__setattr__`` or ``object.__delattr__``
+    changes the instance value through the ``_Column``, which a swept agent
+    does not read, as before.
+    """
+
+    def __init__(self, column: _Column, values: _HeldValues) -> None:
+        super().__init__(values.__getitem__, column.__set__, column.__delete__)
+        self.column = column
+        self.values = values
+
+    def __repr__(self) -> str:
+        return f"<agent column {self.column.name!r} held by a sweep>"
+
+
+# The columns a running sweep holds (ambr._sweep): for each name, the held
+# values by agent and the instance dict of each swept agent by ``id(agent)``.
+# The sweep keeps its agents alive, so their ids stay theirs until it ends.
+_held_columns: Dict[str, Tuple[_HeldValues, Dict[int, Dict[str, Any]]]] = {}
+
+
 # Marks a name the class does not define, so it can become a column descriptor.
 _UNDEFINED: Any = object()
 
@@ -418,6 +481,8 @@ def _state(cls: type, name: str) -> Any:
             found = klass.__dict__.get(name, _MISSING)
             if found is not _MISSING:
                 break
+        if type(found) is _SweepColumn:
+            found = found.column
         if type(found) is _Column:
             state = found
         elif found is _MISSING or (name == "draw" and found is _AGENT_DRAW) or not (
@@ -505,6 +570,7 @@ class Agent(BaseAgent):
     _ambr_columns: ClassVar[Tuple[type, Dict[str, Any], bool]]
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
+        end_active_sweep()
         super().__init_subclass__(**kwargs)
         _registry(cls)
 
@@ -551,21 +617,50 @@ class Agent(BaseAgent):
           available during setup before the agent has a row.
         """
         global _id_assignments, _instance_changes
+        if _held_columns:
+            held = _held_columns.get(name)
+            if held is not None:
+                attrs = held[1].get(id(self))
+                if attrs is not None:
+                    # A running sweep holds this column for this agent
+                    # (ambr._sweep): it holds what a read of the queued write
+                    # would return, and the instance keeps the value, as below.
+                    if type(value) in _HOST_TYPES:
+                        held[0][self] = value
+                        if name not in attrs:
+                            _instance_changes += 1
+                        attrs[name] = value
+                        return
+                    if not callable(value):
+                        held[0][self] = host_value(value)
+                        if name not in attrs:
+                            _instance_changes += 1
+                        attrs[name] = value
+                        return
+                # Reads return a callable value from the instance, not the
+                # queue; and another object under a held column's name, such
+                # as a copy of a swept agent, writes the queue that the sweep
+                # has not filled yet. Both go the exact way below.
+                end_active_sweep()
         attrs = instance_dict(self)
-        # A new instance attribute can hide a method, and a callable value
-        # stops a batch; both make batched sweeps check the agents again.
-        changes_sweep = name not in attrs or callable(value)
         cls = type(self)
         entry = cls._ambr_columns
         column = entry[1].get(name) if entry[0] is cls else None
         if type(column) is not _Column:
             if name in _AGENT_PROTECTED_ATTRS or name.startswith("_"):
+                if _held_columns and name in _SWEEP_ENDING_NAMES:
+                    end_active_sweep()
+                # A new instance attribute can hide a method, and a callable
+                # value stops a batch; both make batched sweeps check the
+                # agents again.
+                changes_sweep = name not in attrs or callable(value)
                 object.__setattr__(self, name, value)
                 if name == "id":
                     _id_assignments += 1
                 if changes_sweep or name in _IDENTITY_NAMES:
                     _instance_changes += 1
                 return
+        changes_sweep = name not in attrs or callable(value)
         if name in _MEMORY_NAMES:
             model = attrs.get("model")
             declared = getattr(model, "__dict__", _NO_ATTRS).get("_memories")
@@ -626,6 +721,8 @@ class Agent(BaseAgent):
 
     def __delattr__(self, name: str) -> None:
         global _id_assignments, _instance_changes
+        if _held_columns:
+            end_active_sweep()
         object.__delattr__(self, name)
         if name == "id":
             _id_assignments += 1

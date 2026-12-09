@@ -110,6 +110,19 @@ class BaseAgent:
         self.p = model.p if model is not None else AttrDict({})
 
 
+# The Python-loop sweep that holds agent column values, if one runs (see
+# ``ambr._sweep``). Code that reads pending agent writes or changes the agent
+# table, the agent list or an agent class calls ``end_active_sweep`` first.
+_active_sweep: Any = None
+
+
+def end_active_sweep() -> None:
+    """Put the running sweep's values back as pending writes, if a sweep runs."""
+    sweep = _active_sweep
+    if sweep is not None:
+        sweep.end()
+
+
 _AGENT_DICT = BaseAgent.__dict__["__dict__"]
 # The attribute dict of an agent, read and replaced without running the
 # ``__dict__`` property of ``ambr.Agent`` (which first syncs pending GPU writes).

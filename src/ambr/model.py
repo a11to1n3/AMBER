@@ -41,7 +41,7 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseModel, raw_dict
+from .base import AttrDict, BaseModel, end_active_sweep, raw_dict
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
@@ -627,6 +627,7 @@ class Model(BaseModel):
 
     @agents_df.setter
     def agents_df(self, value):
+        end_active_sweep()
         sync_agent_writes(self)
         self._pending_writes = {}
         self._set_frame(value)
@@ -673,6 +674,7 @@ class Model(BaseModel):
         and scatter into Python lists (preserves ``None``; cheaper than a wide
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
+        end_active_sweep()
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.exposed_frame is not None:
             reconcile_host_frame(self, execution)
@@ -4110,6 +4112,7 @@ class Model(BaseModel):
             "Model.update_agent_data(...)",
             "agent.<col> = value or agents.at[id].set(**cols)",
         )
+        end_active_sweep()
         monitor = self._contract
         for key, value in data.items():
             self._queue_write(key, agent_id, value)

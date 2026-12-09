@@ -1,0 +1,432 @@
+"""Python-loop sweeps that hold agent columns in dicts keyed by agent.
+
+A sweep of an agent method that automatic batching leaves to the Python loop
+reads each column through the agent class's ``_Column`` descriptor and queues
+each write in ``model._pending_writes``. For the sweep's duration, ``begin``
+holds the values of the columns that the swept method names in one dict per
+column, keyed by agent, and puts a ``_SweepColumn`` property, whose getter is
+that dict's lookup, on the class in place of each such ``_Column``. A swept
+agent's read is then one dict lookup, and ``Agent.__setattr__`` stores a
+written value in the dict and on the instance. ``_Sweep.end`` puts the
+``_Column`` descriptors back and queues each changed value as the write it
+stands for.
+
+Each held value is what a read through the ``_Column`` returns when the sweep
+starts: the agent's pending write, or else its cell in the agent table. Code
+that reads the pending writes or changes the agent table, the model's agent
+list or an agent class ends the sweep first (``ambr.base.end_active_sweep``),
+and so do writes of ``id``, ``model``, ``__class__`` or ``__dict__``,
+deletions of agent attributes, and reads and writes of a held column by an
+object that the sweep did not load (a copy of an agent, an agent of another
+model or no longer in the model's agent list); that code, and the rest of
+the sweep, then reads and writes through the ``_Column`` descriptors.
+
+While a sweep runs, reading a held column's name on the class itself
+(``AgentClass.wealth``) returns the ``_SweepColumn`` instead of raising
+AttributeError, and reads of held columns do not see in-place edits of a
+handed-out agent frame.
+"""
+
+from __future__ import annotations
+
+import types
+import weakref
+from itertools import compress, repeat
+from operator import is_not
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+
+import numpy as np
+import polars as pl
+
+from . import base
+from .agent import (
+    _AGENT_PROTECTED_ATTRS,
+    _HOST_TYPES,
+    _MEMORY_NAMES,
+    _MISSING,
+    _class_lookup,
+    _Column,
+    _HeldValues,
+    _held_columns,
+    _state,
+    _SweepColumn,
+    class_attribute,
+    container_cells_made,
+    id_assignments,
+    instance_changes,
+    queue_agent_write,
+)
+from .base import instance_dict
+from .population import Population
+
+# Below this many called agents, holding the columns costs more than it
+# saves.
+_MIN_AGENTS = 64
+# A sweep holds the columns of every agent in the model's agent list, at about
+# a tenth of what it saves on each called agent; a call of fewer agents than
+# this share of the list reads and writes through the descriptors.
+_MIN_SHARE = 8
+
+# The names in the code of each (class, method) and of the class's methods
+# and properties that it names, with the method they were found for.
+_NAMES: "weakref.WeakKeyDictionary[type, Dict[str, Tuple[Any, FrozenSet[str]]]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _loadable(dtype: Any) -> bool:
+    """Whether a column holds numbers, booleans or strings."""
+    return dtype.is_numeric() or dtype == pl.Boolean or dtype == pl.String
+
+
+def _functions(value: Any) -> List[Any]:
+    """The Python functions behind a class attribute."""
+    if isinstance(value, property):
+        found = [value.fget, value.fset, value.fdel]
+    else:
+        found = [getattr(value, "__func__", value)]
+    return [f for f in found if isinstance(f, types.FunctionType)]
+
+
+def _definitions(cls: type, name: str) -> List[Any]:
+    """The functions behind ``name`` in each class of ``cls.__mro__``.
+
+    ``super().<name>()`` calls reach the definitions after the first.
+    """
+    found: List[Any] = []
+    for klass in cls.__mro__:
+        value = klass.__dict__.get(name, _MISSING)
+        if value is not _MISSING:
+            found.extend(_functions(value))
+    return found
+
+
+def _method_names(cls: type, method_name: str) -> FrozenSet[str]:
+    """Every name in the code of ``cls.<method_name>`` and of the class methods it names.
+
+    The code includes the definitions in base classes, which ``super()``
+    calls reach. The columns among these names are the ones a sweep holds;
+    a column read only by a function defined outside the class reads and
+    writes through its ``_Column``, which gives the same values.
+    """
+    method = class_attribute(cls, method_name, None)
+    per_class = _NAMES.get(cls)
+    if per_class is None:
+        per_class = _NAMES.setdefault(cls, {})
+    cached = per_class.get(method_name)
+    if cached is not None and cached[0] is method:
+        return cached[1]
+    names: set = set()
+    seen_codes: set = set()
+    seen_names: set = set()
+    pending = _definitions(cls, method_name)
+    while pending:
+        codes = [pending.pop().__code__]
+        while codes:
+            code = codes.pop()
+            if code in seen_codes:
+                continue
+            seen_codes.add(code)
+            for name in code.co_names:
+                names.add(name)
+                if name not in seen_names:
+                    seen_names.add(name)
+                    pending.extend(_definitions(cls, name))
+            codes.extend(const for const in code.co_consts if isinstance(const, types.CodeType))
+    result = frozenset(names)
+    per_class[method_name] = (method, result)
+    return result
+
+
+def _subclasses(cls: type) -> List[type]:
+    """``cls`` and every class that inherits from it."""
+    found = [cls]
+    for klass in found:
+        found.extend(sub for sub in type.__subclasses__(klass) if sub not in found)
+    return found
+
+
+def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[type, _Column]]]:
+    """How a sweep holds column ``name``: ``(held, swaps)``, or None.
+
+    ``held`` maps each class whose agents the sweep loads to the ``_Column``
+    its registry holds, and ``swaps`` maps each class whose dict holds a
+    ``_Column`` for ``name`` in their MROs to that descriptor. None unless each
+    class reads the name through the descriptor its registry holds, no class
+    in their MROs has a plain value under the name, and every class that can
+    reach a swapped descriptor hashes and compares its agents by identity
+    (the held values are keyed by agent).
+    """
+    held: Dict[type, _Column] = {}
+    for cls in classes:
+        column = _state(cls, name)
+        found = _MISSING
+        for klass in cls.__mro__:
+            found = klass.__dict__.get(name, _MISSING)
+            if found is not _MISSING:
+                break
+        if type(found) is not _Column:
+            if type(column) is _Column:
+                return None
+            continue
+        if column is not found or not cls.__dict__["_ambr_columns"][2]:
+            return None
+        if _class_lookup(cls, name) is not _MISSING:
+            return None
+        held[cls] = found
+    if not held:
+        return None
+    swaps: Dict[type, _Column] = {}
+    for cls in held:
+        for klass in cls.__mro__:
+            found = klass.__dict__.get(name)
+            if type(found) is _Column:
+                swaps[klass] = found
+    for owner in swaps:
+        for klass in _subclasses(owner):
+            if klass.__hash__ is not object.__hash__ or klass.__eq__ is not object.__eq__:
+                return None
+    return held, swaps
+
+
+class _Sweep:
+    """The columns one sweep holds, and how to put them back."""
+
+    __slots__ = ("model", "root", "restore", "held")
+
+    def __init__(self, model: Any, root: Any) -> None:
+        self.model = model
+        self.root = root
+        # (class, name, the _Column to put back)
+        self.restore: List[Tuple[type, str, _Column]] = []
+        # (name, values, ids, snapshot, the table's ids when every row is held in order)
+        self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any]] = []
+
+    def end(self) -> None:
+        """Put the ``_Column`` descriptors back and queue the changed values."""
+        if base._active_sweep is not self:
+            return
+        base._active_sweep = None
+        _held_columns.clear()
+        for owner, name, column in reversed(self.restore):
+            type.__setattr__(owner, name, column)
+        from .model import _ColumnWrites
+
+        pending = self.model.__dict__["_pending_writes"]
+        for name, values, ids, snapshot, frame_ids in self.held:
+            new = list(values.values())
+            changed = list(map(is_not, new, snapshot))
+            count = changed.count(True)
+            if not count:
+                continue
+            writes = pending.get(name)
+            if writes is None and frame_ids is not None and count == len(new):
+                try:
+                    column = pl.Series(name, new, strict=False)
+                except Exception:
+                    column = None
+                if column is not None:
+                    pending[name] = _ColumnWrites(zip(ids, new), column, frame_ids)
+                    continue
+            if writes is None:
+                writes = pending.setdefault(name, {})
+            for agent_id, value in compress(zip(ids, new), changed):
+                writes[agent_id] = value
+
+
+def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
+            tracked: Dict[Any, Any], model: Any, frame: Any) -> Any:
+    """The agents' classes, instance dicts, ids and table rows, kept until one may change.
+
+    Returns ``(stamp, classes, dicts, by_id, ids, rows, in_order)``, where
+    ``by_id`` maps ``id(agent)`` to the agent's instance dict and
+    ``in_order`` says that the agents hold the table's rows in order, or
+    None when an agent has no row, is not the one tracked under its id, or
+    is bound to another model.
+    """
+    changes = getattr(agents, "changes", None)
+    version = state.get("_id_version")
+    arange = state.get("_ids_arange_cache")
+    positions = state.get("_id_pos_cache")
+    stamp = (changes, id_assignments(), instance_changes(), version, arange, positions,
+             frame.height, len(tracked))
+    cached = root_attrs.get("_ambr_sweep_layout")
+    if changes is not None and cached is not None and cached[0] is agents and cached[1] == stamp:
+        return cached[1:]
+    try:
+        dicts = list(map(instance_dict, agents))
+    except TypeError:
+        return None
+    ids = [attrs.get("id") for attrs in dicts]
+    # An agent bound to another model, or to none, reads and writes there.
+    if any(map(is_not, map(dict.get, dicts, repeat("model")), repeat(model))):
+        return None
+    try:
+        if any(map(is_not, map(tracked.get, ids), agents)):
+            return None
+        id_array = np.fromiter(ids, dtype=np.int64, count=len(ids))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    # The rows a read of each agent uses (see ambr._id_index.resolve_position),
+    # from the model's id caches. Filling those caches here would change which
+    # rows later reads and flushes use after a table edited outside the write
+    # API, so without them the sweep runs as before.
+    height = frame.height
+    if arange == (version, True):
+        if len(ids) and (int(id_array.min()) < 0 or int(id_array.max()) >= height):
+            return None
+        rows = id_array
+    elif positions is not None and positions[0] == version:
+        try:
+            rows = np.fromiter(map(positions[1].__getitem__, ids), dtype=np.int64, count=len(ids))
+        except (KeyError, TypeError):
+            return None
+        if len(ids) and (int(rows.min()) < 0 or int(rows.max()) >= height):
+            return None
+    else:
+        return None
+    in_order = len(ids) == height and bool((rows == np.arange(height)).all())
+    by_id = dict(zip(map(id, agents), dicts))
+    layout = (stamp, set(map(type, agents)), dicts, by_id, ids, rows.tolist(), in_order)
+    if changes is not None:
+        root_attrs["_ambr_sweep_layout"] = (agents, *layout)
+    return layout
+
+
+def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
+    """Start holding the columns ``method_name`` names, or return None.
+
+    ``count`` is the number of agents the sweep calls. Returns None, and
+    changes nothing, unless that is at least ``_MIN_AGENTS`` and one
+    ``_MIN_SHARE``-th of the model's agent list, the model runs on the CPU,
+    queues writes with ``queue_agent_write``, keeps a ``Population`` whose
+    table has a row for each agent in its agent list, and the method names a
+    column of numbers, booleans or strings that ``_plan`` accepts.
+    """
+    state = model.__dict__
+    root = state.get("agents")
+    root_attrs = getattr(root, "__dict__", None)
+    if root_attrs is None:
+        return None
+    agents = root_attrs.get("_agent_objects")
+    tracked = root_attrs.get("_agents_by_id")
+    if agents is None or tracked is None or count < _MIN_AGENTS or count * _MIN_SHARE < len(agents):
+        return None
+    execution = state.get("_execution")
+    if execution is not None and (execution.tracked_agents or execution.config.device != "cpu"):
+        return None
+    if "_queue_write" in state or getattr(type(model), "_queue_write", None) is not queue_agent_write:
+        return None
+    population = state.get("population")
+    if type(population) is not Population:
+        return None
+    frame = population._data
+    schema = frame.schema
+    if not frame.height or "id" not in schema:
+        return None
+
+    layout = _layout(state, root_attrs, agents, tracked, model, frame)
+    if layout is None:
+        return None
+    stamp, classes, dicts, by_id, ids, rows, in_order = layout
+    names: set = set()
+    for cls in classes:
+        names |= _method_names(cls, method_name)
+    plans = []
+    for name in sorted(names):
+        if (
+            name in schema and name != "id" and not name.startswith("_")
+            and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
+            and _loadable(schema[name])
+        ):
+            plan = _plan(classes, name)
+            if plan is not None:
+                plans.append((name, *plan))
+    if not plans:
+        return None
+
+    sweep = _Sweep(model, root)
+    base._active_sweep = sweep
+    try:
+        for name, held, swaps in plans:
+            _hold(sweep, frame, name, held, swaps, classes, agents, dicts, by_id, ids, rows,
+                  in_order, root_attrs, stamp)
+    except BaseException:
+        sweep.end()
+        raise
+    if not sweep.held:
+        sweep.end()
+        return None
+    return sweep
+
+
+def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
+          swaps: Dict[type, _Column], classes: set, agents: Any, dicts: List[Any],
+          by_id: Dict[int, Any], ids: List[Any], rows: List[int], in_order: bool,
+          root_attrs: Dict[str, Any], stamp: Any) -> None:
+    """Hold column ``name`` for the agents of the ``held`` classes."""
+    if len(held) == len(classes):
+        members, member_dicts, member_ids, member_rows = agents, dicts, ids, rows
+        whole = in_order
+    else:
+        keep = [type(agent) in held for agent in agents]
+        members = list(compress(agents, keep))
+        member_dicts = list(compress(dicts, keep))
+        member_ids = list(compress(ids, keep))
+        member_rows = list(compress(rows, keep))
+        by_id = dict(zip(map(id, members), member_dicts))
+        whole = False
+    # A read returns a callable that the instance holds under the name; such
+    # a column stays with its _Column. Only counted instance changes store
+    # callables, so a column found free of them stays so until the next one.
+    checked = root_attrs.setdefault("_ambr_sweep_checked", {})
+    if checked.get(name) != stamp:
+        kinds = set(map(type, map(dict.get, member_dicts, repeat(name))))
+        if not kinds <= _HOST_TYPES and any(
+            value is not None and type(value) not in _HOST_TYPES and callable(value)
+            for value in map(dict.get, member_dicts, repeat(name))
+        ):
+            return
+        checked[name] = stamp
+    # A write drops the container cell kept under the name (see
+    # _read_container_cell); leave a column with such cells to its _Column.
+    if container_cells_made() and any(
+        name in cells
+        for cells in map(dict.get, member_dicts, repeat("_ambr_container_cells"))
+        if cells
+    ):
+        return
+    cells = frame.get_column(name).to_list()
+    snapshot = cells if whole else [cells[row] for row in member_rows]
+    writes = sweep.model.__dict__["_pending_writes"].get(name)
+    if writes:
+        if whole:
+            snapshot = list(snapshot)
+        position = {agent_id: i for i, agent_id in enumerate(member_ids)}
+        for agent_id, value in writes.items():
+            i = position.get(agent_id)
+            if i is not None:
+                snapshot[i] = value
+    # The last sweep's values for these agents, in their order, if nothing
+    # has changed which agents the model holds: updating them costs half as
+    # much as building a dict.
+    kept = root_attrs.get("_ambr_sweep_values")
+    if kept is None or kept[0] != stamp:
+        kept = (stamp, {})
+        root_attrs["_ambr_sweep_values"] = kept
+    classes_held = frozenset(held)
+    previous = kept[1].get(name)
+    if previous is not None and previous[0] == classes_held:
+        values = previous[1]
+        values.update(zip(members, snapshot))
+    else:
+        values = _HeldValues(zip(members, snapshot))
+        kept[1][name] = (classes_held, values)
+    values.column = next(iter(swaps.values()))
+    # Values for every row in the table's order: the flush writes them as one
+    # column while the table has these ids in this order.
+    sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None))
+    for owner, column in swaps.items():
+        sweep.restore.append((owner, name, column))
+        type.__setattr__(owner, name, _SweepColumn(column, values))
+    _held_columns[name] = (values, by_id)

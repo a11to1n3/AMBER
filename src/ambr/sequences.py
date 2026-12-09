@@ -19,6 +19,7 @@ Columnar writes share helpers in this module plus:
 
 from __future__ import annotations
 
+from operator import methodcaller
 from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import numpy as np
@@ -27,6 +28,9 @@ import polars as pl
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent, id_assignments
+from .base import end_active_sweep
+from . import _sweep
+from . import base as _base
 from .model import Model
 from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
@@ -256,6 +260,10 @@ class _BaseView:
                         elif count := try_batch(self, name):
                             return np.full(count, None, dtype=object)
                         results = self._call_agents(name, args, kwargs, optional=False)
+                        if results and results.count(None) == len(results):
+                            # What np.array returns for these, without
+                            # inspecting each result.
+                            return np.full(len(results), None, dtype=object)
                         try:
                             return np.array(results)
                         except (ValueError, TypeError):
@@ -582,6 +590,7 @@ class _BaseView:
 
     def _call_agents(self, method_name, args, kwargs, *, optional):
         model = self.__dict__["model"]
+        end_active_sweep()
         monitor = model._contract
         ordered = self
         if monitor.active:
@@ -594,28 +603,39 @@ class _BaseView:
                 raise ValueError("replay requires one activation sweep")
             ordered = _replay_order(list(self), model, override)
         traced = monitor.active or monitor._in_replay
+        # Hold the columns the method names in dicts keyed by agent while it
+        # runs (ambr._sweep), so reads and writes skip the column descriptors
+        # and the write queue.
+        sweep = None if traced else _sweep.begin(model, method_name, len(self))
         results = []
-        with model._watch_sweep_rng():
-            for agent in ordered:
-                aid = getattr(agent, "id", None) if traced else None
-                if aid is not None:
-                    if monitor._in_replay:
-                        monitor._current_activation = aid
-                    else:
-                        monitor.begin_activation(aid)
-                try:
-                    if optional:
-                        method = getattr(agent, method_name, None)
-                        if callable(method):
-                            results.append(method(*args, **kwargs))
-                    else:
-                        results.append(getattr(agent, method_name)(*args, **kwargs))
-                finally:
+        try:
+            with model._watch_sweep_rng():
+                if not traced and not optional:
+                    results = list(map(methodcaller(method_name, *args, **kwargs), ordered))
+                    return results
+                for agent in ordered:
+                    aid = getattr(agent, "id", None) if traced else None
                     if aid is not None:
                         if monitor._in_replay:
-                            monitor._current_activation = None
+                            monitor._current_activation = aid
                         else:
-                            monitor.end_activation()
+                            monitor.begin_activation(aid)
+                    try:
+                        if optional:
+                            method = getattr(agent, method_name, None)
+                            if callable(method):
+                                results.append(method(*args, **kwargs))
+                        else:
+                            results.append(getattr(agent, method_name)(*args, **kwargs))
+                    finally:
+                        if aid is not None:
+                            if monitor._in_replay:
+                                monitor._current_activation = None
+                            else:
+                                monitor.end_activation()
+        finally:
+            if sweep is not None:
+                sweep.end()
         return results
 
     def random(self, n: int = 1, replace: bool = False):
@@ -1115,13 +1135,21 @@ class AgentList(_BaseView):
 
     # --- internal tracking ---------------------------------------------------
 
+    def _end_own_sweep(self) -> None:
+        """End a running sweep (ambr._sweep) whose agents this list holds."""
+        sweep = _base._active_sweep
+        if sweep is not None and sweep.root is self:
+            sweep.end()
+
     def _track_agent(self, agent: Agent) -> None:
+        self._end_own_sweep()
         self._agent_objects.append(agent)
         aid = getattr(agent, "id", None)
         if aid is not None:
             self._agents_by_id[aid] = agent
 
     def _untrack_agent(self, agent: Agent) -> None:
+        self._end_own_sweep()
         aid = getattr(agent, "id", None)
         if aid is not None:
             self._agents_by_id.pop(aid, None)
@@ -1255,6 +1283,7 @@ class AgentList(_BaseView):
         self._untrack_agent(agent)
 
     def clear(self) -> None:
+        self._end_own_sweep()
         self._agent_objects.clear()
         self._agents_by_id.clear()
 
@@ -1275,6 +1304,7 @@ class AgentList(_BaseView):
         return a
 
     def insert(self, idx: int, agent: Agent) -> None:
+        self._end_own_sweep()
         self._agent_objects.insert(idx, agent)
         aid = getattr(agent, "id", None)
         if aid is not None:

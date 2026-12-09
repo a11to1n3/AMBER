@@ -4,6 +4,7 @@ import polars as pl
 import numpy as np
 
 from ._deprecation import warn_deprecated
+from .base import end_active_sweep
 from .gpu import host_value
 
 if TYPE_CHECKING:
@@ -52,10 +53,12 @@ class Population:
             "agents.set(**cols) / agents.col = values (or Model agents_df)",
             stacklevel=3,
         )
+        end_active_sweep()
         self._data = value
 
     def replace_frame(self, df: pl.DataFrame) -> None:
         """Replace the table without deprecation (Model write path only)."""
+        end_active_sweep()
         self._data = df
 
     @property

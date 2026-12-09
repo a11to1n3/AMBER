@@ -32,6 +32,29 @@
   has a column of that name; `vars(AgentClass)` lists one descriptor per
   column. `super().energy` in a subclass method reads the column, as
   `self.energy` does; before, it returned the base class's value.
+- An agent method that automatic batching leaves to the Python loop, called
+  as `agents.<method>()` or `agents.call(...)` on at least 64 agents and at
+  least an eighth of the model's agent list, holds the columns of numbers,
+  booleans and strings that its code names in one dict per column while it
+  runs. Its code includes the class methods it names and the base-class
+  definitions that `super()` reaches. A read of a held column is a dict
+  lookup, a write stores the value there and on the instance, and when the
+  call ends each changed value is queued as the write it stands for. Code
+  that reads queued writes or changes the agent table, the agent list or an
+  agent class ends the hold first, and so do writes of `id`, `model`,
+  `__class__` or `__dict__`, attribute deletions, and writes of a held
+  column by objects the call did not load, such as copies of agents. The
+  final agent table, the instance values and what each agent reads are
+  those of the per-write path. A rule that updates one field of 100,000
+  agents runs 20 steps in 1.0 s instead of 3.5 s (Mesa 3.5.4: 0.35 s).
+  Calls under `run(contract=...)`, on a GPU and through `activate_agents`
+  run as before, and so do calls on models that override `_queue_write`,
+  on agent classes that define `__eq__` or `__hash__` or share a column
+  descriptor with one, and on a column while an agent holds a callable under
+  its name. While a call holds a column, `AgentClass.<column>` returns the
+  property that stands in for the column descriptor instead of raising
+  `AttributeError`, and reads of the column do not see in-place edits of an
+  agent frame handed out before the call.
 
 ## v0.8.0 - 2026-12-05
 
