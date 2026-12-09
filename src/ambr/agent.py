@@ -2,7 +2,7 @@ from operator import index as integer_index
 import threading
 from inspect import getattr_static
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Iterator, Optional, Tuple
 
 import polars as pl
 
@@ -471,16 +471,29 @@ def _registry(cls: type) -> Dict[str, Any]:
     return registry
 
 
+def class_values(cls: type, name: str) -> Iterator[Tuple[type, Any]]:
+    """``(klass, value)`` for each class along ``cls.__mro__`` whose dict holds ``name``.
+
+    A column descriptor on ``Agent`` itself, which agents of class ``Agent``
+    read their columns through, is left out unless ``cls`` is ``Agent``: a
+    subclass gets a descriptor of its own, and a sweep of its agents leaves
+    the one on ``Agent`` in place.
+    """
+    for klass in cls.__mro__:
+        value = klass.__dict__.get(name, _MISSING)
+        if value is _MISSING:
+            continue
+        if klass is Agent and cls is not Agent and type(value) in (_Column, _SweepColumn):
+            continue
+        yield klass, value
+
+
 def _state(cls: type, name: str) -> Any:
     """The registry state of ``name`` on ``cls``, computed without installing a descriptor."""
     registry = _registry(cls)
     state = registry.get(name, _MISSING)
     if state is _MISSING:
-        found = _MISSING
-        for klass in cls.__mro__:
-            found = klass.__dict__.get(name, _MISSING)
-            if found is not _MISSING:
-                break
+        found = next((value for _klass, value in class_values(cls, name)), _MISSING)
         if type(found) is _SweepColumn:
             found = found.column
         if type(found) is _Column:
@@ -559,7 +572,9 @@ class Agent(BaseAgent):
         ``AgentClass.energy`` returns and what agents read until the table
         has a column of that name, and so does ``super().energy`` in a
         subclass method. Methods and properties keep ordinary attribute
-        lookup.
+        lookup. Agents of class ``Agent`` itself read their columns through
+        descriptors on ``Agent``; each subclass gets descriptors of its own,
+        also where ``Agent`` has one.
     """
 
     if TYPE_CHECKING:

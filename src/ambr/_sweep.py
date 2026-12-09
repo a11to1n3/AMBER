@@ -57,6 +57,7 @@ from .agent import (
     _state,
     _SweepColumn,
     class_attribute,
+    class_values,
     container_cells_made,
     id_assignments,
     instance_changes,
@@ -166,11 +167,7 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
     held: Dict[type, _Column] = {}
     for cls in classes:
         column = _state(cls, name)
-        found = _MISSING
-        for klass in cls.__mro__:
-            found = klass.__dict__.get(name, _MISSING)
-            if found is not _MISSING:
-                break
+        found = next((value for _klass, value in class_values(cls, name)), _MISSING)
         if type(found) is not _Column:
             if type(column) is _Column:
                 return None
@@ -184,8 +181,7 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
         return None
     swaps: Dict[type, _Column] = {}
     for cls in held:
-        for klass in cls.__mro__:
-            found = klass.__dict__.get(name)
+        for klass, found in class_values(cls, name):
             if type(found) is _Column:
                 swaps[klass] = found
     for owner in swaps:

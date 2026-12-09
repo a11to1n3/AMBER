@@ -31,7 +31,10 @@
   what `AgentClass.energy` returns and what agents read until the agent table
   has a column of that name; `vars(AgentClass)` lists one descriptor per
   column. `super().energy` in a subclass method reads the column, as
-  `self.energy` does; before, it returned the base class's value.
+  `self.energy` does; before, it returned the base class's value. Agents of
+  class `Agent` itself read their columns through descriptors on `Agent`.
+  Each subclass gets descriptors of its own, also where `Agent` has one, and
+  a sweep of its agents leaves those on `Agent` in place.
 - An agent method that automatic batching leaves to the Python loop, called
   as `agents.<method>()` or `agents.call(...)` on at least 64 agents and at
   least an eighth of the model's agent list, holds the columns of numbers,
