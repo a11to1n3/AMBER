@@ -587,10 +587,21 @@ class Model(BaseModel):
         whole-column read of every column, as with a column view.
         """
         frame = self._agents_frame()
+        self._hand_out_frame(frame)
         monitor = self._contract
         if monitor.active:
             monitor.record_frame_read(frame.columns)
         return frame
+
+    def _hand_out_frame(self, frame: pl.DataFrame) -> None:
+        """Note that code outside AMBER holds ``frame`` and may edit it in place.
+
+        Agent attribute reads then read this frame cell by cell instead of
+        from cached columns, until the model replaces its frame.
+        """
+        state = self.__dict__
+        state["_ambr_handed_out_frame_id"] = id(frame)
+        state.pop("_ambr_read_cache", None)
 
     def _agents_frame(self) -> pl.DataFrame:
         """Return :attr:`agents_df` without recording a contract read.
@@ -1708,6 +1719,7 @@ class Model(BaseModel):
         "_activation",
         "_activation_override_order",
         "_agent_vars",
+        "_ambr_handed_out_frame_id",
         "_ambr_read_cache",
         "_auto_batch_enabled",
         "_auto_batch_fallbacks",
@@ -3963,11 +3975,13 @@ class Model(BaseModel):
                 },
             },
         )
+        final_frame = self._agents_frame()
+        self._hand_out_frame(final_frame)
         results = RunResults(
             info=info,
             # agents_df flushes the buffered write queue so OOP /
             # update_agent_data writes land in the returned frame.
-            agents=self._agents_frame(),
+            agents=final_frame,
             model=model_df,
         )
         if self._contract.mode != "off":

@@ -90,26 +90,31 @@ def _plain_getattr(obj: Any, name: str) -> Any:
 class _FrameReadCache:
     """Column names, height and, after repeated reads, Python column lists of one frame.
 
-    Polars frames are immutable and the model replaces the frame object on every
-    write, so the cache is valid while ``frame`` is the model's current frame.
+    The model replaces its frame object on every write, so the cache is valid
+    while ``frame`` is the model's current frame, unless the frame was handed
+    to code outside AMBER (``model.agents_df``, run results), which can edit it
+    in place. Such a frame is ``live``: its names, height and cells are read
+    from the frame on every access.
     A column becomes a Python list after ``LIST_AFTER`` reads of the frame, so a
     frame replaced after every few reads is never converted. Frames with more
     than ``LIST_MAX_ROWS`` rows are read cell by cell, which keeps the memory a
     list costs (about 32 bytes per float value) bounded.
     """
 
-    __slots__ = ("frame", "columns", "height", "lists", "reads")
+    __slots__ = ("frame", "live", "columns", "height", "lists", "reads")
     LIST_AFTER = 64
     LIST_MAX_ROWS = 1_000_000
 
-    def __init__(self, frame: pl.DataFrame) -> None:
+    def __init__(self, frame: pl.DataFrame, live: bool = False) -> None:
         self.frame = frame
+        self.live = live
         self.columns = frozenset(frame.columns)
         self.height = frame.height
         self.lists: dict = {}
         self.reads = 0
 
     def item(self, position: int, name: str) -> Any:
+        """Read a cell of a frame that is not ``live``."""
         values = self.lists.get(name)
         if values is not None:
             return values[position]
@@ -189,10 +194,18 @@ class Agent(BaseAgent):
                 frame = model_attrs["population"].data
                 cache = model_attrs.get("_ambr_read_cache")
                 if cache is None or cache.frame is not frame:
-                    cache = _FrameReadCache(frame)
+                    cache = _FrameReadCache(
+                        frame, model_attrs.get("_ambr_handed_out_frame_id") == id(frame)
+                    )
                     model_attrs["_ambr_read_cache"] = cache
-                columns = cache.columns
-                if not cache.height or "id" not in columns:
+                live = cache.live
+                if live:
+                    columns = frame.columns
+                    height = frame.height
+                else:
+                    columns = cache.columns
+                    height = cache.height
+                if not height or "id" not in columns:
                     return object.__getattribute__(self, name)
                 if name not in columns:
                     if name in attrs:
@@ -201,11 +214,11 @@ class Agent(BaseAgent):
                 try:
                     if model_attrs.get("_ids_arange_cache") == (model_attrs["_id_version"], True):
                         position = int(agent_id)
-                        if not 0 <= position < cache.height:
+                        if not 0 <= position < height:
                             raise KeyError(agent_id)
                     else:
                         position = resolve_position(model, frame, agent_id)
-                    value = cache.item(position, name)
+                    value = frame.item(position, name) if live else cache.item(position, name)
                 except (KeyError, IndexError):
                     return object.__getattribute__(self, name)
                 # Polars materializes nested cells as new objects. Keep mutable

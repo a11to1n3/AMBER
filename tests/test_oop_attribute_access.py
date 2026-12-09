@@ -4,6 +4,7 @@ import copy
 import random
 
 import numpy as np
+import polars as pl
 import pytest
 
 import ambr as am
@@ -81,12 +82,48 @@ def test_random_on_an_empty_view_raises():
 
 def test_reads_after_a_column_write_see_the_new_frame():
     model = make_model()
-    assert read_all(model, "x") == [float(i) for i in range(N)]
+    # run() hands its final frame to the results; a column write replaces it.
+    model.agents.x = np.arange(N, dtype=float) + 1.0
+    assert read_all(model, "x") == [i + 1.0 for i in range(N)]
     assert "x" in read_cache(model).lists
     model.agents.x = np.arange(N, dtype=float) * 2.0
     assert read_all(model, "x") == [2.0 * i for i in range(N)]
     model.agents.at[[0, 1]].scatter_add(x=10.0)
     assert read_all(model, "x")[:3] == [10.0, 12.0, 4.0]
+
+
+def test_the_final_frame_of_a_run_is_read_live():
+    model = make_model()
+    result_frame = model.population.data
+    read_all(model, "x")
+    assert read_cache(model).live
+    result_frame.replace_column(result_frame.get_column_index("x"), pl.Series("x", [-1.0] * N))
+    assert model.agents.by_id(9).x == -1.0
+
+
+@pytest.mark.parametrize("hand_out", ["agents_df", "agents.frame"])
+def test_reads_see_in_place_edits_of_a_handed_out_frame(hand_out):
+    model = make_model()
+    model.agents.x = np.arange(N, dtype=float)  # a frame no code outside AMBER holds
+    read_all(model, "x")
+    assert "x" in read_cache(model).lists
+    frame = model.agents_df if hand_out == "agents_df" else model.agents.frame
+    assert frame is model.population.data
+    assert read_all(model, "x") == [float(i) for i in range(N)]
+    frame.replace_column(frame.get_column_index("x"), pl.Series("x", [7.0] * N))
+    assert read_all(model, "x") == [7.0] * N
+    frame.insert_column(frame.width, pl.Series("y", [3.0] * N))
+    assert model.agents.by_id(4).y == 3.0
+    assert read_cache(model).lists == {}
+
+
+def test_caching_resumes_once_the_model_replaces_a_handed_out_frame():
+    model = make_model()
+    model.agents_df
+    model.agents.by_id(0).x = 1.5
+    model._flush_pending_writes()
+    assert read_all(model, "x")[:2] == [1.5, 1.0]
+    assert "x" in read_cache(model).lists
 
 
 def test_reads_see_pending_python_writes_before_the_cached_column():

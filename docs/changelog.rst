@@ -19,8 +19,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 * Agent attribute reads in the Python loop keep the agent table's column
   names and height until the table changes. After 64 reads of the same
   table, a column that holds no lists, arrays or structs is read from a
-  Python list (tables of up to 1,000,000 rows). A read takes about 0.71 µs
-  (1.3 µs before) and a write about 0.59 µs (1.0 µs before).
+  Python list (tables of up to 1,000,000 rows). A frame handed out through
+  ``model.agents_df``, ``agents.frame`` or the results of ``run()`` can be
+  edited in place, so reads of it go to the frame itself until the model
+  replaces it. A read takes about 0.71 µs (1.3 µs before) and a write about
+  0.59 µs (1.0 µs before).
 * ``Model.random``, ``Model.nprandom`` and ``Model.rng`` are properties that
   tell the contract monitor when an activation reads a shared stream.
   ``Model`` no longer overrides ``__getattribute__``, so reading any other
