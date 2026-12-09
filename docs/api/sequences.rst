@@ -102,7 +102,7 @@ wrapping a value.
   in ``add_agents`` or ``add_agent``, the column keeps its type if the values
   convert to it exactly and otherwise widens as a partial write does; when
   no type holds the old and the new values exactly, the call raises
-  ``TypeError`` and adds no rows to the agent table.
+  ``TypeError`` and adds no agents.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value it cannot hold exactly, or a

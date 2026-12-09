@@ -57,6 +57,11 @@ routes attribute writes into the columnar DataFrame. ``BaseAgent`` is a
 low-level primitive without ``setup`` or DataFrame sync — inheriting from
 it alone raises ``AttributeError: ... has no attribute 'setup'``.
 
+When a ``setup()`` raises during ``add_agents(n, agent_class=...)``, or the
+agent table cannot take the new rows, the call adds no agents: the agents it
+created leave ``model.agents`` again, with the writes their ``setup()``
+queued, and the error propagates.
+
 .. code-block:: python
 
    import ambr as am

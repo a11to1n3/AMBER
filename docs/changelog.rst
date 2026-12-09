@@ -143,6 +143,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   is none, ``TypeError`` names the column and the table keeps its values.
   ``add_agents(2, x=[1, 2.5])`` gives Float64 instead of raising a Polars
   error, and ``add_agents(2, x=[[1], [2.5]])`` stores ``[2.5]`` instead of ``[2]``.
+* A call to ``add_agents(n, agent_class=...)`` that raises, in an agent's
+  ``setup()`` or when the agent table takes the new rows (a column of the
+  wrong length, or values no column type holds), adds no agents. Before,
+  the agents created before the error stayed in ``model.agents`` without
+  rows in the agent table, and the next call gave its agents the same ids,
+  so ``model.agents`` listed two agents with one id. The created agents now
+  leave the agent list again, with the writes their ``setup()`` queued.
 
 [0.8.0] - 2026-12-05
 --------------------

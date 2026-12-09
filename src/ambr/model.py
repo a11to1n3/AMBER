@@ -346,6 +346,51 @@ def _replay_arrays_same(left: np.ndarray, right: np.ndarray) -> bool:
     return bool(np.array_equal(left, right))
 
 
+class _AgentsBefore:
+    """What ``add_agents`` changes before the agent table takes the new rows.
+
+    The agents it creates join the model's agent list, and their ``setup()``
+    can queue writes for their ids. ``restore()`` puts both back, for a call
+    that raises before the table has the new agents.
+    """
+
+    def __init__(self, model: Any, agents: Any, ids: range) -> None:
+        self.model = model
+        self.agents = agents
+        self.ids = ids
+        if agents is not None:
+            self.listed = len(agents._agent_objects)
+            self.agent_type = agents.agent_type
+        # Writes already queued for these ids (none, unless the table lacks
+        # agents that hold them).
+        self.writes = {
+            column: kept
+            for column, writes in model._pending_writes.items()
+            if (kept := {aid: writes[aid] for aid in ids if aid in writes})
+        }
+
+    def restore(self) -> None:
+        agents = self.agents
+        if agents is not None:
+            roster = agents._agent_objects
+            created = roster[self.listed:]
+            del roster[self.listed:]
+            by_id = agents._agents_by_id
+            for agent in created:
+                by_id.pop(agent.id, None)
+            agents.agent_type = self.agent_type
+        pending = self.model._pending_writes
+        for column in list(pending):
+            writes = pending[column]
+            for aid in self.ids:
+                if aid in writes:
+                    del writes[aid]
+            if column in self.writes:
+                writes.update(self.writes[column])
+            if not writes:
+                del pending[column]
+
+
 class Model(BaseModel):
     """Base class for all simulation models (Polars-backed agent table)."""
 
@@ -4052,6 +4097,10 @@ class Model(BaseModel):
         exactly; when Boolean, integer, float, datetime or duration values
         have none, TypeError is raised before any row is added to the agent
         table.
+
+        When a ``setup()`` or the new rows raise, the model keeps the agents
+        it had: the agents created by the call leave the agent list, with the
+        writes their ``setup()`` queued, and the error propagates.
         """
         from .sequences import AgentList
 
@@ -4081,24 +4130,32 @@ class Model(BaseModel):
         if agent_class is not None and n > 0:
             agent_columns: Dict[str, Any] = dict(columns)
             extras: Dict[str, list] = {}
-            for i in range(n):
-                aid = start_id + i
-                agent = agent_class(self, aid)
-                agent.setup()
-                # Forward non-internal Python attrs set in setup()
-                for k, v in vars(agent).items():
-                    if k in {"model", "id", "p"} or k.startswith("_"):
-                        continue
-                    extras.setdefault(k, []).append(v)
-                if isinstance(self.agents, AgentList):
-                    self.agents.append(agent)
-                    if self.agents.agent_type is None:
-                        self.agents.agent_type = agent_class
-            # Merge extras into columns, with explicit columns taking priority
-            for k, vals in extras.items():
-                if k not in agent_columns:
-                    agent_columns[k] = vals
-            self.population.batch_add_agents(n, step=self.t, **agent_columns)
+            listed = self.agents if isinstance(self.agents, AgentList) else None
+            before = _AgentsBefore(self, listed, range(start_id, start_id + n))
+            try:
+                for i in range(n):
+                    aid = start_id + i
+                    agent = agent_class(self, aid)
+                    agent.setup()
+                    # Forward non-internal Python attrs set in setup()
+                    for k, v in vars(agent).items():
+                        if k in {"model", "id", "p"} or k.startswith("_"):
+                            continue
+                        extras.setdefault(k, []).append(v)
+                    if isinstance(self.agents, AgentList):
+                        self.agents.append(agent)
+                        if self.agents.agent_type is None:
+                            self.agents.agent_type = agent_class
+                # Merge extras into columns, with explicit columns taking priority
+                for k, vals in extras.items():
+                    if k not in agent_columns:
+                        agent_columns[k] = vals
+                self.population.batch_add_agents(n, step=self.t, **agent_columns)
+            except BaseException:
+                # A setup() or the new rows raised: the agent table has none
+                # of the new agents, so the agent list keeps none either.
+                before.restore()
+                raise
             # Explicit initial values take precedence over agent setup defaults.
             for column in columns:
                 pending = self._pending_writes.get(column)
