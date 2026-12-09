@@ -82,6 +82,12 @@ wrapping a value.
   takes the type that a partial write of the new values gives it, and the
   write raises ``TypeError`` when no type holds both. When the expression
   gives a value for every row, only the new values must fit.
+* New agents keep the type of a NumPy array or Polars Series passed to
+  ``add_agents``. When their values meet an existing column of another type,
+  in ``add_agents`` or ``add_agent``, the column keeps its type if the values
+  convert to it exactly and otherwise widens as a partial write does; when
+  no type holds the old and the new values exactly, the call raises
+  ``TypeError`` and adds no rows to the agent table.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value it cannot hold exactly, or a

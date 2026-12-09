@@ -85,6 +85,26 @@
   Datetime and a number written to one column raise `TypeError` instead of
   turning the datetimes into numbers. Writes whose values Polars' type holds
   exactly give the same column as before.
+- `add_agents` stores a Polars Series in its own type, as it stores a NumPy
+  array, instead of converting it to Python values: a Float32, Int32 or
+  UInt8 Series no longer becomes Float64 or Int64, a Categorical or Enum
+  Series no longer becomes String, and a nanosecond Datetime or Duration
+  Series keeps its nanoseconds instead of being cut to microseconds.
+- New agents no longer change values when they meet an existing column of
+  another type in `add_agents` or `add_agent`. The column keeps its type when
+  the new values convert to it exactly and otherwise takes the first type
+  that holds the old and the new values exactly, as a write through a view
+  does; when Boolean, integer, float, datetime or duration values have none,
+  `TypeError` is raised and no row is added to the agent table. Before, 2.5
+  added to an Int64 column was stored as 2, 0.1 added to a Float32 column was
+  rounded to Float32, 2 added to a Boolean column became `True`, 300 added to
+  a UInt8 column turned the column into strings, an integer added to a
+  Datetime column became a datetime, and 2**53 + 1 added to a Float64 column
+  was rounded. Strings and other non-numeric values are added as before.
+- Columns that a later `add_agents` or `add_agent` call adds follow the
+  existing columns in the order given. Before, their order depended on
+  Python's string hashing, so it could differ between runs of the same
+  model.
 
 ## v0.8.0 - 2026-12-05
 

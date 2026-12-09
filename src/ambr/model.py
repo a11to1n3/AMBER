@@ -4024,6 +4024,13 @@ class Model(BaseModel):
         Scalar kwargs broadcast; list / ``np.ndarray`` / ``pl.Series`` values
         must have length ``n``. Pass ``agent_class=`` to also spin up Python
         instances so ``AgentList.call`` and per-agent iteration work.
+
+        A NumPy array or Polars Series keeps its type. An existing column
+        keeps its type when the new values convert to it exactly, and
+        otherwise takes the first type that holds the old and the new values
+        exactly; when Boolean, integer, float, datetime or duration values
+        have none, TypeError is raised before any row is added to the agent
+        table.
         """
         from .sequences import AgentList
 
