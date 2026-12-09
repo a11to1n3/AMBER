@@ -46,6 +46,12 @@ def make_model(agent_class=Holder, n=N, **columns):
     return model
 
 
+@pytest.fixture(autouse=True)
+def disable_debugger_detection(monkeypatch):
+    # Coverage uses the tracing API that stops batching under a debugger.
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
+
+
 def fresh_holder():
     """A new agent class, so no earlier test has given it a descriptor."""
 
