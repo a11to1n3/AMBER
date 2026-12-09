@@ -220,7 +220,10 @@ def test_the_contract_names_each_activation_that_reads_a_shared_stream(stream, d
     assert shared[0].ids == [0, 1, 2, 3]
 
 
-def test_reading_a_shared_stream_in_an_agent_method_is_reported():
+def test_reading_a_shared_stream_in_an_agent_method_is_reported(monkeypatch):
+    # Coverage uses the tracing API that stops batching under a debugger.
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
+
     class Picker(am.Agent):
         def setup(self):
             self.v = 0
