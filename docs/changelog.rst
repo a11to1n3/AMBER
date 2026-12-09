@@ -74,6 +74,14 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Random activation of a rule that updates one field of 100,000 agents runs
   20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 ``shuffle_do``: 1.0 s), and
   sequential activation in 1.2 s instead of 3.7 s (Mesa ``do``: 0.37 s).
+* A Polars expression written to every agent, as in
+  ``agents.set(wealth=pl.when(w > 0.5).then(w * 0.99).otherwise(w + 0.1))``
+  or ``agents.wealth = expr``, is evaluated with one ``with_columns`` over the
+  agent table when the view covers every row in table order and no id is
+  null. Other views still match their ids and join. Rows where the expression
+  gives null keep their value, as before. A run of 20 steps that writes one
+  such expression per step, setup included, takes 9 ms instead of 0.15 s at
+  100,000 agents and 69 ms instead of 1.8 s at 1,000,000 agents.
 
 [0.8.0] - 2026-12-05
 --------------------

@@ -320,7 +320,8 @@ class _BaseView:
 
         Path selection (fast → slow):
 
-        1. Polars expression → filter + join
+        1. Polars expression → ``with_columns`` over the whole table, or
+           filter + join for a view of fewer rows or another order
         2. Full population → single ``with_columns``
         3. Unique subset + numeric column → Numba/NumPy scatter-write
         4. Fallback → ``df.update(on='id')``
@@ -341,11 +342,20 @@ class _BaseView:
         if isinstance(value, pl.Expr):
             df = model._agents_frame()
             _record_expression_reads(model, df, value)
-            sub = df.filter(pl.col("id").is_in(ids.to_list())).select(
-                pl.col("id"), value.alias("__new__")
-            )
-            df = _ensure_columns(df, [name])
-            joined = df.join(sub, on="id", how="left").with_columns(
+            if (
+                _is_full_population(ids, df)
+                and not df["id"].null_count()
+                and "__new__" not in df.columns
+            ):
+                # The view is every row in table order, which the filter
+                # below keeps and the join matches row by row.
+                computed = df.with_columns(value.alias("__new__"))
+            else:
+                sub = df.filter(pl.col("id").is_in(ids.to_list())).select(
+                    pl.col("id"), value.alias("__new__")
+                )
+                computed = _ensure_columns(df, [name]).join(sub, on="id", how="left")
+            joined = _ensure_columns(computed, [name]).with_columns(
                 pl.when(pl.col("__new__").is_not_null())
                 .then(pl.col("__new__"))
                 .otherwise(pl.col(name))
