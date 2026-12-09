@@ -55,14 +55,25 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   final agent table, the instance values and what each agent reads are
   those of the per-write path. A rule that updates one field of 100,000
   agents runs 20 steps in 1.0 s instead of 3.5 s (Mesa 3.5.4: 0.35 s).
-  Calls under ``run(contract=...)``, on a GPU and through ``activate_agents``
-  run as before, and so do calls on models that override ``_queue_write``,
-  on agent classes that define ``__eq__`` or ``__hash__`` or share a column
-  descriptor with one, and on a column while an agent holds a callable under
-  its name. While a call holds a column, ``AgentClass.<column>`` returns the
-  property that stands in for the column descriptor instead of raising
-  ``AttributeError``, and reads of the column do not see in-place edits of an
-  agent frame handed out before the call.
+  Calls under ``run(contract=...)`` and on a GPU run as before, and so do
+  calls on models that override ``_queue_write``, on agent classes that
+  define ``__eq__`` or ``__hash__`` or share a column descriptor with one,
+  and on a column while an agent holds a callable under its name. While a
+  call holds a column, ``AgentClass.<column>`` returns the property that
+  stands in for the column descriptor instead of raising ``AttributeError``,
+  and reads of the column do not see in-place edits of an agent frame handed
+  out before the call.
+* ``activate_agents()`` and ``ambr.activate()`` hold columns as
+  ``agents.<method>()`` does, for each phase they call (``step``, and then
+  ``advance`` in simultaneous mode), unless a contract monitor watches the run.
+  An agent method that calls ``activate_agents()`` ends the hold of the call it
+  runs in first. While the model has no index from agent ids to table rows,
+  as when nothing has read the agent table since it changed, a column is
+  held only if every agent has a pending write of it, because such reads do
+  not use the table. The final agent table is the same as without holding.
+  Random activation of a rule that updates one field of 100,000 agents runs
+  20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 ``shuffle_do``: 1.0 s), and
+  sequential activation in 1.2 s instead of 3.7 s (Mesa ``do``: 0.37 s).
 
 [0.8.0] - 2026-12-05
 --------------------

@@ -1,8 +1,10 @@
 """Python-loop sweeps that hold agent columns in dicts keyed by agent.
 
 A sweep of an agent method that automatic batching leaves to the Python loop
-reads each column through the agent class's ``_Column`` descriptor and queues
-each write in ``model._pending_writes``. For the sweep's duration, ``begin``
+(``agents.<method>()``, ``agents.call(...)``, or a phase of
+``ambr.scheduling.activate`` that no contract monitor watches) reads each
+column through the agent class's ``_Column`` descriptor and queues each write
+in ``model._pending_writes``. For the sweep's duration, ``begin``
 holds the values of the columns that the swept method names in one dict per
 column, keyed by agent, and puts a ``_SweepColumn`` property, whose getter is
 that dict's lookup, on the class in place of each such ``_Column``. A swept
@@ -12,7 +14,10 @@ written value in the dict and on the instance. ``_Sweep.end`` puts the
 stands for.
 
 Each held value is what a read through the ``_Column`` returns when the sweep
-starts: the agent's pending write, or else its cell in the agent table. Code
+starts: the agent's pending write, or else its cell in the agent table. While
+the model has no id-to-row index, which the first read of the table or flush
+after a table change builds, only columns that every agent has a pending
+write of are held: their reads do not use the table. Code
 that reads the pending writes or changes the agent table, the model's agent
 list or an agent class ends the sweep first (``ambr.base.end_active_sweep``),
 and so do writes of ``id``, ``model``, ``__class__`` or ``__dict__``,
@@ -242,7 +247,8 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     ``by_id`` maps ``id(agent)`` to the agent's instance dict and
     ``in_order`` says that the agents hold the table's rows in order, or
     None when an agent has no row, is not the one tracked under its id, or
-    is bound to another model.
+    is bound to another model. ``rows`` is None while the model has no
+    id-to-row index (see below).
     """
     changes = getattr(agents, "changes", None)
     version = state.get("_id_version")
@@ -270,8 +276,11 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     # The rows a read of each agent uses (see ambr._id_index.resolve_position),
     # from the model's id caches. Filling those caches here would change which
     # rows later reads and flushes use after a table edited outside the write
-    # API, so without them the sweep runs as before.
+    # API. Without them, _hold holds only columns that every agent has a
+    # pending write of: a read of such a column returns the write and does
+    # not use the table.
     height = frame.height
+    rows: Any
     if arange == (version, True):
         if len(ids) and (int(id_array.min()) < 0 or int(id_array.max()) >= height):
             return None
@@ -284,10 +293,11 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
         if len(ids) and (int(rows.min()) < 0 or int(rows.max()) >= height):
             return None
     else:
-        return None
-    in_order = len(ids) == height and bool((rows == np.arange(height)).all())
+        rows = None
+    in_order = rows is not None and len(ids) == height and bool((rows == np.arange(height)).all())
     by_id = dict(zip(map(id, agents), dicts))
-    layout = (stamp, set(map(type, agents)), dicts, by_id, ids, rows.tolist(), in_order)
+    layout = (stamp, set(map(type, agents)), dicts, by_id, ids,
+              None if rows is None else rows.tolist(), in_order)
     if changes is not None:
         root_attrs["_ambr_sweep_layout"] = (agents, *layout)
     return layout
@@ -301,9 +311,13 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     ``_MIN_SHARE``-th of the model's agent list, the model runs on the CPU,
     queues writes with ``queue_agent_write``, keeps a ``Population`` whose
     table has a row for each agent in its agent list, and the method names a
-    column of numbers, booleans or strings that ``_plan`` accepts.
+    column of numbers, booleans or strings that ``_plan`` accepts. While the
+    model has no id-to-row index, only columns that every agent has a
+    pending write of are held.
     """
-    state = model.__dict__
+    state = getattr(model, "__dict__", None)
+    if type(state) is not dict:
+        return None
     root = state.get("agents")
     root_attrs = getattr(root, "__dict__", None)
     if root_attrs is None:
@@ -362,7 +376,7 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
 
 def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
           swaps: Dict[type, _Column], classes: set, agents: Any, dicts: List[Any],
-          by_id: Dict[int, Any], ids: List[Any], rows: List[int], in_order: bool,
+          by_id: Dict[int, Any], ids: List[Any], rows: Optional[List[int]], in_order: bool,
           root_attrs: Dict[str, Any], stamp: Any) -> None:
     """Hold column ``name`` for the agents of the ``held`` classes."""
     if len(held) == len(classes):
@@ -373,7 +387,7 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
         members = list(compress(agents, keep))
         member_dicts = list(compress(dicts, keep))
         member_ids = list(compress(ids, keep))
-        member_rows = list(compress(rows, keep))
+        member_rows = None if rows is None else list(compress(rows, keep))
         by_id = dict(zip(map(id, members), member_dicts))
         whole = False
     # A read returns a callable that the instance holds under the name; such
@@ -396,10 +410,19 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
         if cells
     ):
         return
-    cells = frame.get_column(name).to_list()
-    snapshot = cells if whole else [cells[row] for row in member_rows]
     writes = sweep.model.__dict__["_pending_writes"].get(name)
-    if writes:
+    if member_rows is None:
+        # No id-to-row index: each agent must read its pending write.
+        if not writes:
+            return
+        try:
+            snapshot = list(map(writes.__getitem__, member_ids))
+        except (KeyError, TypeError):
+            return
+    else:
+        cells = frame.get_column(name).to_list()
+        snapshot = cells if whole else [cells[row] for row in member_rows]
+    if writes and member_rows is not None:
         if whole:
             snapshot = list(snapshot)
         position = {agent_id: i for i, agent_id in enumerate(member_ids)}

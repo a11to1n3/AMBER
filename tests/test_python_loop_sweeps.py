@@ -827,3 +827,135 @@ def test_contract_runs_are_not_swept(monkeypatch, held, contract):
 
     compare(monkeypatch, run)
     assert held == []
+
+
+# --- activation (ambr.scheduling.activate) ------------------------------------
+
+
+def activating(mode, method="step"):
+    """A model step that activates the agents in ``mode``."""
+    return lambda model: model.activate_agents(mode, method=method)
+
+
+@pytest.mark.parametrize("mode", ["sequential", "random", "simultaneous"])
+@pytest.mark.parametrize("agent_class", [Wealth, Giver], ids=["own", "transfer"])
+def test_activation_matches_the_exact_path(monkeypatch, held, mode, agent_class):
+    compare(monkeypatch, lambda: build(agent_class, step=activating(mode)))
+    assert held == [["wealth"]] * STEPS
+
+
+class Staged(am.Agent):
+    def setup(self):
+        self.wealth = 0.25 + self.id / 40
+        self.share = 0.0
+
+    def step(self):
+        other = self.model.agents.by_id((self.id + 1) % self.model.p.n)
+        self.share = (self.wealth + other.wealth) / 2
+
+    def advance(self):
+        self.wealth = self.share
+        self.model.seen.append(self.wealth)
+
+
+def test_simultaneous_activation_sweeps_each_phase(monkeypatch, held):
+    compare(monkeypatch, lambda: build(Staged, step=activating("simultaneous")))
+    assert held == [["share", "wealth"]] * (2 * STEPS)
+
+
+def test_a_plain_list_of_agents_is_swept(monkeypatch, held):
+    def step(model):
+        am.activate(list(reversed(model.agents)), "random", rng=model.rng)
+
+    compare(monkeypatch, lambda: build(Giver, step=step))
+    assert held == [["wealth"]] * STEPS
+
+
+class Plain(am.Agent):
+    def step(self):
+        self.wealth = self.wealth * 0.99 + 0.01
+
+
+@pytest.mark.parametrize("written", [0, 2], ids=["no-writes", "every-other-agent"])
+def test_a_column_some_agents_read_from_the_table_waits_for_the_row_index(
+    monkeypatch, held, written
+):
+    # The new table has no id-to-row index. A column that some agents read
+    # from the table is held once the first step's reads have built it.
+    def prepare(model):
+        model.agents_df = model.agents_df.with_columns(wealth=pl.col("id") / 40 + 0.25)
+        if written:
+            for agent in model.agents:
+                if agent.id % written:
+                    agent.wealth = 1.0
+
+    compare(monkeypatch, lambda: build(Plain, step=activating("random"), prepare=prepare))
+    assert held == [["wealth"]] * (STEPS - 1)
+
+
+class Nesting(am.Agent):
+    def setup(self):
+        self.wealth = 0.25 + self.id / 40
+        self.age = 0
+
+    def step(self):
+        self.wealth = self.wealth * 0.99 + 0.01
+        if self.id == 40:
+            self.model.activate_agents("random", method="birthday")
+            self.model.seen.append(self.model.agents_df["wealth"].sum())
+
+    def birthday(self):
+        self.age = self.age + 1
+
+
+def test_activation_inside_a_sweep_ends_the_sweep_first(monkeypatch, held):
+    compare(monkeypatch, lambda: build(Nesting))
+    assert held == [["wealth"], ["age"]] * STEPS
+
+
+@pytest.mark.parametrize("mode", ["random", "simultaneous"])
+def test_an_error_mid_activation_puts_the_descriptors_back(monkeypatch, held, mode):
+    class Failing(Wealth):
+        def step(self):
+            super().step()
+            if self.id == 33 and self.model.calls == 2:
+                raise RuntimeError("stop")
+
+    def run():
+        model = make(Failing, step=activating(mode))
+        with pytest.raises(RuntimeError, match="stop"):
+            model.run()
+        assert base._active_sweep is None and not _held_columns
+        assert type(inspect.getattr_static(Wealth, "wealth")) is _Column
+        return model
+
+    compare(monkeypatch, run)
+    assert held == [["wealth"]] * 2
+
+
+@pytest.mark.parametrize("mode", ["sequential", "random", "simultaneous"])
+def test_contract_runs_of_activation_are_not_swept(monkeypatch, held, mode):
+    def run():
+        model = make(Wealth, step=activating(mode))
+        model.run(contract="check")
+        return model
+
+    compare(monkeypatch, run)
+    assert held == []
+
+
+def test_activating_objects_whose_model_has_no_attribute_dict_calls_them():
+    class Host:
+        __slots__ = ()
+
+    class Thing:
+        def __init__(self):
+            self.model = Host()
+            self.calls = 0
+
+        def step(self):
+            self.calls += 1
+
+    things = [Thing() for _ in range(3)]
+    am.activate(things, "random")
+    assert [thing.calls for thing in things] == [1, 1, 1]
