@@ -42,10 +42,10 @@ twice the new ``w``.
 
 Column types on writes:
 
-A write of values, as opposed to a Polars expression, never changes a value
-silently. When every written value converts to the column's type exactly,
-the column keeps its type; otherwise the column changes type instead of
-truncating, rounding or wrapping a value.
+A write never changes a value silently. When every written value converts
+to the column's type exactly, a write of values keeps the column's type;
+otherwise the column changes type instead of truncating, rounding or
+wrapping a value.
 
 * Assigning to a whole column (``agents.col = value``) keeps the column's
   type when the value converts exactly, and otherwise gives the column the
@@ -74,10 +74,14 @@ truncating, rounding or wrapping a value.
 * ``commit`` (the tensor lane) is an exception: it keeps the column's type
   and converts the values, so 2.5 committed to an Int64 column stores 2.
 * A Polars expression gives the column the type Polars finds for the
-  expression's values together with the column's values, without these
-  checks: ``pl.lit(1.0)`` written to an Int64 column gives Float64, while
-  ``1.0`` keeps Int64, and the column's integers beyond 2**53 are then
-  rounded to the nearest Float64.
+  expression's values together with the column's values when that type holds
+  the values that rows keep and the new values exactly: ``pl.lit(1.0)``
+  written to an Int64 column gives Float64, while ``1.0`` keeps Int64. When
+  that type would change a value, for example Float64 for an Int64 column
+  holding integers beyond 2**53, or Int64 for a Datetime column, the column
+  takes the type that a partial write of the new values gives it, and the
+  write raises ``TypeError`` when no type holds both. When the expression
+  gives a value for every row, only the new values must fit.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value it cannot hold exactly, or a

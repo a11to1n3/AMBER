@@ -82,6 +82,18 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   gives null keep their value, as before. A run of 20 steps that writes one
   such expression per step, setup included, takes 9 ms instead of 0.15 s at
   100,000 agents and 69 ms instead of 1.8 s at 1,000,000 agents.
+* A Polars expression written to agents no longer changes values silently.
+  Polars gives the column the supertype of its values and the expression's;
+  when that type would round, truncate or reinterpret a value that a row
+  keeps or a new value, the column takes the type that a write of the same
+  values through a view gives it, and the write raises ``TypeError`` when no
+  type holds both. Before,
+  ``agents.set(x=pl.when(pl.col("id") == 0).then(1.5))`` turned an Int64
+  column holding 2**53 + 1 into Float64 and stored 2**53; it now raises
+  ``TypeError``, and with ``then(1.0)`` the column stays Int64. A Datetime
+  and a number written to one column raise ``TypeError`` instead of turning
+  the datetimes into numbers. Writes whose values Polars' type holds exactly
+  give the same column as before.
 
 [0.8.0] - 2026-12-05
 --------------------

@@ -35,7 +35,7 @@ from .model import Model
 from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
-from ._dtypes import array_exact, exact_cast, kept_type, numpy_dtype, partial_write_dtype
+from ._dtypes import array_exact, exact_cast, expression_write_dtype, kept_type, numpy_dtype, partial_write_dtype
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -355,12 +355,25 @@ class _BaseView:
                     pl.col("id"), value.alias("__new__")
                 )
                 computed = _ensure_columns(df, [name]).join(sub, on="id", how="left")
-            joined = _ensure_columns(computed, [name]).with_columns(
+            computed = _ensure_columns(computed, [name])
+            joined = computed.with_columns(
                 pl.when(pl.col("__new__").is_not_null())
                 .then(pl.col("__new__"))
                 .otherwise(pl.col(name))
                 .alias(name)
             ).drop("__new__")
+            # Polars gives the column the supertype of its values and the
+            # expression's. When that type would change a kept or a new
+            # value, the column takes the type a partial write of the new
+            # values gives it, or the write raises TypeError.
+            new = computed["__new__"]
+            dtype = expression_write_dtype(computed[name], new, joined.schema[name], name)
+            if dtype is not None:
+                joined = computed.with_columns(
+                    new.cast(dtype, strict=False)
+                    .zip_with(new.is_not_null(), computed[name].cast(dtype, strict=False))
+                    .alias(name)
+                ).drop("__new__")
             model._set_frame(joined, written_columns=[name], target_ids=ids)
             return
 

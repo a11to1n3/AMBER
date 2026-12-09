@@ -7,8 +7,10 @@ gives the column the values' type, and a partial write (a view, ``at[...]``,
 type that holds the existing and the new values exactly. When no such type
 exists between Boolean, integer, float, datetime and duration types, a
 partial write raises :class:`TypeError` rather than truncating, rounding,
-wrapping or reinterpreting a value. Writes involving other types (strings,
-lists, structs, objects) keep the type Polars chooses.
+wrapping or reinterpreting a value. A Polars expression keeps the type Polars
+gives the column when that type holds the kept and the new values exactly,
+and otherwise follows the partial-write rule. Writes involving other types
+(strings, lists, structs, objects) keep the type Polars chooses.
 
 Exact conversions are between Boolean, integer and float types, and between
 datetimes or durations of different units with the same time zone.
@@ -204,3 +206,31 @@ def partial_write_dtype(column: Optional[pl.Series], values: pl.Series, name: st
         f"column, or cast it first, for example model.agents_df = "
         f"model.agents_df.with_columns(pl.col({name!r}).cast(...))."
     )
+
+
+def expression_write_dtype(column: pl.Series, new: pl.Series, chosen: Any, name: str) -> Any:
+    """The dtype for a column after a Polars expression write, or None to keep ``chosen``.
+
+    ``column`` is the column before the write, ``new`` the expression's values
+    on the same rows (null where the row keeps its value), and ``chosen`` the
+    type Polars gives the result. That type is kept when it holds the kept
+    and the new values exactly, or when the column or the expression is not a
+    Boolean, integer, float, datetime or duration type. Otherwise the column
+    takes the type of a partial write of the new values (see
+    :func:`partial_write_dtype`), which raises :class:`TypeError` when no
+    type holds both, or the new values' type when no row keeps a value.
+    """
+    if (column.dtype == chosen and new.dtype == chosen) or not (
+        _checked(column.dtype) and _checked(new.dtype)
+    ):
+        return None
+    written = new.is_not_null()
+    kept = column.filter(~written).drop_nulls()
+    values = new.filter(written)
+    if _checked(chosen) and exact_cast(values, chosen) is not None and (
+        not kept.len() or exact_cast(kept, chosen) is not None
+    ):
+        return None
+    # With no kept value, the write replaces the column, as a whole-column
+    # write of values does.
+    return partial_write_dtype(kept if kept.len() else None, values, name)
