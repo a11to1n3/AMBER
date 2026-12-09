@@ -15,13 +15,23 @@
   (tables of up to 1,000,000 rows). A frame handed out through
   `model.agents_df`, `agents.frame` or the results of `run()` can be edited
   in place, so reads of it go to the frame itself until the model replaces
-  it. A read takes about 0.71 µs (1.3 µs before) and a write about 0.59 µs
-  (1.0 µs before).
+  it.
 - `Model.random`, `Model.nprandom` and `Model.rng` are properties that tell
   the contract monitor when an activation reads a shared stream. `Model` no
   longer overrides `__getattribute__`, so reading any other model attribute
   costs about 7 ns instead of 89 ns. The streams keep their values under the
   same keys in `model.__dict__`.
+- Each column of the agent table is a data descriptor on the agent class, and
+  `Agent` no longer overrides `__getattribute__`. Looking up a method on an
+  agent costs about 31 ns instead of 274 ns and `agent.model` about 7 ns
+  instead of 101 ns. A column read takes about 0.41 µs and a write about
+  0.40 µs (1.3 µs and 1.0 µs before). A rule that updates one field of
+  100,000 agents in the Python loop runs 20 steps in 3.8 s instead of 6.2 s.
+  A plain class value with a column's name, such as `energy = 10`, is still
+  what `AgentClass.energy` returns and what agents read until the agent table
+  has a column of that name; `vars(AgentClass)` lists one descriptor per
+  column. `super().energy` in a subclass method reads the column, as
+  `self.energy` does; before, it returned the base class's value.
 
 ## v0.8.0 - 2026-12-05
 

@@ -29,6 +29,7 @@ import numpy as np
 import polars as pl
 
 from ._deprecation import warn_deprecated
+from .base import instance_dict
 from .gpu import get_array_module, make_device_rng, require_gpu, synchronize, to_device, to_host
 
 if TYPE_CHECKING:
@@ -322,7 +323,7 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
         for position in selected:
             aid = ids[position]
             if aid in bindings and aid not in pending:
-                attrs = object.__getattribute__(bindings[aid], "__dict__")
+                attrs = instance_dict(bindings[aid])
                 added = added or name not in attrs
                 attrs[name] = values[position]
         if added:

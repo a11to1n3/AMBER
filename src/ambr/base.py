@@ -108,3 +108,17 @@ class BaseAgent:
         self.model = model
         self.id = agent_id
         self.p = model.p if model is not None else AttrDict({})
+
+
+_AGENT_DICT = BaseAgent.__dict__["__dict__"]
+# The attribute dict of an agent, read and replaced without running the
+# ``__dict__`` property of ``ambr.Agent`` (which first syncs pending GPU writes).
+instance_dict = _AGENT_DICT.__get__
+set_instance_dict = _AGENT_DICT.__set__
+
+
+def raw_dict(obj: Any) -> Dict[str, Any]:
+    """``object.__getattribute__(obj, "__dict__")`` that skips an agent's ``__dict__`` property."""
+    if isinstance(obj, BaseAgent):
+        return instance_dict(obj)
+    return object.__getattribute__(obj, "__dict__")

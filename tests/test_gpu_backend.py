@@ -736,3 +736,20 @@ def test_vectorized_models_run_gpu_same_api(name):
     ).gpu().run()
     assert res.agents.height == 40
     assert res.info.get("device") == "gpu"
+
+
+def test_vars_of_an_agent_held_across_a_batch_shows_the_batched_values(gpu_exports):
+    seen = []
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(96, agent_class=_Person)
+            self.watched = self.agents.by_id(0)
+
+        def step(self):
+            self.agents.step()
+            seen.append(vars(self.watched)["age"])
+
+    result = Model({"steps": 3}).gpu().run()
+    assert result.info["auto_batch"]["batches"] == 3
+    assert seen == [1, 2, 3]

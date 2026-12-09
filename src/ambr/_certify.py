@@ -25,7 +25,7 @@ from ._auto_batch import (
     _tracked_sweep_method,
     _tracked_sweep_rows,
 )
-from .agent import _AGENT_PROTECTED_ATTRS
+from .agent import _AGENT_PROTECTED_ATTRS, class_attribute
 from ._keyed_rng import DRAW_ALGORITHM, keyed_uniform
 from .model import Model
 from .sequences import _SCATTER_SEAMS
@@ -196,7 +196,7 @@ def verify_sweep(agents, method_name):
                           frozenset({(column, target, operator)})), None
 
     fields = _plan_fields(plan)
-    if (any(getattr_static(cls, field, _MISSING) is not _MISSING for field in fields)
+    if (any(class_attribute(cls, field, _MISSING) is not _MISSING for field in fields)
             or any(callable(attrs.get(field)) for attrs in bindings for field in fields)):
         return None, "An agent field overrides a tracked column."
     selected = ids

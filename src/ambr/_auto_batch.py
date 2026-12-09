@@ -16,7 +16,8 @@ import numpy as np
 import polars as pl
 
 from ._keyed_rng import keyed_uniform
-from .agent import Agent, _AGENT_PROTECTED_ATTRS, instance_changes
+from .agent import Agent, _AGENT_PROTECTED_ATTRS, class_attribute, ensure_columns, instance_changes
+from .base import instance_dict
 from .execution import reconcile_host_frame
 from .model import Model, _ColumnWrites
 from .population import Population
@@ -771,7 +772,7 @@ def _checked_condition_mask(condition: _Condition, frame, pending, ids):
 
 
 def _draw_context(model_type, cls, state, frame, bindings, agents=None):
-    if (getattr_static(cls, "draw", None) is not _AGENT_DRAW
+    if (class_attribute(cls, "draw", None) is not _AGENT_DRAW
             or any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model"))
             or _agents_hold(agents, bindings, "draw")
             or "draw" in frame.columns
@@ -910,7 +911,7 @@ def _checked_sweep_method(agents, method_name):
         return None, _AGENT_METACLASS
     if cls.__getattribute__ is not _AGENT_GET or cls.__setattr__ is not _AGENT_SET:
         return None, _AGENT_ACCESS
-    method = getattr_static(cls, method_name, None)
+    method = class_attribute(cls, method_name, None)
     if type(method) is not FunctionType:
         if method is None and getattr_static(cls, "__getattr__", None) is not Agent.__getattr__:
             return None, _DYNAMIC_METHOD
@@ -1027,7 +1028,7 @@ def _checked_sweep_rows(agents, method_name, state, cls):
     for agent in agents._agent_objects:
         if type(agent) is not cls:
             return None, _MIXED
-        attrs = object.__getattribute__(agent, "__dict__")
+        attrs = instance_dict(agent)
         if type(attrs) is not dict:
             return None, _AGENT_ACCESS
         aid = attrs.get("id")
@@ -1233,8 +1234,10 @@ def _batch(agents, method_name):
             push.field for push in push_plan if push.field is not None
         }
     for field in fields:
-        if getattr_static(cls, field, _MISSING) is not _MISSING:
+        if class_attribute(cls, field, _MISSING) is not _MISSING:
             return 0, _field_on_class(field)
+    # The batch writes these fields on the instances: read them through the table.
+    ensure_columns(cls, fields)
     if execution.exposed_frame is not None:
         reconcile_host_frame(agents.model, execution)
     rows, reason = _checked_sweep_rows(agents, method_name, state, cls)
@@ -1344,7 +1347,7 @@ def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
         agent, calls = _sweep_head(agents)
         if agent is None:
             return
-        model = object.__getattribute__(agent, "__dict__").get("model")
+        model = instance_dict(agent).get("model")
         state = object.__getattribute__(model, "__dict__")
         fallbacks = state.get("_auto_batch_fallbacks")
         contract = state.get("_contract")
@@ -1352,10 +1355,10 @@ def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
                 or state.get("_execution") is None or getattr(contract, "_in_replay", False)):
             return
         cls = type(agent)
-        method = getattr_static(cls, method_name, None)
+        method = class_attribute(cls, method_name, None)
         if method is None:
             # A method from the instance or from __getattr__ still runs in the loop.
-            method = object.__getattribute__(agent, "__dict__").get(method_name)
+            method = instance_dict(agent).get(method_name)
             if not callable(method):
                 method = None
             if method is None and reason is _DYNAMIC_METHOD:

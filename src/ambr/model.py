@@ -41,7 +41,7 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseModel
+from .base import AttrDict, BaseModel, raw_dict
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
@@ -69,7 +69,7 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import note_instance_change
+from .agent import ensure_columns, note_instance_change, queue_agent_write
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -657,15 +657,7 @@ class Model(BaseModel):
         if written_columns is not None and self._contract.active:
             self._contract.record_commit(written_columns, target_ids)
 
-    def _queue_write(self, column: str, agent_id: Any, value: Any) -> None:
-        state = object.__getattribute__(self, "__dict__")
-        state["_pending_writes"].setdefault(column, {})[agent_id] = value
-        # Contract: count ordinary writes per (column, id) within a step so a
-        # second write to an already-written cell (which the buffer would
-        # silently clobber) is detectable as a partial-map conflict.
-        contract = state["_contract"]
-        if contract.active:
-            contract.record_buffered_write(column, agent_id)
+    _queue_write = queue_agent_write
 
     def _bump_id_version(self) -> None:
         """Invalidate id→row caches after the agent id set changes."""
@@ -1475,7 +1467,7 @@ class Model(BaseModel):
     @staticmethod
     def _replay_owner_id(owners: Tuple[Any, ...], index: int) -> Any:
         try:
-            return object.__getattribute__(owners[index], "__dict__").get("id")
+            return raw_dict(owners[index]).get("id")
         except Exception:
             return index
 
@@ -1569,7 +1561,7 @@ class Model(BaseModel):
             found = 0
             slots_cache: Dict[int, Tuple[Tuple[str, Any], ...]] = {}
             for index, owner in enumerate((self, *owners), start=-1):
-                attrs = object.__getattribute__(owner, "__dict__")
+                attrs = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else Model._is_replay_agent_attr
                 for name, value in attrs.items():
                     if owned(name):
@@ -2038,7 +2030,7 @@ class Model(BaseModel):
         kind = type(member)
         items: List[Tuple[Tuple[str, str], Any]] = []
         try:
-            attrs = object.__getattribute__(member, "__dict__")
+            attrs = raw_dict(member)
         except AttributeError:
             attrs = None
         if attrs is not None:
@@ -2083,12 +2075,12 @@ class Model(BaseModel):
                     del wanted[key]
                 continue
             if place == "dict":
-                dict.__delitem__(object.__getattribute__(member, "__dict__"), name)
+                dict.__delitem__(raw_dict(member), name)
             else:
                 dict(Model._replay_member_slots(kind))[name].__delete__(member)
         for (place, name), value in wanted.items():
             if place == "dict":
-                dict.__setitem__(object.__getattribute__(member, "__dict__"), name, value)
+                dict.__setitem__(raw_dict(member), name, value)
             else:
                 dict(Model._replay_member_slots(kind))[name].__set__(member, value)
 
@@ -2168,7 +2160,7 @@ class Model(BaseModel):
         NumPy's own, found under its name in its NumPy module, are supported.
         """
         try:
-            attrs = object.__getattribute__(value, "__dict__")
+            attrs = raw_dict(value)
         except AttributeError:
             attrs = None  # a ufunc before NumPy 2 has no attribute dict
         if attrs is not None and type(attrs) is not dict:
@@ -2238,7 +2230,7 @@ class Model(BaseModel):
         """
         kind = type(value)
         if kind is types.SimpleNamespace:
-            return object.__getattribute__(value, "__dict__"), ()
+            return raw_dict(value), ()
         if type(kind) not in _REPLAY_PLAIN_METACLASSES:
             return None
         mro = kind.__mro__
@@ -2544,7 +2536,7 @@ class Model(BaseModel):
                 ]))
             elif kind in dict_types:
                 if kind is AttrDict or kind is Counter or kind is OrderedDict:
-                    if object.__getattribute__(value, "__dict__"):
+                    if raw_dict(value):
                         raise _ReplayUnsupported(f"a {kind.__name__} with instance attributes")
                 nodes[oid] = ("dict", value, ((), None))
                 pairs = []
@@ -2620,7 +2612,7 @@ class Model(BaseModel):
                 nodes[oid] = ("wrapper", value, ())
                 nodes[oid] = ("wrapper", value, (
                     capture(value.__func__, opaque),
-                    capture(object.__getattribute__(value, "__dict__"), opaque),
+                    capture(raw_dict(value), opaque),
                 ))
             elif kind is property:
                 nodes[oid] = ("wrapper", value, ())
@@ -2756,7 +2748,7 @@ class Model(BaseModel):
 
         try:
             for index, owner in enumerate((self, *owners), start=-1):
-                attrs = object.__getattribute__(owner, "__dict__")
+                attrs = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else Model._is_replay_agent_attr
                 for name, value in list(attrs.items()):
                     if owned(name):
@@ -2975,7 +2967,7 @@ class Model(BaseModel):
             }
             targets = (self, *owners)
             for index, owner in enumerate(targets, start=-1):
-                live = object.__getattribute__(owner, "__dict__")
+                live = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else self._is_replay_agent_attr
                 for name in [
                     name for name in live
@@ -2993,7 +2985,7 @@ class Model(BaseModel):
                 if where == "slot":
                     dict(self._replay_slots(type(owner), slots_cache))[name].__set__(owner, value)
                 else:
-                    object.__getattribute__(owner, "__dict__")[name] = value
+                    raw_dict(owner)[name] = value
         except Exception:
             fail(None)
             return False
@@ -3375,7 +3367,7 @@ class Model(BaseModel):
         for agent in self._agent_objects():
             attrs: Dict[str, Any] = {}
             contents: List[Tuple[Any, Any]] = []
-            for key, value in object.__getattribute__(agent, "__dict__").items():
+            for key, value in raw_dict(agent).items():
                 if key == "_ambr_container_cells":
                     attrs[key] = value.copy()
                     continue
@@ -3403,7 +3395,7 @@ class Model(BaseModel):
         ok = True
         note_instance_change()
         for agent, attrs, contents in saved:
-            live = object.__getattribute__(agent, "__dict__")
+            live = raw_dict(agent)
             live.clear()
             live.update(attrs)
             ok = self._write_back_contents(contents) and ok
@@ -3442,7 +3434,7 @@ class Model(BaseModel):
             row = rows.get(agent.id)
             if row is None:
                 continue
-            attrs = object.__getattribute__(agent, "__dict__")
+            attrs = raw_dict(agent)
             attrs.pop("_ambr_container_cells", None)
             for key in list(attrs):
                 if key in ("model", "id", "p") or str(key).startswith("_"):
@@ -4087,6 +4079,8 @@ class Model(BaseModel):
                         self._pending_writes.pop(column)
             self._bump_id_version()
             ensure_memory_columns(self)
+            # Read every column the new agents have through the agent table.
+            ensure_columns(agent_class, self.population.data.columns)
             refresh_tracked_device_columns(self)
             return self.agents
 
