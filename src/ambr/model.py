@@ -417,16 +417,41 @@ class Model(BaseModel):
         from .sequences import AgentList
         self.agents = AgentList(self, [])
 
-    def __getattribute__(self, name: str) -> Any:
-        if name in ("random", "rng", "nprandom"):
-            monitor = object.__getattribute__(self, "__dict__").get("_contract")
-            if monitor is not None and monitor._current_activation is not None:
-                if monitor._in_replay:
-                    monitor._replay_used_shared_rng = True
-                elif monitor.active:
-                    monitor._used_shared_rng = True
-                    monitor._shared_rng_activations.add(monitor._current_activation)
-        return super().__getattribute__(name)
+    def _note_shared_rng(self) -> None:
+        """Tell the contract monitor that an activation read a shared stream."""
+        monitor = self.__dict__.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            if monitor._in_replay:
+                monitor._replay_used_shared_rng = True
+            elif monitor.active:
+                monitor._used_shared_rng = True
+                monitor._shared_rng_activations.add(monitor._current_activation)
+
+    # The shared streams keep their values under the same instance keys, so
+    # code that reads ``model.__dict__["random"]`` is unchanged.
+    @property
+    def random(self):
+        self._note_shared_rng()
+        try:
+            return self.__dict__["random"]
+        except KeyError:
+            raise AttributeError("random") from None
+
+    @random.setter
+    def random(self, value) -> None:
+        self.__dict__["random"] = value
+
+    @property
+    def nprandom(self):
+        self._note_shared_rng()
+        try:
+            return self.__dict__["nprandom"]
+        except KeyError:
+            raise AttributeError("nprandom") from None
+
+    @nprandom.setter
+    def nprandom(self, value) -> None:
+        self.__dict__["nprandom"] = value
 
     def cpu(self, mode: Optional[str] = None) -> "Model":
         """Place the next :meth:`run` on CPU. Returns ``self`` for chaining.
@@ -547,6 +572,7 @@ class Model(BaseModel):
     @property
     def rng(self):
         """Step RNG — device RNG during ``gpu()`` runs, NumPy otherwise."""
+        self._note_shared_rng()
         return active_rng(self)
 
     @rng.setter
@@ -621,11 +647,12 @@ class Model(BaseModel):
             self._contract.record_commit(written_columns, target_ids)
 
     def _queue_write(self, column: str, agent_id: Any, value: Any) -> None:
-        self._pending_writes.setdefault(column, {})[agent_id] = value
+        state = object.__getattribute__(self, "__dict__")
+        state["_pending_writes"].setdefault(column, {})[agent_id] = value
         # Contract: count ordinary writes per (column, id) within a step so a
         # second write to an already-written cell (which the buffer would
         # silently clobber) is detectable as a partial-map conflict.
-        contract = self._contract
+        contract = state["_contract"]
         if contract.active:
             contract.record_buffered_write(column, agent_id)
 
@@ -1681,6 +1708,7 @@ class Model(BaseModel):
         "_activation",
         "_activation_override_order",
         "_agent_vars",
+        "_ambr_read_cache",
         "_auto_batch_enabled",
         "_auto_batch_fallbacks",
         "_auto_batched_agent_calls",

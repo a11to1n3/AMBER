@@ -79,6 +79,49 @@ def _read_container_cell(attrs, name, column, position, value):
     return value
 
 
+def _plain_getattr(obj: Any, name: str) -> Any:
+    """``getattr(obj, name, None)`` that skips a Python-level ``__getattribute__``."""
+    try:
+        return object.__getattribute__(obj, name)
+    except AttributeError:
+        return getattr(obj, name, None)
+
+
+class _FrameReadCache:
+    """Column names, height and, after repeated reads, Python column lists of one frame.
+
+    Polars frames are immutable and the model replaces the frame object on every
+    write, so the cache is valid while ``frame`` is the model's current frame.
+    A column becomes a Python list after ``LIST_AFTER`` reads of the frame, so a
+    frame replaced after every few reads is never converted. Frames with more
+    than ``LIST_MAX_ROWS`` rows are read cell by cell, which keeps the memory a
+    list costs (about 32 bytes per float value) bounded.
+    """
+
+    __slots__ = ("frame", "columns", "height", "lists", "reads")
+    LIST_AFTER = 64
+    LIST_MAX_ROWS = 1_000_000
+
+    def __init__(self, frame: pl.DataFrame) -> None:
+        self.frame = frame
+        self.columns = frozenset(frame.columns)
+        self.height = frame.height
+        self.lists: dict = {}
+        self.reads = 0
+
+    def item(self, position: int, name: str) -> Any:
+        values = self.lists.get(name)
+        if values is not None:
+            return values[position]
+        self.reads += 1
+        if self.reads >= self.LIST_AFTER and self.height <= self.LIST_MAX_ROWS:
+            column = self.frame.get_column(name)
+            if not column.dtype.is_nested():
+                values = self.lists[name] = column.to_list()
+                return values[position]
+        return self.frame.item(position, name)
+
+
 class Agent(BaseAgent):
     """Base class for all agents in the simulation.
 
@@ -144,16 +187,25 @@ class Agent(BaseAgent):
                 if execution is not None and execution.tracked_agents and name in execution.dirty_columns:
                     sync_device_column_to_frame(model, name)
                 frame = model_attrs["population"].data
-                columns = frame.columns
-                if frame.is_empty() or "id" not in columns:
+                cache = model_attrs.get("_ambr_read_cache")
+                if cache is None or cache.frame is not frame:
+                    cache = _FrameReadCache(frame)
+                    model_attrs["_ambr_read_cache"] = cache
+                columns = cache.columns
+                if not cache.height or "id" not in columns:
                     return object.__getattribute__(self, name)
                 if name not in columns:
                     if name in attrs:
                         raise AttributeError(f"Tracked column {name!r} does not exist")
                     return object.__getattribute__(self, name)
                 try:
-                    position = resolve_position(model, frame, agent_id)
-                    value = frame.item(position, name)
+                    if model_attrs.get("_ids_arange_cache") == (model_attrs["_id_version"], True):
+                        position = int(agent_id)
+                        if not 0 <= position < cache.height:
+                            raise KeyError(agent_id)
+                    else:
+                        position = resolve_position(model, frame, agent_id)
+                    value = cache.item(position, name)
                 except (KeyError, IndexError):
                     return object.__getattribute__(self, name)
                 # Polars materializes nested cells as new objects. Keep mutable
@@ -203,15 +255,24 @@ class Agent(BaseAgent):
         cells = attrs.get("_ambr_container_cells")
         if cells is not None:
             cells.pop(name, None)
-        model = getattr(self, "model", None)
-        queue_write = getattr(model, "_queue_write", None)
+        cls = type(self)
+        # Instance values unless the class overrides ``model`` or ``id``,
+        # for example with a property.
+        if "model" in attrs and getattr(cls, "model", None) is None:
+            model = attrs["model"]
+        else:
+            model = getattr(self, "model", None)
+        queue_write = _plain_getattr(model, "_queue_write")
         if queue_write is not None:
-            agent_id = self.id
+            if "id" in attrs and getattr(cls, "id", None) is None:
+                agent_id = attrs["id"]
+            else:
+                agent_id = self.id
             # One host value for the queue and the monitor, so the race check
             # sees the written value of a device scalar, not an opaque array.
             written = host_value(value)
             queue_write(name, agent_id, written)
-            monitor = getattr(model, "_contract", None)
+            monitor = _plain_getattr(model, "_contract")
             if monitor is not None and monitor.active:
                 monitor.record_activation_write(name, agent_id, written)
 

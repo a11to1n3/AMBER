@@ -624,8 +624,8 @@ class _BaseView:
         Returns a single id when ``n == 1``, otherwise a list of ids.
         Uses ``model.rng`` when available.
         """
-        ids = self._ids_series().to_list()
-        if not ids:
+        series = self._ids_series()
+        if not len(series):
             raise ValueError("cannot sample from an empty agent view")
         n = int(n)
         if n < 1:
@@ -635,7 +635,12 @@ class _BaseView:
         if rng is None:
             rng = np.random.default_rng()
         if n == 1 and not replace:
-            return int(rng.choice(ids))
+            if type(rng) is np.random.Generator:
+                # Same draw and stream position as rng.choice(ids), without
+                # building the list of ids on every call.
+                return int(series[int(rng.integers(0, len(series)))])
+            return int(rng.choice(series.to_list()))
+        ids = series.to_list()
         if not replace and n > len(ids):
             raise ValueError(
                 f"cannot sample {n} unique agents from a view of size {len(ids)}"

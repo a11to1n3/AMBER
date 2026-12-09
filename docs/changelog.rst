@@ -9,6 +9,24 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``agents.random()`` draws an index into the kept agent ids instead of
+  converting every id to a Python list on each call. With a NumPy generator
+  it returns the same ids as before and leaves the generator in the same
+  state. A call takes about 2.6 µs at 10,000 agents (313 µs before), so a
+  model in which each agent picks a random partner no longer slows down with
+  the square of the population: 10,000 agents for 20 steps run in 1.1 s
+  instead of 45 s.
+* Agent attribute reads in the Python loop keep the agent table's column
+  names and height until the table changes. After 64 reads of the same
+  table, a column that holds no lists, arrays or structs is read from a
+  Python list (tables of up to 1,000,000 rows). A read takes about 0.71 µs
+  (1.3 µs before) and a write about 0.59 µs (1.0 µs before).
+* ``Model.random``, ``Model.nprandom`` and ``Model.rng`` are properties that
+  tell the contract monitor when an activation reads a shared stream.
+  ``Model`` no longer overrides ``__getattribute__``, so reading any other
+  model attribute costs about 7 ns instead of 89 ns. The streams keep their
+  values under the same keys in ``model.__dict__``.
+
 [0.8.0] - 2026-12-05
 --------------------
 
