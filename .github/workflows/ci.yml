@@ -147,7 +147,10 @@ jobs:
         pip install pytest pytest-cov pytest-mock
     - name: Smoke tests
       run: |
-        pytest tests/test_import_smoke.py tests/test_run_provenance.py tests/test_model.py -q --tb=short
+        pytest tests/test_import_smoke.py tests/test_run_provenance.py tests/test_model.py \
+          tests/test_environments.py tests/test_environments_vectorized.py \
+          tests/test_environments_coverage.py tests/test_environment_columns.py \
+          tests/test_grid_schelling_helpers.py -q --tb=short
 
   deps-latest:
     name: Latest dependencies
