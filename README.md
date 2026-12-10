@@ -74,7 +74,8 @@ executes:
 ## Features
 
 - **Automatic batching** of supported agent rules on CPU and GPU, such as
-  own-field integer updates under a condition and bounded random walks
+  own-field updates with `if`/`elif`/`else` over integer, float and Boolean
+  fields, and bounded random walks, with the Python loop's results
   ([which rules](https://ambr.readthedocs.io/en/latest/going_faster.html)).
 - **Column operations** when you want them: `agents.where(...)`,
   `agents.at[ids].scatter_add(...)` and a `step_vectorized()` hook.

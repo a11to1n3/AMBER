@@ -25,6 +25,9 @@ from typing import Any, Iterable, List, Optional
 
 import numpy as np
 
+from . import _sweep
+from .base import end_active_sweep
+
 ACTIVATION_MODES = ("sequential", "random", "simultaneous")
 
 
@@ -78,6 +81,9 @@ def activate(
         rng: NumPy Generator for ``random`` mode; defaults to ``model.rng``.
     """
     mode = normalize_activation(mode)
+    # A sweep running around this call (an agent method that activates
+    # agents) puts its values back first, as for a nested agents.<method>().
+    end_active_sweep()
     if mode == "sequential":
         from ._auto_batch import try_batch
 
@@ -131,6 +137,12 @@ def activate(
             mon.begin_sweep(
                 agents, method, single_phase=mode != "simultaneous", entry_rng=entry_rng
             )
+    elif mon is None or not mon._in_replay:
+        # No contract monitor watches the calls: run each phase as one sweep.
+        _call_each(model, ordered, method)
+        if mode == "simultaneous":
+            _call_each(model, ordered, "advance")
+        return
 
     def call(agent: Any, name: str) -> None:
         aid = getattr(agent, "id", None)
@@ -170,6 +182,23 @@ def activate(
     with watch_rng:
         for agent in ordered:
             call(agent, method)
+
+
+def _call_each(model: Any, ordered: List[Any], name: str) -> None:
+    """Call ``name`` on each agent that has it, as one sweep (``ambr._sweep``).
+
+    While the calls run, the columns the method names are held in dicts keyed
+    by agent when ``_sweep.begin`` accepts the model and the agents.
+    """
+    sweep = _sweep.begin(model, name, len(ordered))
+    try:
+        for agent in ordered:
+            fn = getattr(agent, name, None)
+            if callable(fn):
+                fn()
+    finally:
+        if sweep is not None:
+            sweep.end()
 
 
 def shuffled_ids(agents: Any, rng: Any = None) -> np.ndarray:

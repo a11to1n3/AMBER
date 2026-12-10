@@ -1,0 +1,1390 @@
+{
+ "started_utc": "2026-12-10T08:11:41.883700+00:00",
+ "environment": {
+  "ambr": "0.8.0",
+  "ambr_path": "src/ambr",
+  "revision": "b6bbf5b673be5de3309d2816a684adbe89778def",
+  "python": "3.13.14",
+  "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M2 Pro",
+  "numpy": "2.5.5",
+  "polars": "2.2.0",
+  "mesa": "3.5.4",
+  "thread_limits": {
+   "POLARS_MAX_THREADS": "4",
+   "OMP_NUM_THREADS": "1",
+   "OPENBLAS_NUM_THREADS": "1"
+  }
+ },
+ "protocol": {
+  "steps": 50,
+  "seed": 42,
+  "warmups": 2,
+  "runs": 5,
+  "budget_seconds": 600.0,
+  "agents": [
+   1000,
+   10000,
+   100000,
+   1000000
+  ],
+  "timing_scope": "model construction, agent creation, steps and the read of every agent's final wealth into a NumPy array"
+ },
+ "cells": [
+  {
+   "workload": "decay",
+   "lane": "amber",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.01901745900977403
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.006932042015250772
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.006804124976042658
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.0068714580265805125
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.007340250012930483
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.00729320797836408
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.007321209006477147
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 50,
+    "agent_calls": 50000,
+    "fallbacks": []
+   },
+   "median_s": 0.00729320797836408,
+   "minimum_s": 0.006804124976042658,
+   "maximum_s": 0.007340250012930483,
+   "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber-loop",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.025209958956111223
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.025149083987344056
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.024713125021662563
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.02493337501073256
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.02521870902273804
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.025522332987748086
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.025426624983083457
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 0.02521870902273804,
+   "minimum_s": 0.024713125021662563,
+   "maximum_s": 0.025522332987748086,
+   "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
+  },
+  {
+   "workload": "decay",
+   "lane": "mesa",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.007224083004985005
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.006964458036236465
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.007004374987445772
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.006956917000934482
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.007154666003771126
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.0071620409726165235
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.0071186250424943864
+    }
+   ],
+   "median_s": 0.0071186250424943864,
+   "minimum_s": 0.006956917000934482,
+   "maximum_s": 0.0071620409726165235,
+   "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.023335250036325306
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.02288758399663493
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.022646915982477367
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.02544337505241856
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.02540195797337219
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.026636208000127226
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.025488083017989993
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 50,
+    "agent_calls": 500000,
+    "fallbacks": []
+   },
+   "median_s": 0.02544337505241856,
+   "minimum_s": 0.022646915982477367,
+   "maximum_s": 0.026636208000127226,
+   "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber-loop",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.2159057919634506
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.21673145901877433
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.21712433401262388
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.3038045840221457
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.2805241249734536
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.2810079589835368
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.2786717080161907
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 0.2805241249734536,
+   "minimum_s": 0.21712433401262388,
+   "maximum_s": 0.3038045840221457,
+   "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
+  },
+  {
+   "workload": "decay",
+   "lane": "mesa",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.06713462504558265
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.0677809999906458
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.06758791697211564
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.07237554201856256
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.06777504197089002
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.06734862498706207
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.06755579198943451
+    }
+   ],
+   "median_s": 0.06758791697211564,
+   "minimum_s": 0.06734862498706207,
+   "maximum_s": 0.07237554201856256,
+   "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.21647079096874222
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.21356574998935685
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.2137422920204699
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.21181016694754362
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.21618520800257102
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.21050704101799056
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.20940900000277907
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 50,
+    "agent_calls": 5000000,
+    "fallbacks": []
+   },
+   "median_s": 0.21181016694754362,
+   "minimum_s": 0.20940900000277907,
+   "maximum_s": 0.21618520800257102,
+   "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber-loop",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 2.799736083019525
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 2.8337655420182273
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 2.814353417023085
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 2.7729841669788584
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 2.7886197500047274
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 2.899530249997042
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 3.0084816670278087
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 2.814353417023085,
+   "minimum_s": 2.7729841669788584,
+   "maximum_s": 3.0084816670278087,
+   "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
+  },
+  {
+   "workload": "decay",
+   "lane": "mesa",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.6892274579731748
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.6985911660012789
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.7026888750260696
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.6963292500004172
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.7262504999525845
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.7144006249727681
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.7060324579942971
+    }
+   ],
+   "median_s": 0.7060324579942971,
+   "minimum_s": 0.6963292500004172,
+   "maximum_s": 0.7262504999525845,
+   "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 2.2388635000097565
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 2.1411059999954887
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 2.121251625008881
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 2.1121037080301903
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 2.1303710840293206
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 2.1605703340028413
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 2.147285917017143
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 50,
+    "agent_calls": 50000000,
+    "fallbacks": []
+   },
+   "median_s": 2.1303710840293206,
+   "minimum_s": 2.1121037080301903,
+   "maximum_s": 2.1605703340028413,
+   "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
+  },
+  {
+   "workload": "decay",
+   "lane": "amber-loop",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 35.06817033397965
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 34.267901374958456
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 31.962675415968988
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 32.118189625034574
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 32.42380112502724
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 34.11864187498577
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 33.942025999946054
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 32.42380112502724,
+   "minimum_s": 31.962675415968988,
+   "maximum_s": 34.11864187498577,
+   "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
+  },
+  {
+   "workload": "decay",
+   "lane": "mesa",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 8.43959999998333
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 8.193487790995277
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 8.016470792004839
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 8.297773958998732
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 8.137196332972962
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 8.154150540998671
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 8.111055582994595
+    }
+   ],
+   "median_s": 8.137196332972962,
+   "minimum_s": 8.016470792004839,
+   "maximum_s": 8.297773958998732,
+   "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.042485165991820395
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.04118562501389533
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.04152316600084305
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.04190470901085064
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.041948541009332985
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.052214916970115155
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.052439458027947694
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": [
+     {
+      "class": "AmberExchangeAgent",
+      "method": "step",
+      "file": "benchmarks/run_mesa_style.py",
+      "line": 88,
+      "kind": "shared_random",
+      "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
+      "reason_line": 90,
+      "sweeps": 50,
+      "agent_calls": 50000
+     }
+    ]
+   },
+   "median_s": 0.041948541009332985,
+   "minimum_s": 0.04152316600084305,
+   "maximum_s": 0.052439458027947694,
+   "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber-loop",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.04128745896741748
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.04096020798897371
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.041739124979358166
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.04095758398761973
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.040902750042732805
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.05176750000100583
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.051408540981356055
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 0.041739124979358166,
+   "minimum_s": 0.040902750042732805,
+   "maximum_s": 0.05176750000100583,
+   "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
+  },
+  {
+   "workload": "exchange",
+   "lane": "mesa",
+   "n": 1000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.012297208013478667
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.012249374995008111
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.012285124976187944
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.012179250014014542
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.012251292006112635
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.01223479100735858
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.01238158403430134
+    }
+   ],
+   "median_s": 0.012251292006112635,
+   "minimum_s": 0.012179250014014542,
+   "maximum_s": 0.01238158403430134,
+   "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.4846336250193417
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.49683354201260954
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.49092204199405387
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.48714054201263934
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.5114732080255635
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.4919033329933882
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.5112994160153903
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": [
+     {
+      "class": "AmberExchangeAgent",
+      "method": "step",
+      "file": "benchmarks/run_mesa_style.py",
+      "line": 88,
+      "kind": "shared_random",
+      "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
+      "reason_line": 90,
+      "sweeps": 50,
+      "agent_calls": 500000
+     }
+    ]
+   },
+   "median_s": 0.4919033329933882,
+   "minimum_s": 0.48714054201263934,
+   "maximum_s": 0.5114732080255635,
+   "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber-loop",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.4977535830112174
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.49291720800101757
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.4801455410197377
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.48619141697417945
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.5314547090092674
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.5599194170208648
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.4959419170045294
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 0.4959419170045294,
+   "minimum_s": 0.4801455410197377,
+   "maximum_s": 0.5599194170208648,
+   "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
+  },
+  {
+   "workload": "exchange",
+   "lane": "mesa",
+   "n": 10000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 0.13214050000533462
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 0.13172479200875387
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 0.13800054200692102
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 0.1306940410286188
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 0.13269570900592953
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 0.13556566595798358
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 0.13333641696954146
+    }
+   ],
+   "median_s": 0.13333641696954146,
+   "minimum_s": 0.1306940410286188,
+   "maximum_s": 0.13800054200692102,
+   "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 5.956855042022653
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 6.08127050002804
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 5.840329582977574
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 5.829515667050146
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 5.574071959010325
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 5.863795959041454
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 5.867285375017673
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": [
+     {
+      "class": "AmberExchangeAgent",
+      "method": "step",
+      "file": "benchmarks/run_mesa_style.py",
+      "line": 88,
+      "kind": "shared_random",
+      "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
+      "reason_line": 90,
+      "sweeps": 50,
+      "agent_calls": 5000000
+     }
+    ]
+   },
+   "median_s": 5.840329582977574,
+   "minimum_s": 5.574071959010325,
+   "maximum_s": 5.867285375017673,
+   "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber-loop",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 6.35085170896491
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 5.675549042003695
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 5.988513707998209
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 5.872375666047446
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 5.853203875012696
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 5.850667417049408
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 5.939500042004511
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 5.872375666047446,
+   "minimum_s": 5.850667417049408,
+   "maximum_s": 5.988513707998209,
+   "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
+  },
+  {
+   "workload": "exchange",
+   "lane": "mesa",
+   "n": 100000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 1.3075896250084043
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 1.358112208021339
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 1.3885330419871025
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 1.398779458948411
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 1.3660778749617748
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 1.3067829170031473
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 1.4312638340052217
+    }
+   ],
+   "median_s": 1.3885330419871025,
+   "minimum_s": 1.3067829170031473,
+   "maximum_s": 1.4312638340052217,
+   "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 83.6794006669661
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 86.96251391700935
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 86.86372441705316
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 88.33084170799702
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 86.52910220902413
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 83.63961070799269
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 82.86555495799985
+    }
+   ],
+   "auto_batch": {
+    "enabled": true,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": [
+     {
+      "class": "AmberExchangeAgent",
+      "method": "step",
+      "file": "benchmarks/run_mesa_style.py",
+      "line": 88,
+      "kind": "shared_random",
+      "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
+      "reason_line": 90,
+      "sweeps": 50,
+      "agent_calls": 50000000
+     }
+    ]
+   },
+   "median_s": 86.52910220902413,
+   "minimum_s": 82.86555495799985,
+   "maximum_s": 88.33084170799702,
+   "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
+  },
+  {
+   "workload": "exchange",
+   "lane": "amber-loop",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 83.26846816699253
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 82.17135124997003
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 87.04501724999864
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 88.33430495799985
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 95.5651941660326
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 81.88388295902405
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 80.45854474999942
+    }
+   ],
+   "auto_batch": {
+    "enabled": false,
+    "batches": 0,
+    "agent_calls": 0,
+    "fallbacks": []
+   },
+   "median_s": 87.04501724999864,
+   "minimum_s": 80.45854474999942,
+   "maximum_s": 95.5651941660326,
+   "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
+  },
+  {
+   "workload": "exchange",
+   "lane": "mesa",
+   "n": 1000000,
+   "status": "complete",
+   "samples": [
+    {
+     "repeat": 0,
+     "phase": "warmup",
+     "seconds": 20.662109416967724
+    },
+    {
+     "repeat": 1,
+     "phase": "warmup",
+     "seconds": 21.53173029201571
+    },
+    {
+     "repeat": 2,
+     "phase": "timed",
+     "seconds": 20.512607874989044
+    },
+    {
+     "repeat": 3,
+     "phase": "timed",
+     "seconds": 21.542572458041832
+    },
+    {
+     "repeat": 4,
+     "phase": "timed",
+     "seconds": 22.003366250020918
+    },
+    {
+     "repeat": 5,
+     "phase": "timed",
+     "seconds": 20.774541041988414
+    },
+    {
+     "repeat": 6,
+     "phase": "timed",
+     "seconds": 19.25248866697075
+    }
+   ],
+   "median_s": 20.774541041988414,
+   "minimum_s": 19.25248866697075,
+   "maximum_s": 22.003366250020918,
+   "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
+  }
+ ],
+ "checks": [
+  {
+   "workload": "decay",
+   "n": 1000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "decay",
+   "n": 10000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "decay",
+   "n": 100000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "decay",
+   "n": 1000000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "exchange",
+   "n": 1000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "exchange",
+   "n": 10000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "exchange",
+   "n": 100000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  },
+  {
+   "workload": "exchange",
+   "n": 1000000,
+   "lanes": [
+    "amber",
+    "amber-loop",
+    "mesa"
+   ],
+   "same_final_state": true
+  }
+ ],
+ "finished_utc": "2026-12-10T08:41:35.732317+00:00"
+}

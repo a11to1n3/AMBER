@@ -29,6 +29,7 @@ import numpy as np
 import polars as pl
 
 from ._deprecation import warn_deprecated
+from .base import binding_debts, instance_dict, settle_bindings
 from .gpu import get_array_module, make_device_rng, require_gpu, synchronize, to_device, to_host
 
 if TYPE_CHECKING:
@@ -275,7 +276,7 @@ def _sync_memory_to_frame(model: "Model", ex: ActiveExecution, name: str) -> Non
     values, valid = ex.memory_columns[name]
     memory = _memory_names(model)[name]
     series = memory._encode(to_host(values), to_host(valid))
-    model.population.replace_frame(model.population.data.with_columns(series))
+    model.population.replace_frame(model.population.data.with_columns(series), [series.name])
     ex.dirty_columns.discard(name)
 
 
@@ -312,6 +313,8 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
     host = to_host(ex.device_columns[name])
     df = model.population.data
     if name in ex.agent_writes:
+        if binding_debts:
+            settle_bindings()
         mask = ex.agent_writes[name]
         selected = range(len(host)) if mask is None else to_host(mask).nonzero()[0]
         bindings = model.agents._agents_by_id
@@ -322,7 +325,7 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
         for position in selected:
             aid = ids[position]
             if aid in bindings and aid not in pending:
-                attrs = object.__getattribute__(bindings[aid], "__dict__")
+                attrs = instance_dict(bindings[aid])
                 added = added or name not in attrs
                 attrs[name] = values[position]
         if added:
@@ -332,7 +335,7 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
 
             note_instance_change()
         del ex.agent_writes[name]
-    model.population.replace_frame(df.with_columns(pl.Series(name, host)))
+    model.population.replace_frame(df.with_columns(pl.Series(name, host)), [name])
     if name not in ex.borrowed_columns:
         ex.dirty_columns.discard(name)
 

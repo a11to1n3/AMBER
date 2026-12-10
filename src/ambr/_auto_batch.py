@@ -16,7 +16,8 @@ import numpy as np
 import polars as pl
 
 from ._keyed_rng import keyed_uniform
-from .agent import Agent, _AGENT_PROTECTED_ATTRS, instance_changes
+from .agent import Agent, _AGENT_PROTECTED_ATTRS, class_attribute, ensure_columns, instance_changes
+from .base import defer_bindings, end_active_sweep, instance_dict, settle_bindings
 from .execution import reconcile_host_frame
 from .model import Model, _ColumnWrites
 from .population import Population
@@ -297,7 +298,7 @@ def _float_column(frame, pending, ids, field):
     buffered = pending.get(field)
     if not buffered:
         return column.to_numpy(), None
-    if type(buffered) is _ColumnWrites:
+    if isinstance(buffered, _ColumnWrites):
         whole = buffered.whole_column(frame)
         if whole is not None and whole.dtype == pl.Float64 and not whole.null_count():
             return whole.to_numpy(), None
@@ -717,7 +718,7 @@ def _read_column(frame, pending, ids, field, *, allow_boolean=False):
             return None
         return pl.Series(field, ids, dtype=pl.Int64)
     buffered = pending.get(field)
-    if type(buffered) is _ColumnWrites:
+    if isinstance(buffered, _ColumnWrites):
         # A batch wrote every agent's value; read them in row order at once.
         column = buffered.whole_column(frame)
         if column is not None and column.dtype == pl.Int64 and not column.null_count():
@@ -771,7 +772,7 @@ def _checked_condition_mask(condition: _Condition, frame, pending, ids):
 
 
 def _draw_context(model_type, cls, state, frame, bindings, agents=None):
-    if (getattr_static(cls, "draw", None) is not _AGENT_DRAW
+    if (class_attribute(cls, "draw", None) is not _AGENT_DRAW
             or any(getattr_static(cls, name, _MISSING) is not _MISSING for name in ("id", "model"))
             or _agents_hold(agents, bindings, "draw")
             or "draw" in frame.columns
@@ -910,7 +911,7 @@ def _checked_sweep_method(agents, method_name):
         return None, _AGENT_METACLASS
     if cls.__getattribute__ is not _AGENT_GET or cls.__setattr__ is not _AGENT_SET:
         return None, _AGENT_ACCESS
-    method = getattr_static(cls, method_name, None)
+    method = class_attribute(cls, method_name, None)
     if type(method) is not FunctionType:
         if method is None and getattr_static(cls, "__getattr__", None) is not Agent.__getattr__:
             return None, _DYNAMIC_METHOD
@@ -1027,7 +1028,7 @@ def _checked_sweep_rows(agents, method_name, state, cls):
     for agent in agents._agent_objects:
         if type(agent) is not cls:
             return None, _MIXED
-        attrs = object.__getattribute__(agent, "__dict__")
+        attrs = instance_dict(agent)
         if type(attrs) is not dict:
             return None, _AGENT_ACCESS
         aid = attrs.get("id")
@@ -1085,6 +1086,7 @@ def _plan_fields(plan):
 
 def _queue_batch_updates(pending, ids, bindings, updates):
     # Preserve the scalar write boundary and Python instance bindings.
+    settle_bindings()
     for field, values in updates:
         writes = pending.setdefault(field, {})
         writes.update(zip(ids, values))
@@ -1095,20 +1097,22 @@ def _queue_batch_columns(pending, frame, ids, bindings, columns):
     """Queue a batch that wrote every agent's value of each column.
 
     The writes stay pending until the next flush, as the scalar calls leave
-    them, but as :class:`ambr.model._ColumnWrites` that also keep the Series,
-    so the flush writes each column at once. Any earlier pending write of
-    those fields belongs to an agent of the sweep (the read checked that),
-    so the new values replace all of them. Without table rows to follow
+    them, but as :class:`ambr.model._ColumnWrites` that keep the Series, so
+    the flush and the next batch read each column at once; their per-agent
+    entries are made only if code reads them one by one. Any earlier pending
+    write of those fields belongs to an agent of the sweep (the read checked
+    that), so the new values replace all of them. The instances receive the
+    values when code first reads or changes an instance dict
+    (:func:`ambr.base.settle_bindings`). Without table rows to follow
     (``frame`` is empty), the writes are queued one per agent.
     """
-    updates = [(column.name, column.to_list()) for column in columns]
     if frame.is_empty():
-        _queue_batch_updates(pending, ids, bindings, updates)
+        _queue_batch_updates(pending, ids, bindings, [(column.name, column.to_list()) for column in columns])
         return
     frame_ids = frame["id"]
-    for column, (field, values) in zip(columns, updates):
-        pending[field] = _ColumnWrites(zip(ids, values), column, frame_ids)
-    _bind_batch_values(bindings, updates)
+    for column in columns:
+        pending[column.name] = _ColumnWrites.deferred(ids, column, frame_ids)
+        defer_bindings(bindings, column.name, column)
 
 
 def _bind_batch_values(bindings, updates):
@@ -1182,6 +1186,7 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
 
 
 def try_batch(agents, method_name: str) -> int:
+    end_active_sweep()
     """Apply an equivalent batch and return the number of calls replaced.
 
     When the sweep stays in the Python loop, record why in the model's
@@ -1220,64 +1225,99 @@ def _batch(agents, method_name):
     plan = _agent_plan(method.__code__)
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
     push_plan = _memory_push_plan(method.__code__) if plan is None and not clipped_plan else ()
+    rule = None
     if plan is None and not clipped_plan and not push_plan:
-        if _wrapped(method) is not None:
-            return 0, _decorated(method)
-        return 0, _method_reason(method.__code__)
+        rule = _rule_plan(method.__code__)
+        if rule is None:
+            if _wrapped(method) is not None:
+                return 0, _decorated(method)
+            return 0, _method_reason(method.__code__)
     if plan is not None:
         fields = _plan_fields(plan)
     elif clipped_plan:
         fields = {update.field for update in clipped_plan}
-    else:
+    elif push_plan:
         fields = {push.memory for push in push_plan} | {
             push.field for push in push_plan if push.field is not None
         }
-    for field in fields:
-        if getattr_static(cls, field, _MISSING) is not _MISSING:
-            return 0, _field_on_class(field)
-    if execution.exposed_frame is not None:
-        reconcile_host_frame(agents.model, execution)
+    else:
+        fields = set(rule.fields)
+    reason = _claim_fields(agents, cls, fields)
+    if reason is not None:
+        return 0, reason
     rows, reason = _checked_sweep_rows(agents, method_name, state, cls)
     if rows is None:
         return 0, reason
     frame, ids, bindings = rows
-    pending = state["_pending_writes"]
     if _fields_hold_callables(agents, bindings, fields):
         return 0, _CALLABLE_FIELD
     if push_plan:
         reason = _apply_push_plan(agents.model, push_plan, state, len(ids))
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
-    if clipped_plan:
+    elif clipped_plan:
         reason = _apply_clipped_draw_plan(agents, method, clipped_plan, cls, state, frame, ids, bindings)
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
+    elif plan is not None:
+        reason = _apply_plan(agents, plan, cls, state, frame, ids, bindings, fields)
+        if reason is not None and reason.kind == "column_data":
+            # Fields of other types, such as Float64, can still batch as an own-field
+            # rule over the same fields, which were claimed above.
+            rule = _rule_plan(method.__code__)
+            if rule is not None and rule.fields <= fields:
+                reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
+    else:
+        reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
+    if reason is not None:
+        return 0, reason
+    state["_auto_batches"] += 1
+    state["_auto_batched_agent_calls"] += len(ids)
+    return len(ids), None
+
+
+def _rule_plan(code):
+    """The own-field rule plan of a method, or ``None``."""
+    from ._own_rules import RulePlan, rule_plan
+
+    plan = rule_plan(code)
+    return plan if type(plan) is RulePlan else None
+
+
+def _apply_rule(agents, rule, method, state, frame, ids, bindings):
+    from ._own_rules import apply_rule_plan
+
+    return apply_rule_plan(agents.model, rule, method, state, frame, ids, bindings)
+
+
+def _claim_fields(agents, cls, fields):
+    """Read ``fields`` through the agent table; return the reason a field cannot be."""
+    for field in fields:
+        if class_attribute(cls, field, _MISSING) is not _MISSING:
+            return _field_on_class(field)
+    # The batch writes these fields on the instances: read them through the table.
+    ensure_columns(cls, fields)
+    execution = vars(agents.model)["_execution"]
+    if execution.exposed_frame is not None:
+        reconcile_host_frame(agents.model, execution)
+    return None
+
+
+def _apply_plan(agents, plan, cls, state, frame, ids, bindings, fields):
+    """Apply an integer plan; return ``None``, or the reason it did not run."""
+    execution = state["_execution"]
+    pending = state["_pending_writes"]
     condition = plan.condition
     draw_mask = None
     if isinstance(condition, _DrawCondition):
         context, _ = _draw_context(type(agents.model), cls, state, frame, bindings, agents)
         if context is None:
-            return 0, _KEYED_DRAWS
+            return _KEYED_DRAWS
         seed, step = context
         try:
             draw_mask = _draw_mask(condition, (
                 keyed_uniform(seed, step, aid, condition.event, condition.draw_index) for aid in ids
             ))
         except UnicodeEncodeError:
-            return 0, _EVENT_NAME
+            return _EVENT_NAME
     if execution.config.device == "gpu":
-        reason = _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask)
-        if reason is not None:
-            return 0, reason
-        state["_auto_batches"] += 1
-        state["_auto_batched_agent_calls"] += len(ids)
-        return len(ids), None
+        return _apply_device_plan(agents.model, execution, plan, fields, frame, pending, ids, draw_mask)
 
     mask = None
     selected_ids = ids
@@ -1287,7 +1327,7 @@ def _batch(agents, method_name):
     elif condition is not None:
         mask, reason = _checked_condition_mask(condition, frame, pending, ids)
         if mask is None:
-            return 0, reason
+            return reason
     if mask is not None:
         selected_rows = mask.arg_true().to_list()
         selected_ids = [ids[pos] for pos in selected_rows]
@@ -1298,12 +1338,12 @@ def _batch(agents, method_name):
         for field, delta in plan.adjustments:
             column = _read_column(frame, pending, ids, field)
             if column is None:
-                return 0, _not_int64(field)
+                return _not_int64(field)
             if mask is not None:
                 column = column.filter(mask)
             low, high = column.min(), column.max()
             if low + delta < _MIN_I64 or high + delta > _MAX_I64:
-                return 0, _overflow(field)
+                return _overflow(field)
             columns.append((column + delta).alias(field))
 
     if mask is None:
@@ -1312,9 +1352,7 @@ def _batch(agents, method_name):
         # Only the selected agents are written, so the writes stay per agent.
         _queue_batch_updates(pending, selected_ids, selected_bindings,
                              [(column.name, column.to_list()) for column in columns])
-    state["_auto_batches"] += 1
-    state["_auto_batched_agent_calls"] += len(ids)
-    return len(ids), None
+    return None
 
 
 def _sweep_head(agents):
@@ -1344,7 +1382,7 @@ def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
         agent, calls = _sweep_head(agents)
         if agent is None:
             return
-        model = object.__getattribute__(agent, "__dict__").get("model")
+        model = instance_dict(agent).get("model")
         state = object.__getattribute__(model, "__dict__")
         fallbacks = state.get("_auto_batch_fallbacks")
         contract = state.get("_contract")
@@ -1352,10 +1390,10 @@ def note_unbatched(agents, method_name: str, reason: _Reason) -> None:
                 or state.get("_execution") is None or getattr(contract, "_in_replay", False)):
             return
         cls = type(agent)
-        method = getattr_static(cls, method_name, None)
+        method = class_attribute(cls, method_name, None)
         if method is None:
             # A method from the instance or from __getattr__ still runs in the loop.
-            method = object.__getattribute__(agent, "__dict__").get(method_name)
+            method = instance_dict(agent).get(method_name)
             if not callable(method):
                 method = None
             if method is None and reason is _DYNAMIC_METHOD:

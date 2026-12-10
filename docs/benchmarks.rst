@@ -15,6 +15,50 @@ Default CI has no CUDA; re-check GPU claim samples on a GPU host with
 ``python scripts/run_gpu_claims.py``. Large multi-framework runs use
 ``python benchmarks/run_all_frameworks.py``.
 
+Mesa-style agent code
+---------------------
+
+``benchmarks/run_mesa_style.py`` times models written the way Mesa models are
+written: an agent class with a ``step()`` method, activated once per step in
+creation order (``self.agents.step()`` in AMBER, ``self.agents.do("step")`` in
+Mesa 3). Both frameworks run the same agent code. The own-field rule
+(``if self.wealth > 0.5: self.wealth = self.wealth * 0.99``, ``else:
+self.wealth = self.wealth + 0.1``) runs as column operations in AMBER. The
+random-partner exchange, the Boltzmann wealth model, writes another agent's
+field and draws from the shared ``model.random`` stream, so AMBER runs it in
+the Python loop.
+
+From 10,000 agents up, AMBER runs the own-field rule 2.7–3.8 times faster
+than Mesa 3.5.4: 0.21 s instead of 0.71 s at 100,000 agents. The exchange
+runs about four times slower than in Mesa: 5.8 s instead of 1.4 s at 100,000
+agents. In the Python loop, each write of an agent field and each read of
+``model.random`` costs more in AMBER than a plain attribute access does in
+Mesa. Both frameworks seed ``model.random`` as ``random.Random(42)``, and
+all lanes end in the same final state in every case. See
+``benchmarks/README.md`` for the table and the commands.
+
+.. figure:: ../benchmarks/results/mesa_style.svg
+   :alt: Log-log end-to-end time of AMBER and Mesa for an own-field rule and a random-partner exchange.
+
+   Medians and min–max whiskers from five timed runs after two warm-ups at
+   seed 42. All runs cover 50 steps from construction through the read of
+   every agent's final wealth, on an Apple M2 Pro with AMBER at commit
+   ``b6bbf5b``. In panel (b) the two AMBER lines coincide: the exchange runs
+   in the Python loop with or without automatic batching.
+
+AMBER 0.8.0 and commit ``b6bbf5b``
+----------------------------------
+
+On the four matched-rule workloads, AMBER at commit ``b6bbf5b`` runs the loop
+CPU mode 2.1–3.4 times faster than AMBER 0.8.0 in every case that completed
+from 1,000 to 1 million agents: 68.8 s instead of 229.7 s for wealth transfer
+at 1 million agents. Vectorized CPU mode runs at 0.87–1.17 times the speed of
+0.8.0 and GPU mode at 0.99–1.01 times. Both versions end in the same final
+state in every case that completed. The runs used a workstation with an Intel
+Core i9-11900KF and an RTX 3090 and, for the Schelling CPU modes, a Google
+Colab CPU VM. See ``benchmarks/README.md`` for the table, the machines and the
+protocol.
+
 Matched-rule framework scaling
 --------------------------------
 

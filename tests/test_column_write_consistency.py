@@ -9,6 +9,7 @@ device write in the same step checks that the device copy stays consistent.
 from __future__ import annotations
 
 import numpy as np
+import polars as pl
 import pytest
 
 import ambr as am
@@ -245,8 +246,11 @@ _BIG = np.array([2**53 + 1, 2**53 + 3, 0, 0], dtype=np.int64)
         lambda a: a.at[[3]].scatter_add(k=0.5),
         lambda a: a.at[[3]].scatter_max(k=0.5),
         lambda a: a.where(a.w >= 2).set(k=2.5),
+        lambda a: a.where(a.w >= 2).set(k=pl.lit(2.5)),
+        lambda a: a.set(k=pl.when(pl.col("w") >= 2).then(pl.lit(2.5))),
+        lambda a: setattr(a, "k", pl.when(pl.col("w") >= 2).then(pl.col("k") + 0.5)),
     ],
-    ids=["view", "scatter_add", "scatter_max", "set"],
+    ids=["view", "scatter_add", "scatter_max", "set", "view expression", "expression", "attribute expression"],
 )
 def test_a_partial_write_that_would_round_existing_values_raises(write, device):
     model = _stepwise([write], k=_BIG)
@@ -255,12 +259,19 @@ def test_a_partial_write_that_would_round_existing_values_raises(write, device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_an_integer_written_into_a_datetime_column_raises(device):
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda a: setattr(a.where(a.w >= 2), "d", 5),
+        lambda a: a.where(a.w >= 2).set(d=pl.lit(5)),
+        lambda a: a.set(d=pl.when(pl.col("w") >= 2).then(pl.lit(5))),
+    ],
+    ids=["view", "view expression", "expression"],
+)
+def test_an_integer_written_into_a_datetime_column_raises(write, device):
     import datetime as _dt
 
-    model = _stepwise(
-        [lambda a: setattr(a.where(a.w >= 2), "d", 5)], d=np.array([_dt.datetime(2020, 1, 1)] * N)
-    )
+    model = _stepwise([write], d=np.array([_dt.datetime(2020, 1, 1)] * N))
     with pytest.raises(TypeError, match="'d'"):
         _run(model, device)
 

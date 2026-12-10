@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 import polars as pl
 import numpy as np
 import random
@@ -108,3 +108,148 @@ class BaseAgent:
         self.model = model
         self.id = agent_id
         self.p = model.p if model is not None else AttrDict({})
+
+
+# The Python-loop sweep that holds agent column values, if one runs (see
+# ``ambr._sweep``). Code that reads pending agent writes or changes the agent
+# table, the agent list or an agent class calls ``end_active_sweep`` first.
+_active_sweep: Any = None
+
+
+def end_active_sweep() -> None:
+    """Put the running sweep's values back as pending writes, if a sweep runs."""
+    sweep = _active_sweep
+    if sweep is not None:
+        sweep.end()
+
+
+# A sweep queues a written value only when it is not the object that the
+# column held when the sweep began (``ambr._sweep``). The other writes, such
+# as ``agent.x = agent.x``, ``True`` over ``True``, or a value written and
+# set back, leave the table as it is. They matter in two cases, where the
+# exact path, which queues every write, gives another result: when code
+# changes the table without the queue before the next flush, since the
+# queued write then puts the value back; and when the flush gives the column
+# a wider type, which the queued values take part in choosing. A sweep keeps
+# a record of these writes for each held column, ``(model, queue, name,
+# agents, ids, values, changed, written)``: the queue it wrote to, the held
+# values by agent, the agents' ids, the values at its end, which of them
+# changed, and the agents written, once per write. ``Population`` keeps the
+# records until the next flush.
+
+
+def kept_out_writes(record: Tuple[Any, ...]) -> List[Tuple[Any, Any]]:
+    """The writes a sweep record kept out of the queue, as ``(agent id, value)``."""
+    agents, ids, values, changed, written = record[3:]
+    position = dict(zip(agents, range(len(ids))))
+    return [
+        (ids[i], values[i]) for i in map(position.get, dict.fromkeys(written))
+        if i is not None and not changed[i]
+    ]
+
+
+def take_sweep_rewrites(
+    records: List[Any], columns: Any = None
+) -> Dict[str, List[Tuple[Any, ...]]]:
+    """Remove the records of ``columns`` (all when None) and return them by column.
+
+    Records of a queue that the model no longer holds were flushed or
+    dropped with the queue; they are removed and not returned.
+    """
+    taken: Dict[str, List[Tuple[Any, ...]]] = {}
+    kept = []
+    for record in records:
+        model, queue, name = record[0], record[1], record[2]
+        current = getattr(model, "__dict__", {}).get("_pending_writes")
+        if current is None or current is not queue:
+            continue
+        if columns is not None and name not in columns:
+            kept.append(record)
+        else:
+            taken.setdefault(name, []).append(record)
+    records[:] = kept
+    return taken
+
+
+def queue_sweep_rewrites(records: List[Any], columns: Any = None) -> None:
+    """Queue the writes that sweeps kept out of the queue for ``columns`` (all when None).
+
+    ``Population`` calls this before it changes those columns, so the
+    queued writes apply after the change at the next flush, as when every
+    write is queued. An agent that the queue already holds a write for keeps
+    it: the write is newer, or of the same value.
+    """
+    for name, taken in take_sweep_rewrites(records, columns).items():
+        queue = taken[0][1]
+        for record in taken:
+            writes = None
+            for agent_id, value in kept_out_writes(record):
+                if writes is None:
+                    writes = queue.setdefault(name, {})
+                if agent_id not in writes:
+                    writes[agent_id] = value
+
+
+# Values that a batch wrote for every agent of a sweep (``ambr._auto_batch``)
+# and that the agents' instances do not hold yet, as ``(bindings, field,
+# values)``: the instance dicts in sweep order and a Series of the values.
+# Reads of a tracked agent's column use the agent table, not the instance,
+# so the instances need the values only when code reads or changes an
+# instance dict. Such code calls ``settle_bindings`` first, which stores
+# every value as the scalar writes would have, in the same key order: the
+# ``Agent.__dict__`` property (``vars``, copies, pickling), attribute
+# assignment and column descriptors, reads of untracked agents and of
+# columns the table lacks, and every write to an instance dict. Checks that
+# only ask whether an instance value is callable may skip it: a batch writes
+# numbers, and it runs only while no agent holds a callable in the field.
+# The list object never changes.
+binding_debts: List[Tuple[List[Dict[str, Any]], str, Any]] = []
+
+# Non-empty while an agent attribute write must do more than store the value:
+# it holds "held" while a Python-loop sweep holds columns (``ambr._sweep``)
+# and "debts" while ``binding_debts`` has entries, so that
+# ``Agent.__setattr__`` checks one list. The list object never changes.
+write_hooks: List[str] = []
+
+
+def defer_bindings(bindings: List[Dict[str, Any]], field: str, values: Any) -> None:
+    """Store ``values`` on the instances in ``bindings`` later, by ``settle_bindings``.
+
+    A later batch of the same field over the same ``bindings`` list replaces
+    the earlier values; values of the field for other agents are stored now,
+    so the list holds at most one entry per field.
+    """
+    for index, (held, name, _) in enumerate(binding_debts):
+        if name == field:
+            if held is bindings:
+                del binding_debts[index]
+            else:
+                settle_bindings()
+            break
+    binding_debts.append((bindings, field, values))
+    if "debts" not in write_hooks:
+        write_hooks.append("debts")
+
+
+def settle_bindings() -> None:
+    """Store the values that batches left to store on agent instances, oldest first."""
+    while binding_debts:
+        bindings, field, values = binding_debts.pop(0)
+        for attrs, value in zip(bindings, values.to_list()):
+            attrs[field] = value
+    if "debts" in write_hooks:
+        write_hooks.remove("debts")
+
+
+_AGENT_DICT = BaseAgent.__dict__["__dict__"]
+# The attribute dict of an agent, read and replaced without running the
+# ``__dict__`` property of ``ambr.Agent`` (which first syncs pending GPU writes).
+instance_dict = _AGENT_DICT.__get__
+set_instance_dict = _AGENT_DICT.__set__
+
+
+def raw_dict(obj: Any) -> Dict[str, Any]:
+    """``object.__getattribute__(obj, "__dict__")`` that skips an agent's ``__dict__`` property."""
+    if isinstance(obj, BaseAgent):
+        return instance_dict(obj)
+    return object.__getattribute__(obj, "__dict__")

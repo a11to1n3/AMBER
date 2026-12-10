@@ -67,14 +67,40 @@ For custom array kernels, reuse the same optional stack::
 Lane 1 — OOP (AgentPy-shaped)
 -----------------------------
 
-On CPU and GPU, AMBER automatically batches eligible own-field
-integer additions and subtractions in sequential activation and method
-broadcasts over a homogeneous tracked population. A rule such as
-``if self.active: self.age += 1`` batches only writes to the selected agents.
-The condition can check a Boolean or integer field, or compare an integer
-field with a constant. The original Python loop
-handles other methods, including transfers between agents, shared random draws,
-and methods with custom attribute access. Monitoring and debuggers retain the
+On CPU and GPU, AMBER automatically batches agent methods that read and
+write only the agent's own fields, in sequential activation and method
+broadcasts over a homogeneous tracked population. The fields are Int64,
+Float64 or Boolean columns, and the method can use ``if``, ``elif`` and
+``else``, local variables, ``and``, ``or``, ``not``, conditional expressions,
+comparisons (chained ones too), the operators ``+``, ``-``, ``*``, ``/``,
+``//`` and ``%``, ``abs()``, ``min()`` and ``max()``, and integer, float and
+Boolean constants:
+
+.. code-block:: python
+
+   class Person(am.Agent):
+       def step(self):
+           if self.wealth > 0.5:
+               self.wealth = self.wealth * 0.99
+           else:
+               self.wealth = self.wealth + 0.1
+
+A batch writes each field only for the agents that assign it, and gives the
+same agent table and the same values on the agent objects as the Python loop.
+A batch that writes a field for every agent stores the new values on the
+agent objects when code next reads or changes an agent's attributes through
+the agent (``vars(agent)``, ``agent.__dict__``, assignment, deletion,
+copying, pickling) and at the end of the run; until then attribute reads
+return them from the agent table. A dict kept from an earlier
+``vars(agent)`` call shows them after that.
+Where Python would compute something other than an Int64 or Float64 column
+operation, that sweep runs in the Python loop instead: when some agent
+divides by zero (Python raises ``ZeroDivisionError``), when an integer result
+leaves the Int64 range (Python integers grow), when an integer beyond 2**53
+meets a float, or when a value's type differs from its column's, such as an
+``int`` assigned to a Float64 field. The original Python loop also handles
+other methods, including transfers between agents, shared random draws, and
+methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
@@ -103,9 +129,10 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``shared_random``: the method draws from a stream shared by all agents, such
   as ``self.model.random``; use keyed draws instead.
 * ``unsupported_operation``: the method contains a construct that no batched
-  form has, such as a function call, a loop, a ``match`` statement, a local
-  variable, an ``else`` branch, a float constant, or parameters besides
-  ``self``, or a decorator wraps it.
+  form has, such as a call to a function other than ``abs()``, ``min()`` and
+  ``max()``, a loop, a ``match`` statement, the ``**`` operator, a string
+  constant, a local variable that some agents have not assigned, an attribute
+  of another object, or parameters besides ``self``, or a decorator wraps it.
 * ``too_few_agents``: the sweep covers fewer than 64 agents.
 * ``activation_order``: random or simultaneous activation.
 * ``call_arguments``: the call passes arguments to the method.
@@ -120,9 +147,14 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``mixed_classes``: the sweep contains agents of more than one class.
 * ``agent_table``: the agent list and the agent table rows differ, for
   example after sorting the list.
-* ``column_data``: in that step a field is not a non-null Int64 column
-  (Float64 for a random walk), or a ``%`` test meets a negative value.
-* ``integer_overflow``: an update would leave the Int64 range.
+* ``column_data``: in that step a field is not a non-null Int64, Float64 or
+  Boolean column, a value's type differs from its column's or between agents
+  (as in ``max(0, self.x)`` with a Float64 ``x``), an integer beyond 2**53
+  meets a float, ``//`` or ``%`` meets a float, or the ``%`` test of an
+  integer update meets a negative value.
+* ``integer_overflow``: an integer result would leave the Int64 range.
+* ``division_by_zero``: some agent divides by zero; the Python loop raises
+  ``ZeroDivisionError`` at that agent.
 
 AMBER inspects each method once and records reasons only while
 ``auto_batch`` is on. The list does not change which sweeps batch, and
@@ -172,6 +204,57 @@ A method whose body only pushes own fields or constants into an
 :class:`ambr.Memory`, such as ``self.prices.push(self.price)``, batches as one
 vectorized push per memory; see :doc:`api/memory`.
 See :doc:`from_agentpy` for the OOP API.
+
+Methods that run in the Python loop
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Call agent methods through ``self.agents.step()`` (with any method name),
+``self.agents.call("name")`` or ``self.activate_agents(...)`` rather than
+``for agent in self.agents: agent.step()``. AMBER batches only calls made
+through these, and for a method it leaves to the Python loop it holds the
+agent columns the method uses while the call runs. A hand-written loop gets
+neither: each attribute read and write in it goes through the agent table
+and its queue of pending writes.
+
+A call holds columns when it covers at least 64 agents and at least an
+eighth of the model's agent list. It holds the columns of numbers, Booleans
+and strings that the method's code names, including other methods of the
+class that it calls and the base-class methods that ``super()`` reaches,
+in one dict per column. Reading a held column is a dict lookup, and when
+the call ends each changed value is queued as the write it stands for. The
+call keeps a record of the writes that left a value as the column held it
+(``x = x``, or a value written and set back) until the next flush: code that
+changes the agent table before then queues them first, so they put the value
+back, as queued writes do.
+``activate_agents()`` holds columns in each phase it calls (``step``, and
+then ``advance`` in simultaneous mode). The final agent table, the values on
+the agent objects and what each agent reads are the same as when every write
+is queued on its own.
+
+The hold ends before code that needs the agent table or the pending writes,
+and the rest of the call reads and writes one value at a time. That code
+includes:
+
+* reads of the agent table or of a column through a view, such as
+  ``self.model.agents.wealth`` or ``self.model.agents_df``;
+* changes to the agent table, the agent list or an agent class;
+* writes of ``id``, ``model``, ``__class__`` or ``__dict__``, and attribute
+  deletions;
+* reads and writes of a held column on objects the call did not load, such
+  as copies of agents.
+
+Columns are not held while a contract monitor watches the run (for example
+under ``run(contract="check")``) or on a GPU run. They are also not held for
+agent classes that define ``__eq__`` or ``__hash__``, for models that
+override ``_queue_write``, or for a column while an agent holds a callable
+under its name.
+
+On an Apple M2 Pro, the ``if``/``else`` rule above runs 20 steps over 100,000
+agents in 3.1 s as a ``for`` loop. With ``run(auto_batch=False)`` it runs in
+1.1 s through ``self.agents.step()`` and through
+``self.activate_agents("sequential")``; with batching, both calls take
+0.25 s, of which agent creation takes most. All five runs give the same final
+agent table.
 
 Lane 2 — Vectorized column operations
 ---------------------------------------

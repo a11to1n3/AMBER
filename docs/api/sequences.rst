@@ -19,18 +19,33 @@ flagged as ``uncertified_mutable_borrow`` when the contract is on.
 Canonical operations on a view:
 
 * **Read** — ``view.col``, ``view.numpy('x', 'y')``, ``view.frame`` / ``view.ids``
-* **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (atomic multi-column)
+* **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (several columns)
 * **Reduce** — ``view.scatter_add(col=delta)`` (duplicate ids sum)
 * **Tensor** — ``view.borrow(col)`` / ``view.commit(**cols)``
 
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
 
+``view.set(x=…, y=…)`` writes all its columns in one table update when no
+value is a Polars expression. A Polars expression as a value, as in
+``agents.set(w=pl.col("w") * 0.99)`` or ``agents.w = pl.col("w") * 0.99``, is
+evaluated over the view's rows, so ``pl.col("w").mean()`` on a
+``where(...)`` view is the mean over that view. When the view holds every
+agent in table order, as ``model.agents`` does unless its list was
+reordered, AMBER evaluates the expression with one ``with_columns`` over the
+agent table; for other views it first selects the view's rows by id. A row
+where the expression gives null keeps its value; write ``None`` to store
+nulls. When any value passed to ``set()`` is an expression, ``set()``
+writes the columns one at a time in argument order, so in
+``agents.set(w=pl.col("w") + 1, v=pl.col("w") * 2)`` the value of ``v`` is
+twice the new ``w``.
+
 Column types on writes:
 
 A write never changes a value silently. When every written value converts
-to the column's type exactly, the column keeps its type; otherwise the column
-changes type instead of truncating, rounding or wrapping a value.
+to the column's type exactly, a write of values keeps the column's type;
+otherwise the column changes type instead of truncating, rounding or
+wrapping a value.
 
 * Assigning to a whole column (``agents.col = value``) keeps the column's
   type when the value converts exactly, and otherwise gives the column the
@@ -50,14 +65,44 @@ changes type instead of truncating, rounding or wrapping a value.
   holds integers beyond 2**53, which Float64 cannot represent.
 * Exact conversions are between Boolean, integer and float types, and
   between datetimes or durations of different units with the same time zone.
-  Writes that involve other types, such as strings, lists, structs or Python
-  objects, keep the type Polars chooses: a string written into an Int64
-  column gives a String column, as before.
+  Lists and Arrays of these types follow the same rules element by element:
+  ``[2.5]`` written to a List(Int64) column gives List(Float64), and a
+  partial write of ``[2**53 + 1]`` to a List(Float64) column raises
+  ``TypeError``. When a partial write or new agents widen an Array column, it
+  stays an Array if every new list has its width, and becomes a List column
+  if not, for example for an empty list.
+  Writes that involve other types, such as strings, structs, Python objects,
+  lists of these, or lists nested to another depth, keep the type Polars
+  chooses: a string written into an Int64 column gives a String column, as
+  before.
 * ``None`` stores nulls and keeps the column's type on every route, including
   ``set(col=None)``. Later writes keep the type and the remaining nulls, and
   scatter reductions leave a null cell null.
-* ``commit`` (the tensor lane) is the exception: it keeps the column's type
+* ``commit`` (the tensor lane) is an exception: it keeps the column's type
   and converts the values, so 2.5 committed to an Int64 column stores 2.
+* A Polars expression gives the column the type Polars finds for the
+  expression's values together with the column's values when that type holds
+  the values that rows keep and the new values exactly: ``pl.lit(1.0)``
+  written to an Int64 column gives Float64, while ``1.0`` keeps Int64. When
+  that type would change a value, for example Float64 for an Int64 column
+  holding integers beyond 2**53, or Int64 for a Datetime column, the column
+  takes the type that a partial write of the new values gives it, and the
+  write raises ``TypeError`` when no type holds both. When the expression
+  gives a value for every row, only the new values must fit.
+* Values written one by one are written together without changing any of
+  them: agent attributes set before the agent table is next read, and the
+  items of a Python list assigned to a view or passed to ``add_agents``. They
+  take the type Polars infers for them when it holds every value, and
+  otherwise the first type that holds them all exactly, so ``np.int64(1)``
+  and ``2.5`` give Float64 and ``2**53 + 1`` and ``4.0`` give Int64; when no
+  type holds them, as for ``2**53 + 1`` and ``2.5``, reading the table (or
+  the assignment) raises ``TypeError`` and the table keeps its values.
+* New agents keep the type of a NumPy array or Polars Series passed to
+  ``add_agents``. When their values meet an existing column of another type,
+  in ``add_agents`` or ``add_agent``, the column keeps its type if the values
+  convert to it exactly and otherwise widens as a partial write does; when
+  no type holds the old and the new values exactly, the call raises
+  ``TypeError`` and adds no agents.
 
 These rules are the same on CPU and under ``model.gpu().run()``. A
 device-resident column that receives a value it cannot hold exactly, or a

@@ -2,6 +2,236 @@
 
 ## Unreleased
 
+- A Python-loop call (`agents.step()`, `agents.call()`,
+  `activate_agents()`) gives the same agent table as writes queued one by
+  one when code changes the table without the write queue before the next
+  flush. The call queues a value only when it is not the object the column
+  held before, so writes such as `x = x`, `True` over `True`, or a value
+  written and set back were not queued; a queued write puts its value back
+  over a later change of the table, and these did not. The call now keeps a
+  record of such writes until the next flush. `population.set_agent_value()`,
+  `batch_update()`, `batch_update_by_ids()`, the `population.data` setter and
+  `replace_frame()` queue them before they change those columns, and a flush
+  that gives a column a wider type counts them, as it counts queued writes.
+  Called while agents run, `set_agent_value()`, `batch_update()` and
+  `batch_update_by_ids()` now first end the call's holding of columns, as
+  the other two do, so the agents after them read the changed table. The
+  record costs about 15 ns per write in such a call: on an Apple M2 Pro,
+  100,000 own-field writes take about 1.5 ms more per step.
+- The type a column takes when agents write numbers of mixed types to it no
+  longer depends on the order of the writes. NumPy scalars among values of
+  other types count as the Python numbers they hold: `np.float32(0.5)`
+  written together with integers gives Float64 in any order (before:
+  Float32 when the float32 came first). Writes of one NumPy type keep its
+  type.
+- Python-loop calls that write other agents' fields take less time. A write
+  to a held column looks the agent up in the held values, not in a second
+  table keyed by `id(agent)`. When a quarter or more of a held column's
+  values changed, the flush writes the whole column at once, provided the
+  agent table is still the one the call read and the column keeps its type.
+  Pending writes still hold only the changed values. `model.random` and
+  `model.nprandom` check inline whether the contract monitor records an
+  activation. Steps of the Boltzmann wealth exchange in
+  `benchmarks/run_mesa_style.py`, timed on an Apple M2 Pro (minimum of
+  interleaved runs):
+  - 100,000 agents: 67 ms instead of 80 ms (Mesa 3.5.4: 23 ms).
+  - 1,000,000 agents: 0.94 s instead of 1.32 s (Mesa 3.5.4: 0.34 s).
+- `benchmarks/run_mesa_style.py` times the same Mesa-style agent code
+  (an agent class with `step()`, activated by `self.agents.step()` or Mesa's
+  `self.agents.do("step")`) in AMBER and Mesa 3, and checks that every lane
+  ends in the same state. On an Apple M2 Pro at 100,000 agents and 50 steps,
+  an own-field rule takes 0.21 s in AMBER and 0.71 s in Mesa 3.5.4; the
+  Boltzmann wealth exchange with a random partner takes 5.8 s in AMBER and
+  1.4 s in Mesa. Results and figure: `benchmarks/results/mesa_style.json`
+  and `.svg`.
+- `agents.random()` draws an index into the kept agent ids instead of
+  converting every id to a Python list on each call. With a NumPy generator
+  it returns the same ids as before and leaves the generator in the same
+  state. A call takes about 2.6 µs at 10,000 agents (313 µs before), so a
+  model in which each agent picks a random partner no longer slows down with
+  the square of the population: 10,000 agents for 20 steps run in 1.1 s
+  instead of 45 s.
+- Agent attribute reads in the Python loop keep the agent table's column
+  names and height until the table changes. After 64 reads of the same table,
+  a column that holds no lists, arrays or structs is read from a Python list
+  (tables of up to 1,000,000 rows). A frame handed out through
+  `model.agents_df`, `agents.frame` or the results of `run()` can be edited
+  in place, so reads of it go to the frame itself until the model replaces
+  it.
+- `Model.random`, `Model.nprandom` and `Model.rng` are properties that tell
+  the contract monitor when an activation reads a shared stream. `Model` no
+  longer overrides `__getattribute__`, so reading any other model attribute
+  costs about 7 ns instead of 89 ns. The streams keep their values under the
+  same keys in `model.__dict__`.
+- Each column of the agent table is a data descriptor on the agent class, and
+  `Agent` no longer overrides `__getattribute__`. Looking up a method on an
+  agent costs about 31 ns instead of 274 ns and `agent.model` about 7 ns
+  instead of 101 ns. A column read takes about 0.41 µs and a write about
+  0.40 µs (1.3 µs and 1.0 µs before). A rule that updates one field of
+  100,000 agents in the Python loop runs 20 steps in 3.8 s instead of 6.2 s.
+  A plain class value with a column's name, such as `energy = 10`, is still
+  what `AgentClass.energy` returns and what agents read until the agent table
+  has a column of that name; `vars(AgentClass)` lists one descriptor per
+  column. `super().energy` in a subclass method reads the column, as
+  `self.energy` does; before, it returned the base class's value. Agents of
+  class `Agent` itself read their columns through descriptors on `Agent`.
+  Each subclass gets descriptors of its own, also where `Agent` has one, and
+  a sweep of its agents leaves those on `Agent` in place.
+- An agent method that automatic batching leaves to the Python loop, called
+  as `agents.<method>()` or `agents.call(...)` on at least 64 agents and at
+  least an eighth of the model's agent list, holds the columns of numbers,
+  booleans and strings that its code names in one dict per column while it
+  runs. Its code includes the class methods it names and the base-class
+  definitions that `super()` reaches. A read of a held column is a dict
+  lookup, a write stores the value there and on the instance, and when the
+  call ends each changed value is queued as the write it stands for. Code
+  that reads queued writes or changes the agent table, the agent list or an
+  agent class ends the hold first, and so do writes of `id`, `model`,
+  `__class__` or `__dict__`, attribute deletions, and writes of a held
+  column by objects the call did not load, such as copies of agents. The
+  final agent table, the instance values and what each agent reads are
+  those of the per-write path. A rule that updates one field of 100,000
+  agents runs 20 steps in 1.0 s instead of 3.5 s (Mesa 3.5.4: 0.35 s).
+  Calls under `run(contract=...)` and on a GPU run as before, and so do
+  calls on models that override `_queue_write`, on agent classes that define
+  `__eq__` or `__hash__` or share a column descriptor with one, and on a
+  column while an agent holds a callable under its name. While a call holds
+  a column, `AgentClass.<column>` returns the property that stands in for
+  the column descriptor instead of raising `AttributeError`, and reads of
+  the column do not see in-place edits of an agent frame handed out before
+  the call.
+- `activate_agents()` and `ambr.activate()` hold columns as
+  `agents.<method>()` does, for each phase they call (`step`, and then
+  `advance` in simultaneous mode), unless a contract monitor watches the run.
+  An agent method that calls `activate_agents()` ends the hold of the call it
+  runs in first. While the model has no index from agent ids to table rows,
+  as when nothing has read the agent table since it changed, a column is
+  held only if every agent has a pending write of it, because such reads do
+  not use the table. The final agent table is the same as without holding.
+  Random activation of a rule that updates one field of 100,000 agents runs
+  20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 `shuffle_do`: 1.0 s), and
+  sequential activation in 1.2 s instead of 3.7 s (Mesa `do`: 0.37 s).
+- `Agent.__init__` writes `model`, `id` and `p` into the instance dict when
+  the agent class defines none of these names and does not override
+  `__setattr__`, with the same effects as writing them through
+  `Agent.__setattr__`. Creating an agent costs about 0.4 µs instead of
+  1.0 µs.
+- `add_agents(n, agent_class=...)` reads each new agent's attributes from its
+  instance dict when no GPU run is active, adds them to the new columns as
+  each `setup()` returns, and turns off automatic cyclic garbage collection
+  while it creates the agents (a collector that was off stays off). The
+  columns hold the values each agent has after its own `setup()`, as before.
+  Creating 100,000 agents whose `setup()` sets one attribute takes 0.13 s
+  instead of 0.24 s (Mesa 3.5.4 `create_agents`: 0.13 s), and creating
+  100,000 agents without attributes takes 0.074 s instead of 0.18 s (Mesa:
+  0.13 s).
+- A Polars expression written to every agent, as in
+  `agents.set(wealth=pl.when(w > 0.5).then(w * 0.99).otherwise(w + 0.1))` or
+  `agents.wealth = expr`, is evaluated with one `with_columns` over the agent
+  table when the view covers every row in table order and no id is null.
+  Other views still match their ids and join. Rows where the expression gives
+  null keep their value, as before. A run of 20 steps that writes one such
+  expression per step, setup included, takes 9 ms instead of 0.15 s at
+  100,000 agents and 69 ms instead of 1.8 s at 1,000,000 agents.
+- A Polars expression written to agents no longer changes values silently.
+  Polars gives the column the supertype of its values and the expression's;
+  when that type would round, truncate or reinterpret a value that a row
+  keeps or a new value, the column takes the type that a write of the same
+  values through a view gives it, and the write raises `TypeError` when no
+  type holds both. Before, `agents.set(x=pl.when(pl.col("id") == 0).then(1.5))`
+  turned an Int64 column holding 2**53 + 1 into Float64 and stored 2**53; it
+  now raises `TypeError`, and with `then(1.0)` the column stays Int64. A
+  Datetime and a number written to one column raise `TypeError` instead of
+  turning the datetimes into numbers. Writes whose values Polars' type holds
+  exactly give the same column as before.
+- `add_agents` stores a Polars Series in its own type, as it stores a NumPy
+  array, instead of converting it to Python values: a Float32, Int32 or
+  UInt8 Series no longer becomes Float64 or Int64, a Categorical or Enum
+  Series no longer becomes String, and a nanosecond Datetime or Duration
+  Series keeps its nanoseconds instead of being cut to microseconds.
+- New agents no longer change values when they meet an existing column of
+  another type in `add_agents` or `add_agent`. The column keeps its type when
+  the new values convert to it exactly and otherwise takes the first type
+  that holds the old and the new values exactly, as a write through a view
+  does; when Boolean, integer, float, datetime or duration values have none,
+  `TypeError` is raised and no row is added to the agent table. Before, 2.5
+  added to an Int64 column was stored as 2, 0.1 added to a Float32 column was
+  rounded to Float32, 2 added to a Boolean column became `True`, 300 added to
+  a UInt8 column turned the column into strings, an integer added to a
+  Datetime column became a datetime, and 2**53 + 1 added to a Float64 column
+  was rounded. Strings and other non-numeric values are added as before.
+- Columns that a later `add_agents` or `add_agent` call adds follow the
+  existing columns in the order given. Before, their order depended on
+  Python's string hashing, so it could differ between runs of the same
+  model.
+- Lists and Arrays of Boolean, integer, float, datetime and duration values
+  follow the type rules of single values element by element, on every write
+  route and in `add_agents`. Before, Polars cast their elements without a
+  check: `[3.5]` added to a List(Int64) column was stored as `[3]`, `[300]`
+  added to a List(UInt8) column raised, and a write could round integers
+  beyond 2**53 in a list. Now `[3.5]` gives List(Float64), `[300]` gives
+  List(Int64), and a list that no type holds exactly raises `TypeError`. An
+  Array column that widens stays an Array when the new lists have its width.
+- A write of an Array of the column's type through a view no longer
+  changes null elements. Before, null elements of the column became NaN (and
+  an integer Array column became Float64), null elements of the written
+  values became 0, and the empty slots of a `Memory` written this way became
+  NaN, so `mean()` gave NaN for those agents.
+- `None` assigned to a List or Array attribute of an agent is stored as a
+  null. Before, the write was dropped and the old list kept.
+- Values written one by one reach the agent table without a change: agent
+  attributes set before the table is next read (one at a time or in a sweep
+  of `agents.step()`), and the items of a Python list assigned to a view or
+  passed to `add_agents`. Polars gave such values one inferred type and
+  converted the others to it, so `2**53 + 1` set on one agent and `2.5` on
+  another stored a rounded integer, `2.5` after a NumPy integer was stored as
+  2, `2.5` after a NumPy Boolean as `True` (1.0 in a float column), and a
+  string after a NumPy
+  integer as null. The values now take the inferred type when it holds them
+  all, and otherwise the first type that holds them all exactly; when there
+  is none, `TypeError` names the column and the table keeps its values.
+  `add_agents(2, x=[1, 2.5])` gives Float64 instead of raising a Polars
+  error, and `add_agents(2, x=[[1], [2.5]])` stores `[2.5]` instead of `[2]`.
+- A call to `add_agents(n, agent_class=...)` that raises, in an agent's
+  `setup()` or when the agent table takes the new rows (a column of the
+  wrong length, or values no column type holds), adds no agents. Before,
+  the agents created before the error stayed in `model.agents` without
+  rows in the agent table, and the next call gave its agents the same ids,
+  so `model.agents` listed two agents with one id. The created agents now
+  leave the agent list again, with the writes their `setup()` queued.
+- Agent methods that read and write only the agent's own Int64, Float64 and
+  Boolean fields batch as column operations. They can use `if`, `elif` and
+  `else`, local variables, `and`, `or`, `not`, conditional expressions,
+  comparisons, `+`, `-`, `*`, `/`, `//`, `%`, `abs()`, `min()`, `max()` and
+  integer, float and Boolean constants. Before, own-field updates batched only
+  as additions and subtractions of integer constants under at most one
+  condition. A batch writes each field only for the agents that assign it and
+  gives the same agent table and agent values as the Python loop. A sweep runs
+  in the Python loop when some agent would divide by zero (new fallback kind
+  `division_by_zero`), an integer result would leave the Int64 range, an
+  integer beyond 2**53 meets a float, or a value's type differs from its
+  column's. On an Apple M2 Pro, the rule `if self.wealth > 0.5: self.wealth =
+  self.wealth * 0.99`, `else: self.wealth = self.wealth + 0.1` runs 20 steps
+  over 100,000 agents in 0.17 s instead of 0.87 s in the Python loop (Mesa
+  3.5.4: 0.24 s); with agent creation, the run takes 0.38 s (Mesa: 0.34 s). On
+  an NVIDIA RTX 3090 under `gpu()`, the 20 steps take 0.03 s at 100,000 agents
+  and 0.30 s at 1,000,000.
+- A batched CPU sweep that updates every agent keeps each updated field as
+  one pending column and makes the per-agent pending entries only when code
+  reads or changes them one by one; the next batch and the flush read the
+  column at once. The agent objects receive the new values when code next
+  reads or changes an agent's attributes through the agent (`vars(agent)`,
+  `agent.__dict__`, assignment, deletion, copying, pickling) and at the end
+  of `run()`; until then attribute reads return them from the agent table. A
+  dict kept from an earlier `vars(agent)` call shows them after that. The
+  agent table, attribute reads and the values on the agent objects are those
+  of the Python loop. On an Apple M2 Pro, a step of the rule `if self.wealth
+  > 0.5: self.wealth = self.wealth * 0.99`, `else: self.wealth = self.wealth
+  + 0.1` over 100,000 agents takes about 0.4 ms instead of 6.8 ms: 20 steps
+  take 0.04 s instead of 0.16 s (Mesa 3.5.4: 0.23 s), and with agent creation
+  the run takes 0.26 s instead of 0.37 s (Mesa: 0.32 s). At 1,000,000 agents
+  the 20 steps take 0.41 s instead of 1.69 s (Mesa: 2.62 s).
+
 ## v0.8.0 - 2026-12-05
 
 - `ambr.Network` stores edges between agents as compressed sparse row

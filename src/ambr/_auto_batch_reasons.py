@@ -35,7 +35,7 @@ _SHARED = "shared_random"
 
 _OWN_FIELDS = "Batched methods only update the agent's own fields."
 _ALLOWED_CALLS = (
-    "Batched methods call only self.draw(), min() and max(), or only push() into memories."
+    "Batched methods call only abs(), min(), max() and self.draw(), or only push() into memories."
 )
 _PUSH_FORM = (
     "A method batches its pushes when its body holds only statements such as "
@@ -44,10 +44,12 @@ _PUSH_FORM = (
 )
 _GENERIC = _Reason(
     _UNSUPPORTED,
-    "The method is not one of the batched forms: integer additions or subtractions "
-    "of constants on the agent's own fields behind at most one if test, a "
-    "bounded keyed random walk, or pushes of own fields or constants into memories.",
+    "The method is not one of the batched forms: rules that compute the agent's own "
+    "fields from its own fields, local variables and constants, a keyed draw test with "
+    "integer updates, a bounded keyed random walk, or pushes of own fields or constants "
+    "into memories.",
 )
+_DRAWS = "A method that uses self.draw()"
 
 _SHARED_STREAMS = frozenset({"random", "rng", "nprandom"})
 _SCATTERS = frozenset({"scatter_add", "scatter_max"})
@@ -72,7 +74,7 @@ _FORWARD_CONDITIONS = _NONE_TESTS | {
 }
 _FORWARD_JUMPS = frozenset({"JUMP_FORWARD", "JUMP", "JUMP_NO_INTERRUPT"})
 _ADDS = frozenset({"+", "+=", "-", "-="})
-_SCAN_OPERATORS = _ADDS | {"*", "*=", "%", "%="}
+_SCAN_OPERATORS = _ADDS | {"*", "*=", "/", "/=", "//", "//=", "%", "%="}
 _LEGACY_OPERATORS = {
     "BINARY_ADD": "+", "BINARY_SUBTRACT": "-", "INPLACE_ADD": "+=", "INPLACE_SUBTRACT": "-=",
     "BINARY_MULTIPLY": "*", "INPLACE_MULTIPLY": "*=", "BINARY_MODULO": "%", "INPLACE_MODULO": "%=",
@@ -88,19 +90,16 @@ _LOOP = "The method contains a loop or comprehension. Batched methods run each s
 _TRY = "The method uses try/except or try/finally. Batched methods contain no try blocks."
 _RAISE = "The method raises an exception or uses assert. Batched methods contain neither."
 _WITH = "The method uses a with block. Batched methods contain no with blocks."
-_MATCH = (
-    "The method uses a match statement. Batched methods test at most one condition, "
-    "in one if statement."
-)
+_MATCH = "The method uses a match statement. Batched methods use if, elif and else."
 _INDEX = "The method indexes a list, dict or array. Batched methods read whole fields."
 _BUILD = (
     "The method builds or unpacks a tuple, list, dict, set or string. Batched methods "
     "work with single field values."
 )
-_UNARY = "The method negates or inverts a value. Batched methods add or subtract constants."
+_UNARY = "The method applies ~ or unary +. Batched methods negate with - and test with not."
 _MEMBERSHIP = (
-    "The method tests identity or membership with is or in. Batched if tests compare "
-    "one field with a constant."
+    "The method tests identity or membership with is or in. Batched methods compare "
+    "numbers and Booleans."
 )
 _FUNCTION = (
     "The method creates a function, lambda, comprehension or generator expression. "
@@ -131,7 +130,7 @@ _OP_REASONS = {
                      "SET_ADD", "SET_UPDATE", "MAP_ADD", "DICT_UPDATE", "DICT_MERGE",
                      "FORMAT_VALUE", "FORMAT_SIMPLE", "FORMAT_WITH_SPEC", "CONVERT_VALUE",
                      "UNPACK_SEQUENCE", "UNPACK_EX"), _BUILD),
-    **dict.fromkeys(("UNARY_NEGATIVE", "UNARY_INVERT", "UNARY_NOT", "UNARY_POSITIVE"), _UNARY),
+    **dict.fromkeys(("UNARY_INVERT", "UNARY_POSITIVE"), _UNARY),
     **dict.fromkeys(("IS_OP", "CONTAINS_OP"), _MEMBERSHIP),
     **dict.fromkeys(_NONE_TESTS, _MEMBERSHIP),
     **dict.fromkeys(("MAKE_FUNCTION", "MAKE_CLOSURE", "LOAD_BUILD_CLASS"), _FUNCTION),
@@ -479,11 +478,15 @@ def _chain_reason(base, index, names, called, receiver, line, flow):
         values = base.argval if type(base.argval) is tuple else (base.argval,)
         local = next((value for value in values if value != receiver), None)
         if local is not None:
-            return _unsupported(
-                f"The method uses the local variable {local}. Batched methods use the agent's "
-                "fields and literal constants directly.",
-                line,
-            ), False
+            if called:
+                return calls(".".join([local, *names]))
+            if names:
+                return _unsupported(
+                    f"The method reads {'.'.join([local, *names])}. Batched methods read only "
+                    "the agent's own fields, local variables and literal constants.",
+                    line,
+                ), False
+            return None, False
         if not names:
             return None, False
         dotted = ".".join([receiver, *names])
@@ -512,7 +515,7 @@ def _chain_reason(base, index, names, called, receiver, line, flow):
         return _unsupported(_SUPER, line), False
     dotted = ".".join([base.argval, *names])
     if called or (not names and _global_is_called(base, index, flow)):
-        if dotted in ("min", "max"):
+        if dotted in ("abs", "min", "max"):
             return None, True
         return calls(dotted)
     return _unsupported(
@@ -543,12 +546,10 @@ def _first_unsupported(instructions, lines, receiver, flow):
             if not pending_calls:
                 return _unsupported(_UNKNOWN_CALL, line)
             pending_calls -= 1
-        elif name in ("STORE_FAST", "DELETE_FAST", "STORE_FAST_LOAD_FAST", "STORE_FAST_STORE_FAST",
-                      "STORE_FAST_MAYBE_NULL"):
-            local = op.argval[0] if type(op.argval) is tuple else op.argval
+        elif name == "DELETE_FAST":
             return _unsupported(
-                f"The method assigns the local variable {local}. Batched methods update fields "
-                "directly, as in self.x += 1.",
+                f"The method deletes the local variable {op.argval}. Batched methods assign "
+                "local variables and leave them.",
                 line,
             )
         elif name in ("STORE_SUBSCR", "DELETE_SUBSCR"):
@@ -565,8 +566,8 @@ def _first_unsupported(instructions, lines, receiver, flow):
                 return _unsupported(_INDEX, line)
             if symbol not in _SCAN_OPERATORS:
                 return _unsupported(
-                    f"The method uses the {symbol} operator. Batched updates add or subtract "
-                    "integer constants.",
+                    f"The method uses the {symbol} operator. Batched methods use +, -, *, /, // "
+                    "and %.",
                     line,
                 )
         elif name == "LOAD_CONST" and isinstance(op.argval, CodeType):
@@ -601,20 +602,20 @@ def _condition_reason(code, prefix, receiver, line):
             )
         if sum(op.opname == "LOAD_ATTR" for op in prefix) > 1:
             return _unsupported(
-                "The if test compares two fields. A batched test compares one field with a "
-                "literal constant.",
+                f"The if test compares two fields. {_DRAWS} batches when its test compares one "
+                "field with a literal constant.",
                 line,
             )
         if any(op.opname in _CONSTANT_LOADS and type(op.argval) is not int for op in prefix):
             return _unsupported(
-                f"The if test compares {field} with a non-integer constant. A batched test "
-                "compares an integer field with an integer constant.",
+                f"The if test compares {field} with a non-integer constant. {_DRAWS} batches "
+                "when its test compares an integer field with an integer constant.",
                 line,
             )
     return _unsupported(
-        "The if test is not one of the batched forms: a Boolean or integer field, an "
-        "integer field (optionally % a constant) compared with an integer constant, or a "
-        "keyed draw compared with a constant.",
+        "The if test is not one of the forms that batch in a method that uses self.draw(): "
+        "a keyed draw compared with a constant, a Boolean or integer field, or an integer "
+        "field (optionally % a constant) compared with an integer constant.",
         line,
     )
 
@@ -649,22 +650,22 @@ def _update_reason(code, segment, receiver, line):
         symbol = _operation(segment[-3])
         if source != field:
             return _unsupported(
-                f"The method sets {field} from the field {source}. Batched updates add a "
-                "constant to the same field.",
+                f"The method sets {field} from the field {source}. {_DRAWS} batches updates "
+                "that add a constant to the same field.",
                 line,
             )
         if symbol not in _ADDS:
             return _unsupported(
-                f"The method updates {field} with an operator other than + or -. Batched "
-                "integer updates add or subtract a constant.",
+                f"The method updates {field} with an operator other than + or -. {_DRAWS} "
+                "batches integer updates that add or subtract a constant.",
                 line,
             )
         if len(operand) == 1 and operand[0].opname in _CONSTANT_LOADS:
             value = operand[0].argval
             if type(value) is not int:
                 return _unsupported(
-                    f"The method adds a non-integer constant to {field}. Batched integer updates "
-                    "use whole numbers; Float64 fields batch only in a bounded keyed random walk.",
+                    f"The method adds a non-integer constant to {field}. {_DRAWS} batches integer "
+                    "updates of whole numbers, and Float64 fields only in a bounded keyed random walk.",
                     line,
                 )
             delta = value if symbol in ("+", "+=") else -value
@@ -673,18 +674,19 @@ def _update_reason(code, segment, receiver, line):
             return None
         if len(operand) == 2 and _is_receiver(operand[0], receiver) and operand[1].opname == "LOAD_ATTR":
             return _unsupported(
-                f"The method adds the field {operand[1].argval} to {field}. Batched updates add "
-                "or subtract a literal integer constant.",
+                f"The method adds the field {operand[1].argval} to {field}. {_DRAWS} batches "
+                "updates that add or subtract a literal integer constant.",
                 line,
             )
     elif all(op.opname in _CONSTANT_LOADS or _is_receiver(op, receiver) for op in segment[:-1]):
         return _unsupported(
-            f"The method assigns a new value to {field}. Batched integer updates add or "
-            f"subtract a constant, as in self.{field} += 1.",
+            f"The method assigns a new value to {field}. {_DRAWS} batches integer updates "
+            f"that add or subtract a constant, as in self.{field} += 1.",
             line,
         )
     return _unsupported(
-        f"The update of {field} is not one of the batched forms: self.{field} += constant, "
+        f"The update of {field} is not one of the forms that batch with self.draw(): "
+        f"self.{field} += constant, "
         f"self.{field} -= constant, or a bounded keyed random walk.",
         line,
     )
@@ -701,7 +703,7 @@ def _structure(code, instructions, lines, receiver, plan_length):
     if len(conditions) > 1:
         return _unsupported(
             "The method tests more than one condition (and, or, elif or a nested if). "
-            "Batched methods have at most one if test.",
+            f"{_DRAWS} batches with at most one if test.",
             lines[conditions[1]],
         )
     jumps = [i for i, op in enumerate(body) if op.opname in _FORWARD_JUMPS]
@@ -710,7 +712,7 @@ def _structure(code, instructions, lines, receiver, plan_length):
         position = next((i for i, op in enumerate(instructions) if op.offset == target), None)
         return _unsupported(
             "The method runs code when its if test is false, in an else branch or after "
-            "the if block. A batched if test has no else and ends the method.",
+            f"the if block. {_DRAWS} batches when its if test has no else and ends the method.",
             lines[position if position is not None else conditions[0]],
         )
     conditioned = bool(conditions)
@@ -737,8 +739,8 @@ def _structure(code, instructions, lines, receiver, plan_length):
         field = op.argval
         if field in updates:
             return _unsupported(
-                f"The method updates {field} more than once. Batched methods update each "
-                "field once.",
+                f"The method updates {field} more than once. {_DRAWS} batches when it "
+                "updates each field once.",
                 line,
             )
         reason = _update_reason(code, segment, receiver, line)
@@ -749,8 +751,8 @@ def _structure(code, instructions, lines, receiver, plan_length):
         start = index + 1
         if len(updates) == 5 and not any(walks):
             return _unsupported(
-                "The method updates more than four fields. Batched integer updates change at "
-                "most four fields.",
+                f"The method updates more than four fields. {_DRAWS} batches integer updates "
+                "of at most four fields.",
                 line,
             )
         if walks[-1] != walks[0]:
@@ -771,8 +773,8 @@ def _structure(code, instructions, lines, receiver, plan_length):
         )
     if start != len(body):
         return _unsupported(
-            "The statement computes a value without storing it in a field. Batched "
-            "methods contain only field updates and one if test.",
+            f"The statement computes a value without storing it in a field. {_DRAWS} "
+            "batches when it contains only field updates and one if test.",
             lines[offset + start],
         )
     limit = 160 if walks[0] else 40
@@ -782,6 +784,20 @@ def _structure(code, instructions, lines, receiver, plan_length):
             lines[min(limit, len(lines) - 1)],
         )
     return None
+
+
+def _rule_reason(code, instructions):
+    """Why a method without keyed draws is not an own-field rule.
+
+    Methods that call ``self.draw()`` batch only in the draw forms, which
+    :func:`_structure` explains.
+    """
+    if any(op.opname in _ATTR_LOADS and op.argval == "draw" for op in instructions):
+        return None
+    from ._own_rules import rule_plan
+
+    reason = rule_plan(code)
+    return reason if type(reason) is _Reason else _GENERIC
 
 
 @lru_cache(maxsize=256)
@@ -799,6 +815,7 @@ def explain_method(code: CodeType) -> _Reason:
             or _signature(code)
             or _first_block(instructions, lines)
             or _first_unsupported(instructions, lines, receiver, flow)
+            or _rule_reason(code, instructions)
             or _structure(code, instructions, lines, receiver, len(listed))
             or _GENERIC
         )

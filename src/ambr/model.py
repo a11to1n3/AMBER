@@ -41,10 +41,14 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseModel
+from .base import (
+    AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, kept_out_writes, raw_dict,
+    settle_bindings, take_sweep_rewrites,
+)
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
+from ._dtypes import written_series
 from .gpu import DeviceRNG, _is_cupy_array, to_host
 from .contract import (
     ContractCertificate,
@@ -69,7 +73,7 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import note_instance_change
+from .agent import Agent as _Agent, ensure_columns, note_instance_change, queue_agent_write
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -97,29 +101,75 @@ class _ReplayUnsupported(Exception):
     """A reachable value cannot be restored, so the swap cannot be isolated."""
 
 
+def _scattered(column: pl.Series, positions: Any, values: pl.Series) -> pl.Series:
+    """``column`` with ``values`` at ``positions`` (unique), in the column's type.
+
+    Polars scatters only flat types; a List or Array column takes the values
+    by a gather and a mask instead.
+    """
+    if _nested(column.dtype):
+        index = np.full(column.len(), -1, dtype=np.int64)
+        index[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions), dtype=np.int64)
+        mask = pl.Series(index >= 0)
+        return values.gather(np.maximum(index, 0)).zip_with(mask, column).alias(column.name)
+    return column.clone().scatter(positions, values)
+
+
+def _nested(dtype: Any) -> bool:
+    return isinstance(dtype, (pl.List, pl.Array))
+
+
 class _ColumnWrites(dict):
-    """Pending agent writes that cover every row of a column, from one batch.
+    """Pending agent writes of a column, with the whole column as one Series.
 
     Readers see the usual ``{agent_id: value}`` dict of ``_pending_writes``.
-    The batch also keeps the same values as one Series (``column``) in the
-    order of the table's id column at that time (``ids``), so the flush can
-    write the column at once instead of entry by entry. Any change through
-    the dict methods marks it ``changed``, and the flush then applies it
-    entry by entry like any other pending writes.
+    A batch or a Python-loop sweep also keeps the column's values as one
+    Series (``column``) in the order of the table's id column at that time
+    (``ids``), so the flush can write the column at once instead of entry by
+    entry. Any change through the dict methods marks it ``changed``, and the
+    flush then applies it entry by entry like any other pending writes.
+
+    When the entries cover only some rows, ``base`` is the table that
+    ``column`` holds the other rows' values of, and the flush writes the
+    column at once only while the table is still that one.
+
+    :meth:`deferred` makes the dict entries only when code first reads or
+    changes them as a dict (see :class:`_DeferredColumnWrites`).
     """
 
-    __slots__ = ("column", "ids", "changed")
+    __slots__ = ("column", "ids", "changed", "agent_ids", "base")
 
-    def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series) -> None:
+    def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series,
+                 base: Optional[pl.DataFrame] = None) -> None:
         super().__init__(pairs)
         self.column = column
         self.ids = ids
         self.changed = False
+        self.agent_ids = None
+        self.base = base
+
+    @staticmethod
+    def deferred(agent_ids: List[Any], column: pl.Series, ids: pl.Series) -> "_ColumnWrites":
+        """The writes ``zip(agent_ids, column)``, made into dict entries when first used.
+
+        ``agent_ids`` are unique and in the order of ``ids``, the table's id
+        column, so ``column`` already holds the values in row order; nothing
+        may change the list afterwards.
+        """
+        writes = dict.__new__(_DeferredColumnWrites)
+        writes.column = column
+        writes.ids = ids
+        writes.changed = False
+        writes.agent_ids = agent_ids
+        writes.base = None
+        return writes
 
     def whole_column(self, frame: pl.DataFrame) -> Optional[pl.Series]:
         """The values in ``frame`` row order, or None if they cannot be written at once."""
-        if (self.changed or len(self) != frame.height or len(self.column) != frame.height
+        if (self.changed or len(self.column) != frame.height
                 or "id" not in frame.columns or not frame["id"].equals(self.ids)):
+            return None
+        if len(self) != frame.height and (self.base is None or self.base is not frame):
             return None
         return self.column
 
@@ -154,6 +204,57 @@ class _ColumnWrites(dict):
     def clear(self) -> None:
         self.changed = True
         super().clear()
+
+
+class _DeferredColumnWrites(_ColumnWrites):
+    """:class:`_ColumnWrites` whose dict entries are not made yet.
+
+    A batch replaces most of its pending writes before any code reads them
+    one by one: the next batch and the flush read ``column`` at once. Every
+    dict method first makes the entries from ``agent_ids`` and ``column`` and
+    turns the object into a plain :class:`_ColumnWrites`, so later reads are
+    the usual dict reads. Its length and truth need no entries.
+    """
+
+    __slots__ = ()
+
+    # A method bound before the entries were made, such as ``writes.get``,
+    # still runs these functions afterwards, so each checks the class.
+
+    def _fill(self) -> None:
+        if type(self) is _DeferredColumnWrites:
+            dict.update(self, zip(self.agent_ids, self.column.to_list()))
+            self.__class__ = _ColumnWrites
+
+    def __len__(self) -> int:
+        if type(self) is _DeferredColumnWrites:
+            return len(self.agent_ids)
+        return dict.__len__(self)
+
+    def __bool__(self) -> bool:
+        return _DeferredColumnWrites.__len__(self) > 0
+
+
+def _filled(name: str) -> Any:
+    base = getattr(_ColumnWrites, name)
+
+    def method(self: _ColumnWrites, *args: Any, **kwargs: Any) -> Any:
+        if type(self) is _DeferredColumnWrites:
+            _DeferredColumnWrites._fill(self)
+        return base(self, *args, **kwargs)
+
+    method.__name__ = method.__qualname__ = name
+    return method
+
+
+for _name in (
+    "__contains__", "__getitem__", "__iter__", "__reversed__", "__eq__", "__ne__",
+    "__repr__", "__or__", "__ror__", "__ior__", "__reduce__", "__reduce_ex__",
+    "__sizeof__", "get", "keys", "values", "items", "copy", "__setitem__",
+    "__delitem__", "pop", "popitem", "setdefault", "update", "clear",
+):
+    setattr(_DeferredColumnWrites, _name, _filled(_name))
+del _name
 
 
 # Type flags (CPython ``Py_TPFLAGS_*``). A static type, or a heap type marked
@@ -327,6 +428,89 @@ def _replay_arrays_same(left: np.ndarray, right: np.ndarray) -> bool:
     return bool(np.array_equal(left, right))
 
 
+class _AgentsBefore:
+    """What ``add_agents`` changes before the agent table takes the new rows.
+
+    The agents it creates join the model's agent list, and their ``setup()``
+    can queue writes for their ids. ``restore()`` puts both back, for a call
+    that raises before the table has the new agents.
+    """
+
+    def __init__(self, model: Any, agents: Any, ids: range) -> None:
+        self.model = model
+        self.agents = agents
+        self.ids = ids
+        if agents is not None:
+            self.listed = len(agents._agent_objects)
+            self.agent_type = agents.agent_type
+        # Writes already queued for these ids (none, unless the table lacks
+        # agents that hold them).
+        self.writes = {
+            column: kept
+            for column, writes in model._pending_writes.items()
+            if (kept := {aid: writes[aid] for aid in ids if aid in writes})
+        }
+
+    def restore(self) -> None:
+        agents = self.agents
+        if agents is not None:
+            roster = agents._agent_objects
+            created = roster[self.listed:]
+            del roster[self.listed:]
+            by_id = agents._agents_by_id
+            for agent in created:
+                by_id.pop(agent.id, None)
+            agents.agent_type = self.agent_type
+        pending = self.model._pending_writes
+        for column in list(pending):
+            writes = pending[column]
+            for aid in self.ids:
+                if aid in writes:
+                    del writes[aid]
+            if column in self.writes:
+                writes.update(self.writes[column])
+            if not writes:
+                del pending[column]
+
+
+# Instance attributes of an agent that add_agents does not turn into columns,
+# besides ``_``-prefixed names.
+_AGENT_INTERNAL_NAMES = frozenset({"model", "id", "p"})
+_AGENT_DICT_PROPERTY = _Agent.__dict__["__dict__"]
+
+
+def _reads_instance_dict(cls: Any) -> bool:
+    """Whether ``vars()`` of a ``cls`` instance returns its instance dict unchanged.
+
+    True when the first ``__dict__`` along the MRO is the plain slot or the
+    ``ambr.Agent`` property, which only first syncs pending GPU writes.
+    """
+    if not isinstance(cls, type) or not issubclass(cls, BaseAgent):
+        return False
+    for klass in cls.__mro__:
+        descriptor = klass.__dict__.get("__dict__")
+        if descriptor is not None:
+            return descriptor is _AGENT_DICT_PROPERTY or type(descriptor) is types.GetSetDescriptorType
+    return False
+
+
+@contextmanager
+def _collector_paused():
+    """Turn off automatic cyclic garbage collection for the block.
+
+    Creating agents allocates many objects that the collector tracks, and
+    each automatic collection would walk them again while more are created.
+    """
+    if not gc.isenabled():
+        yield
+        return
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
 class Model(BaseModel):
     """Base class for all simulation models (Polars-backed agent table)."""
 
@@ -417,16 +601,49 @@ class Model(BaseModel):
         from .sequences import AgentList
         self.agents = AgentList(self, [])
 
-    def __getattribute__(self, name: str) -> Any:
-        if name in ("random", "rng", "nprandom"):
-            monitor = object.__getattribute__(self, "__dict__").get("_contract")
-            if monitor is not None and monitor._current_activation is not None:
-                if monitor._in_replay:
-                    monitor._replay_used_shared_rng = True
-                elif monitor.active:
-                    monitor._used_shared_rng = True
-                    monitor._shared_rng_activations.add(monitor._current_activation)
-        return super().__getattribute__(name)
+    def _note_shared_rng(self) -> None:
+        """Tell the contract monitor that an activation read a shared stream."""
+        monitor = self.__dict__.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            if monitor._in_replay:
+                monitor._replay_used_shared_rng = True
+            elif monitor.active:
+                monitor._used_shared_rng = True
+                monitor._shared_rng_activations.add(monitor._current_activation)
+
+    # The shared streams keep their values under the same instance keys, so
+    # code that reads ``model.__dict__["random"]`` is unchanged. A read tells
+    # the contract monitor only while it records an activation; agents read
+    # ``model.random`` once per call, so the check stays inline.
+    @property
+    def random(self):
+        attrs = self.__dict__
+        monitor = attrs.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            self._note_shared_rng()
+        try:
+            return attrs["random"]
+        except KeyError:
+            raise AttributeError("random") from None
+
+    @random.setter
+    def random(self, value) -> None:
+        self.__dict__["random"] = value
+
+    @property
+    def nprandom(self):
+        attrs = self.__dict__
+        monitor = attrs.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            self._note_shared_rng()
+        try:
+            return attrs["nprandom"]
+        except KeyError:
+            raise AttributeError("nprandom") from None
+
+    @nprandom.setter
+    def nprandom(self, value) -> None:
+        self.__dict__["nprandom"] = value
 
     def cpu(self, mode: Optional[str] = None) -> "Model":
         """Place the next :meth:`run` on CPU. Returns ``self`` for chaining.
@@ -547,6 +764,7 @@ class Model(BaseModel):
     @property
     def rng(self):
         """Step RNG — device RNG during ``gpu()`` runs, NumPy otherwise."""
+        self._note_shared_rng()
         return active_rng(self)
 
     @rng.setter
@@ -561,10 +779,21 @@ class Model(BaseModel):
         whole-column read of every column, as with a column view.
         """
         frame = self._agents_frame()
+        self._hand_out_frame(frame)
         monitor = self._contract
         if monitor.active:
             monitor.record_frame_read(frame.columns)
         return frame
+
+    def _hand_out_frame(self, frame: pl.DataFrame) -> None:
+        """Note that code outside AMBER holds ``frame`` and may edit it in place.
+
+        Agent attribute reads then read this frame cell by cell instead of
+        from cached columns, until the model replaces its frame.
+        """
+        state = self.__dict__
+        state["_ambr_handed_out_frame_id"] = id(frame)
+        state.pop("_ambr_read_cache", None)
 
     def _agents_frame(self) -> pl.DataFrame:
         """Return :attr:`agents_df` without recording a contract read.
@@ -590,6 +819,7 @@ class Model(BaseModel):
 
     @agents_df.setter
     def agents_df(self, value):
+        end_active_sweep()
         sync_agent_writes(self)
         self._pending_writes = {}
         self._set_frame(value)
@@ -620,14 +850,7 @@ class Model(BaseModel):
         if written_columns is not None and self._contract.active:
             self._contract.record_commit(written_columns, target_ids)
 
-    def _queue_write(self, column: str, agent_id: Any, value: Any) -> None:
-        self._pending_writes.setdefault(column, {})[agent_id] = value
-        # Contract: count ordinary writes per (column, id) within a step so a
-        # second write to an already-written cell (which the buffer would
-        # silently clobber) is detectable as a partial-map conflict.
-        contract = self._contract
-        if contract.active:
-            contract.record_buffered_write(column, agent_id)
+    _queue_write = queue_agent_write
 
     def _bump_id_version(self) -> None:
         """Invalidate id→row caches after the agent id set changes."""
@@ -643,6 +866,11 @@ class Model(BaseModel):
         and scatter into Python lists (preserves ``None``; cheaper than a wide
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
+        end_active_sweep()
+        # The writes sweeps kept out of the queue for these columns (see
+        # ambr.base): after this flush, they no longer matter.
+        records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
+        rewrites = take_sweep_rewrites(records, columns) if records else None
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.exposed_frame is not None:
             reconcile_host_frame(self, execution)
@@ -662,14 +890,21 @@ class Model(BaseModel):
         else:
             for name in selected:
                 del pending[name]
-        self._apply_pending_writes(selected)
+        self._apply_pending_writes(selected, rewrites)
         if selected.keys() & memories(self).keys():
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
-    def _apply_pending_writes(self, pending) -> None:
+    def _apply_pending_writes(self, pending, rewrites=None) -> None:
+        """Write ``pending`` (column -> {agent id: value}) into the agent table.
+
+        ``rewrites`` holds, by column, the records of writes that sweeps kept
+        out of the queue (see ambr.base); they take part when a column's
+        type widens, as they do when every write is queued.
+        """
         df = self.population.data
+        written_columns = list(pending)
 
         # Empty / missing id: build the frame entirely from the buffer.
         if df.is_empty() or "id" not in df.columns:
@@ -678,8 +913,8 @@ class Model(BaseModel):
             for col, id_to_val in pending.items():
                 data_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
             self.population.replace_frame(pl.DataFrame(
-                [pl.Series(k, v, strict=False) for k, v in data_cols.items()]
-            ))
+                [written_series(k, v) for k, v in data_cols.items()]
+            ), written_columns)
             self._bump_id_version()
             return
 
@@ -704,7 +939,7 @@ class Model(BaseModel):
         # Series: write those columns at once, with the same type rules.
         whole = []
         for col, id_to_val in pending.items():
-            if type(id_to_val) is not _ColumnWrites or col in declared or col in missing:
+            if not isinstance(id_to_val, _ColumnWrites) or col in declared or col in missing:
                 continue
             column = id_to_val.whole_column(df)
             target = None if column is None else partial_write_dtype(df[col], column, col)
@@ -715,18 +950,34 @@ class Model(BaseModel):
             done = {column.name for column in whole}
             pending = {col: id_to_val for col, id_to_val in pending.items() if col not in done}
             if not pending:
-                self.population.replace_frame(df)
+                self.population.replace_frame(df, written_columns)
                 return
 
-        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
-
+        # The values of each column as one Series that holds each exactly
+        # (agents write them one by one), with the ids they belong to.
         targets: Dict[str, Any] = {}
-        for col, id_to_val in pending.items():
+        written_by_col: Dict[str, Tuple[List[Any], pl.Series]] = {}
+        for col, id_to_val in list(pending.items()):
             if col in declared:
                 continue  # A memory keeps its array type; pushes check each value.
             if col in df.columns:
-                written = pl.Series(col, list(id_to_val.values()), strict=False)
-                targets[col] = partial_write_dtype(df[col], written, col)
+                written = written_series(col, list(id_to_val.values()))
+                target = partial_write_dtype(df[col], written, col)
+                if rewrites and col in rewrites and target != df.schema[col]:
+                    # The type widens: the values chosen from include the
+                    # writes sweeps kept out of the queue.
+                    added = dict(id_to_val)
+                    for record in rewrites[col]:
+                        for agent_id, value in kept_out_writes(record):
+                            added.setdefault(agent_id, value)
+                    if len(added) != len(id_to_val):
+                        pending[col] = id_to_val = added
+                        written = written_series(col, list(id_to_val.values()))
+                        target = partial_write_dtype(df[col], written, col)
+                written_by_col[col] = (list(id_to_val), written)
+                targets[col] = target
+
+        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
 
         # Fast path: shared id→row index + list scatter (keeps None, not nan).
         try:
@@ -744,16 +995,10 @@ class Model(BaseModel):
                     # Cast the column and the written values to the chosen
                     # type (both convert exactly), then scatter, so no value
                     # passes through an inferred type that could round it.
-                    written_at = [
-                        (int(pos), id_to_val[aid])
-                        for aid, pos in zip(touched_ids, positions)
-                        if aid in id_to_val
-                    ]
-                    written = pl.Series(col, [value for _, value in written_at], strict=False)
+                    keys, written = written_by_col[col]
                     column = df[col] if df.schema[col] == target else df[col].cast(target)
-                    new_cols.append(
-                        column.clone().scatter([pos for pos, _ in written_at], written.cast(target))
-                    )
+                    where = resolve_positions(self, df, np.asarray(keys))
+                    new_cols.append(_scattered(column, where, written.cast(target)))
                     continue
                 base = (
                     df[col].to_list()
@@ -770,7 +1015,7 @@ class Model(BaseModel):
                     if target == pl.Object
                     else pl.Series(col, base, strict=False)
                 )
-            self.population.replace_frame(df.with_columns(new_cols))
+            self.population.replace_frame(df.with_columns(new_cols), written_columns)
             return
         except Exception:
             pass
@@ -779,10 +1024,14 @@ class Model(BaseModel):
         update_cols: Dict[str, list] = {"id": touched_ids}
         for col, id_to_val in pending.items():
             update_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
-        update_df = pl.DataFrame(
-            [pl.Series(k, v, strict=False) for k, v in update_cols.items()]
-        )
-        self.population.replace_frame(df.update(update_df, on="id", how="left"))
+        update = [written_series(k, v) for k, v in update_cols.items()]
+        # Written values and their columns take the chosen type (both convert
+        # exactly), so the join does not choose another.
+        chosen = {col: t for col, t in targets.items() if t is not None and t != pl.Object}
+        update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
+        df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
+        update_df = pl.DataFrame(update)
+        self.population.replace_frame(df.update(update_df, on="id", how="left"), written_columns)
 
     # --- snapshot-view contract seams ---------------------------------------
 
@@ -1437,7 +1686,7 @@ class Model(BaseModel):
     @staticmethod
     def _replay_owner_id(owners: Tuple[Any, ...], index: int) -> Any:
         try:
-            return object.__getattribute__(owners[index], "__dict__").get("id")
+            return raw_dict(owners[index]).get("id")
         except Exception:
             return index
 
@@ -1531,7 +1780,7 @@ class Model(BaseModel):
             found = 0
             slots_cache: Dict[int, Tuple[Tuple[str, Any], ...]] = {}
             for index, owner in enumerate((self, *owners), start=-1):
-                attrs = object.__getattribute__(owner, "__dict__")
+                attrs = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else Model._is_replay_agent_attr
                 for name, value in attrs.items():
                     if owned(name):
@@ -1681,6 +1930,8 @@ class Model(BaseModel):
         "_activation",
         "_activation_override_order",
         "_agent_vars",
+        "_ambr_handed_out_frame_id",
+        "_ambr_read_cache",
         "_auto_batch_enabled",
         "_auto_batch_fallbacks",
         "_auto_batched_agent_calls",
@@ -1998,7 +2249,7 @@ class Model(BaseModel):
         kind = type(member)
         items: List[Tuple[Tuple[str, str], Any]] = []
         try:
-            attrs = object.__getattribute__(member, "__dict__")
+            attrs = raw_dict(member)
         except AttributeError:
             attrs = None
         if attrs is not None:
@@ -2043,12 +2294,12 @@ class Model(BaseModel):
                     del wanted[key]
                 continue
             if place == "dict":
-                dict.__delitem__(object.__getattribute__(member, "__dict__"), name)
+                dict.__delitem__(raw_dict(member), name)
             else:
                 dict(Model._replay_member_slots(kind))[name].__delete__(member)
         for (place, name), value in wanted.items():
             if place == "dict":
-                dict.__setitem__(object.__getattribute__(member, "__dict__"), name, value)
+                dict.__setitem__(raw_dict(member), name, value)
             else:
                 dict(Model._replay_member_slots(kind))[name].__set__(member, value)
 
@@ -2128,7 +2379,7 @@ class Model(BaseModel):
         NumPy's own, found under its name in its NumPy module, are supported.
         """
         try:
-            attrs = object.__getattribute__(value, "__dict__")
+            attrs = raw_dict(value)
         except AttributeError:
             attrs = None  # a ufunc before NumPy 2 has no attribute dict
         if attrs is not None and type(attrs) is not dict:
@@ -2198,7 +2449,7 @@ class Model(BaseModel):
         """
         kind = type(value)
         if kind is types.SimpleNamespace:
-            return object.__getattribute__(value, "__dict__"), ()
+            return raw_dict(value), ()
         if type(kind) not in _REPLAY_PLAIN_METACLASSES:
             return None
         mro = kind.__mro__
@@ -2409,7 +2660,7 @@ class Model(BaseModel):
         nodes: Dict[int, Any] = {}
         anchors = self._replay_anchors()
         # Locals, not attribute lookups: this runs for every private value of
-        # every agent, and the model's __getattribute__ is not free.
+        # every agent.
         scalar_types = Model._REPLAY_SCALAR_TYPES
         dict_types = Model._REPLAY_DICT_TYPES
         is_leaf = Model._is_replay_leaf
@@ -2504,7 +2755,7 @@ class Model(BaseModel):
                 ]))
             elif kind in dict_types:
                 if kind is AttrDict or kind is Counter or kind is OrderedDict:
-                    if object.__getattribute__(value, "__dict__"):
+                    if raw_dict(value):
                         raise _ReplayUnsupported(f"a {kind.__name__} with instance attributes")
                 nodes[oid] = ("dict", value, ((), None))
                 pairs = []
@@ -2580,7 +2831,7 @@ class Model(BaseModel):
                 nodes[oid] = ("wrapper", value, ())
                 nodes[oid] = ("wrapper", value, (
                     capture(value.__func__, opaque),
-                    capture(object.__getattribute__(value, "__dict__"), opaque),
+                    capture(raw_dict(value), opaque),
                 ))
             elif kind is property:
                 nodes[oid] = ("wrapper", value, ())
@@ -2716,7 +2967,7 @@ class Model(BaseModel):
 
         try:
             for index, owner in enumerate((self, *owners), start=-1):
-                attrs = object.__getattribute__(owner, "__dict__")
+                attrs = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else Model._is_replay_agent_attr
                 for name, value in list(attrs.items()):
                     if owned(name):
@@ -2935,7 +3186,7 @@ class Model(BaseModel):
             }
             targets = (self, *owners)
             for index, owner in enumerate(targets, start=-1):
-                live = object.__getattribute__(owner, "__dict__")
+                live = raw_dict(owner)
                 owned = self._is_replay_model_attr if index < 0 else self._is_replay_agent_attr
                 for name in [
                     name for name in live
@@ -2953,7 +3204,7 @@ class Model(BaseModel):
                 if where == "slot":
                     dict(self._replay_slots(type(owner), slots_cache))[name].__set__(owner, value)
                 else:
-                    object.__getattribute__(owner, "__dict__")[name] = value
+                    raw_dict(owner)[name] = value
         except Exception:
             fail(None)
             return False
@@ -3331,11 +3582,12 @@ class Model(BaseModel):
         Private lists, dicts, sets, and numeric arrays also keep a copy of
         their top-level contents, which the restore writes back in place.
         """
+        settle_bindings()
         saved: List[Tuple[Any, Dict[str, Any], List[Tuple[Any, Any]]]] = []
         for agent in self._agent_objects():
             attrs: Dict[str, Any] = {}
             contents: List[Tuple[Any, Any]] = []
-            for key, value in object.__getattribute__(agent, "__dict__").items():
+            for key, value in raw_dict(agent).items():
                 if key == "_ambr_container_cells":
                     attrs[key] = value.copy()
                     continue
@@ -3363,7 +3615,7 @@ class Model(BaseModel):
         ok = True
         note_instance_change()
         for agent, attrs, contents in saved:
-            live = object.__getattribute__(agent, "__dict__")
+            live = raw_dict(agent)
             live.clear()
             live.update(attrs)
             ok = self._write_back_contents(contents) and ok
@@ -3402,7 +3654,7 @@ class Model(BaseModel):
             row = rows.get(agent.id)
             if row is None:
                 continue
-            attrs = object.__getattribute__(agent, "__dict__")
+            attrs = raw_dict(agent)
             attrs.pop("_ambr_container_cells", None)
             for key in list(attrs):
                 if key in ("model", "id", "p") or str(key).startswith("_"):
@@ -3764,7 +4016,7 @@ class Model(BaseModel):
                 fluent placement and ``parameters['mode']``.
             device: ``'cpu'`` or ``'gpu'``. Overrides :meth:`cpu` / :meth:`gpu`.
                 Legacy alias: ``backend=``.
-            auto_batch: batch eligible own-field integer updates on the selected device.
+            auto_batch: batch eligible own-field agent rules on the selected device.
                 Set to ``False`` to execute every agent call in Python.
                 ``results.info["auto_batch"]["fallbacks"]`` lists each agent
                 method that ran in the Python loop and the reason.
@@ -3838,6 +4090,8 @@ class Model(BaseModel):
             run_error = exc
             raise
         finally:
+            # After the run, each agent instance holds its last written values.
+            settle_bindings()
             # Teardown must not mask the original simulation exception.
             try:
                 end_execution(self)
@@ -3935,11 +4189,13 @@ class Model(BaseModel):
                 },
             },
         )
+        final_frame = self._agents_frame()
+        self._hand_out_frame(final_frame)
         results = RunResults(
             info=info,
             # agents_df flushes the buffered write queue so OOP /
             # update_agent_data writes land in the returned frame.
-            agents=self._agents_frame(),
+            agents=final_frame,
             model=model_df,
         )
         if self._contract.mode != "off":
@@ -3988,6 +4244,17 @@ class Model(BaseModel):
         Scalar kwargs broadcast; list / ``np.ndarray`` / ``pl.Series`` values
         must have length ``n``. Pass ``agent_class=`` to also spin up Python
         instances so ``AgentList.call`` and per-agent iteration work.
+
+        A NumPy array or Polars Series keeps its type. An existing column
+        keeps its type when the new values convert to it exactly, and
+        otherwise takes the first type that holds the old and the new values
+        exactly; when Boolean, integer, float, datetime or duration values
+        have none, TypeError is raised before any row is added to the agent
+        table.
+
+        When a ``setup()`` or the new rows raise, the model keeps the agents
+        it had: the agents created by the call leave the agent list, with the
+        writes their ``setup()`` queued, and the error propagates.
         """
         from .sequences import AgentList
 
@@ -4016,25 +4283,53 @@ class Model(BaseModel):
             self.agents.agent_type = agent_class
         if agent_class is not None and n > 0:
             agent_columns: Dict[str, Any] = dict(columns)
+            # vars() of an Agent first brings pending GPU writes into the
+            # instance and stores the values batches left on earlier agents;
+            # a new agent outside a GPU run has neither, so read the dict.
+            plain_vars = _reads_instance_dict(agent_class) and not (
+                execution is not None and execution.config.device == "gpu"
+            )
+            # The attributes each agent has after its setup(), as columns in
+            # agent order. An agent with the first agent's attribute names
+            # adds one value to each of that agent's columns.
             extras: Dict[str, list] = {}
-            for i in range(n):
-                aid = start_id + i
-                agent = agent_class(self, aid)
-                agent.setup()
-                # Forward non-internal Python attrs set in setup()
-                for k, v in vars(agent).items():
-                    if k in {"model", "id", "p"} or k.startswith("_"):
-                        continue
-                    extras.setdefault(k, []).append(v)
-                if isinstance(self.agents, AgentList):
-                    self.agents.append(agent)
-                    if self.agents.agent_type is None:
-                        self.agents.agent_type = agent_class
-            # Merge extras into columns, with explicit columns taking priority
-            for k, vals in extras.items():
-                if k not in agent_columns:
-                    agent_columns[k] = vals
-            self.population.batch_add_agents(n, step=self.t, **agent_columns)
+            first_names: Optional[set] = None
+            first_columns: List[Tuple[str, list]] = []
+            listed = self.agents if isinstance(self.agents, AgentList) else None
+            before = _AgentsBefore(self, listed, range(start_id, start_id + n))
+            try:
+                with _collector_paused():
+                    for i in range(n):
+                        agent = agent_class(self, start_id + i)
+                        agent.setup()
+                        state = instance_dict(agent) if plain_vars and type(agent) is agent_class else vars(agent)
+                        if state.keys() == first_names:
+                            for k, vals in first_columns:
+                                vals.append(state[k])
+                        else:
+                            # Forward non-internal Python attrs set in setup()
+                            for k, v in state.items():
+                                if k in _AGENT_INTERNAL_NAMES or k.startswith("_"):
+                                    continue
+                                extras.setdefault(k, []).append(v)
+                            if first_names is None:
+                                first_names = set(state)
+                                first_columns = list(extras.items())
+                        agents = self.agents
+                        if isinstance(agents, AgentList):
+                            agents.append(agent)
+                            if agents.agent_type is None:
+                                agents.agent_type = agent_class
+                # Merge extras into columns, with explicit columns taking priority
+                for k, vals in extras.items():
+                    if k not in agent_columns:
+                        agent_columns[k] = vals
+                self.population.batch_add_agents(n, step=self.t, **agent_columns)
+            except BaseException:
+                # A setup() or the new rows raised: the agent table has none
+                # of the new agents, so the agent list keeps none either.
+                before.restore()
+                raise
             # Explicit initial values take precedence over agent setup defaults.
             for column in columns:
                 pending = self._pending_writes.get(column)
@@ -4045,6 +4340,8 @@ class Model(BaseModel):
                         self._pending_writes.pop(column)
             self._bump_id_version()
             ensure_memory_columns(self)
+            # Read every column the new agents have through the agent table.
+            ensure_columns(agent_class, self.population.data.columns)
             refresh_tracked_device_columns(self)
             return self.agents
 
@@ -4074,6 +4371,7 @@ class Model(BaseModel):
             "Model.update_agent_data(...)",
             "agent.<col> = value or agents.at[id].set(**cols)",
         )
+        end_active_sweep()
         monitor = self._contract
         for key, value in data.items():
             self._queue_write(key, agent_id, value)

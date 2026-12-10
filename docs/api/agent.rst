@@ -35,11 +35,17 @@ Basic Usage
            self.add_agents(100, agent_class=MyAgent)
 
        def step(self):
-           for agent in self.agents:
-               agent.step()
+           # call step() on every agent
+           self.agents.step()
 
    results = MyModel({"steps": 5, "seed": 0, "show_progress": False}).run()
    print(results.agents.head().to_dicts())
+
+``self.agents.step()`` calls ``step`` on every agent. AMBER batches the call
+when it supports the rule, as here, and otherwise holds the agent columns
+the method uses while the call runs. A ``for agent in self.agents`` loop
+makes one plain Python call per agent and gets neither; see
+:doc:`../going_faster`.
 
 Custom Agent Classes
 --------------------
@@ -50,6 +56,11 @@ after construction; ``Agent`` provides a default no-op ``setup`` and
 routes attribute writes into the columnar DataFrame. ``BaseAgent`` is a
 low-level primitive without ``setup`` or DataFrame sync — inheriting from
 it alone raises ``AttributeError: ... has no attribute 'setup'``.
+
+When a ``setup()`` raises during ``add_agents(n, agent_class=...)``, or the
+agent table cannot take the new rows, the call adds no agents: the agents it
+created leave ``model.agents`` again, with the writes their ``setup()``
+queued, and the error propagates.
 
 .. code-block:: python
 

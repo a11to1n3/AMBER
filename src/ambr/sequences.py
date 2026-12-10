@@ -19,6 +19,7 @@ Columnar writes share helpers in this module plus:
 
 from __future__ import annotations
 
+from operator import methodcaller
 from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import numpy as np
@@ -27,11 +28,23 @@ import polars as pl
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent, id_assignments
+from .base import end_active_sweep
+from . import _sweep
+from . import base as _base
 from .model import Model
 from ._auto_batch import _CALL_ARGUMENTS, note_unbatched, try_batch
 from .performance import apply_scatter_add, apply_scatter_write
 from .gpu import host_value
-from ._dtypes import array_exact, exact_cast, kept_type, numpy_dtype, partial_write_dtype
+from ._dtypes import (
+    array_exact,
+    exact_cast,
+    expression_write_dtype,
+    kept_type,
+    null_elements,
+    numpy_dtype,
+    partial_write_dtype,
+    written_series,
+)
 
 
 # Names that must live on the Python instance, not as DataFrame columns.
@@ -88,12 +101,11 @@ def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
     value = host_value(value)
     if isinstance(value, pl.Series):
         series = value
+    elif isinstance(value, list):
+        # A list of values (agents' or the caller's) holds each one exactly.
+        series = written_series(name, value)
     else:
-        data = (
-            value
-            if isinstance(value, (list, np.ndarray))
-            else [value] * n
-        )
+        data = value if isinstance(value, np.ndarray) else [value] * n
         series = pl.Series(name, data, strict=False)
     if series.len() != n:
         raise ValueError(
@@ -132,7 +144,7 @@ def _widened(df: pl.DataFrame, values: pl.Series, name: str):
         return df, values
     target = partial_write_dtype(df[name], values, name)
     if target is None:
-        # Strings, lists, structs, objects: the update join chooses the type.
+        # Strings, structs, objects, lists of these: the update join chooses the type.
         return df, values
     if df.schema[name] != target:
         df = df.with_columns(df[name].cast(target))
@@ -256,6 +268,10 @@ class _BaseView:
                         elif count := try_batch(self, name):
                             return np.full(count, None, dtype=object)
                         results = self._call_agents(name, args, kwargs, optional=False)
+                        if results and results.count(None) == len(results):
+                            # What np.array returns for these, without
+                            # inspecting each result.
+                            return np.full(len(results), None, dtype=object)
                         try:
                             return np.array(results)
                         except (ValueError, TypeError):
@@ -312,7 +328,8 @@ class _BaseView:
 
         Path selection (fast → slow):
 
-        1. Polars expression → filter + join
+        1. Polars expression → ``with_columns`` over the whole table, or
+           filter + join for a view of fewer rows or another order
         2. Full population → single ``with_columns``
         3. Unique subset + numeric column → Numba/NumPy scatter-write
         4. Fallback → ``df.update(on='id')``
@@ -333,16 +350,38 @@ class _BaseView:
         if isinstance(value, pl.Expr):
             df = model._agents_frame()
             _record_expression_reads(model, df, value)
-            sub = df.filter(pl.col("id").is_in(ids.to_list())).select(
-                pl.col("id"), value.alias("__new__")
-            )
-            df = _ensure_columns(df, [name])
-            joined = df.join(sub, on="id", how="left").with_columns(
+            if (
+                _is_full_population(ids, df)
+                and not df["id"].null_count()
+                and "__new__" not in df.columns
+            ):
+                # The view is every row in table order, which the filter
+                # below keeps and the join matches row by row.
+                computed = df.with_columns(value.alias("__new__"))
+            else:
+                sub = df.filter(pl.col("id").is_in(ids.to_list())).select(
+                    pl.col("id"), value.alias("__new__")
+                )
+                computed = _ensure_columns(df, [name]).join(sub, on="id", how="left")
+            computed = _ensure_columns(computed, [name])
+            joined = computed.with_columns(
                 pl.when(pl.col("__new__").is_not_null())
                 .then(pl.col("__new__"))
                 .otherwise(pl.col(name))
                 .alias(name)
             ).drop("__new__")
+            # Polars gives the column the supertype of its values and the
+            # expression's. When that type would change a kept or a new
+            # value, the column takes the type a partial write of the new
+            # values gives it, or the write raises TypeError.
+            new = computed["__new__"]
+            dtype = expression_write_dtype(computed[name], new, joined.schema[name], name)
+            if dtype is not None:
+                joined = computed.with_columns(
+                    new.cast(dtype, strict=False)
+                    .zip_with(new.is_not_null(), computed[name].cast(dtype, strict=False))
+                    .alias(name)
+                ).drop("__new__")
             model._set_frame(joined, written_columns=[name], target_ids=ids)
             return
 
@@ -413,6 +452,9 @@ class _BaseView:
             and values.dtype == df.schema[name]
             and numpy_dtype(values.dtype) is not None
             and not df[name].null_count()
+            # An Array with a null element becomes NaN or 0 in NumPy.
+            and not null_elements(values)
+            and not null_elements(df[name])
         ):
             try:
                 if positions is None:  # a subview in full table order
@@ -582,6 +624,7 @@ class _BaseView:
 
     def _call_agents(self, method_name, args, kwargs, *, optional):
         model = self.__dict__["model"]
+        end_active_sweep()
         monitor = model._contract
         ordered = self
         if monitor.active:
@@ -594,28 +637,39 @@ class _BaseView:
                 raise ValueError("replay requires one activation sweep")
             ordered = _replay_order(list(self), model, override)
         traced = monitor.active or monitor._in_replay
+        # Hold the columns the method names in dicts keyed by agent while it
+        # runs (ambr._sweep), so reads and writes skip the column descriptors
+        # and the write queue.
+        sweep = None if traced else _sweep.begin(model, method_name, len(self))
         results = []
-        with model._watch_sweep_rng():
-            for agent in ordered:
-                aid = getattr(agent, "id", None) if traced else None
-                if aid is not None:
-                    if monitor._in_replay:
-                        monitor._current_activation = aid
-                    else:
-                        monitor.begin_activation(aid)
-                try:
-                    if optional:
-                        method = getattr(agent, method_name, None)
-                        if callable(method):
-                            results.append(method(*args, **kwargs))
-                    else:
-                        results.append(getattr(agent, method_name)(*args, **kwargs))
-                finally:
+        try:
+            with model._watch_sweep_rng():
+                if not traced and not optional:
+                    results = list(map(methodcaller(method_name, *args, **kwargs), ordered))
+                    return results
+                for agent in ordered:
+                    aid = getattr(agent, "id", None) if traced else None
                     if aid is not None:
                         if monitor._in_replay:
-                            monitor._current_activation = None
+                            monitor._current_activation = aid
                         else:
-                            monitor.end_activation()
+                            monitor.begin_activation(aid)
+                    try:
+                        if optional:
+                            method = getattr(agent, method_name, None)
+                            if callable(method):
+                                results.append(method(*args, **kwargs))
+                        else:
+                            results.append(getattr(agent, method_name)(*args, **kwargs))
+                    finally:
+                        if aid is not None:
+                            if monitor._in_replay:
+                                monitor._current_activation = None
+                            else:
+                                monitor.end_activation()
+        finally:
+            if sweep is not None:
+                sweep.end()
         return results
 
     def random(self, n: int = 1, replace: bool = False):
@@ -624,8 +678,8 @@ class _BaseView:
         Returns a single id when ``n == 1``, otherwise a list of ids.
         Uses ``model.rng`` when available.
         """
-        ids = self._ids_series().to_list()
-        if not ids:
+        series = self._ids_series()
+        if not len(series):
             raise ValueError("cannot sample from an empty agent view")
         n = int(n)
         if n < 1:
@@ -635,7 +689,12 @@ class _BaseView:
         if rng is None:
             rng = np.random.default_rng()
         if n == 1 and not replace:
-            return int(rng.choice(ids))
+            if type(rng) is np.random.Generator:
+                # Same draw and stream position as rng.choice(ids), without
+                # building the list of ids on every call.
+                return int(series[int(rng.integers(0, len(series)))])
+            return int(rng.choice(series.to_list()))
+        ids = series.to_list()
         if not replace and n > len(ids):
             raise ValueError(
                 f"cannot sample {n} unique agents from a view of size {len(ids)}"
@@ -1110,13 +1169,22 @@ class AgentList(_BaseView):
 
     # --- internal tracking ---------------------------------------------------
 
+    def _end_own_sweep(self) -> None:
+        """End a running sweep (ambr._sweep) whose agents this list holds."""
+        sweep = _base._active_sweep
+        if sweep is not None and sweep.root is self:
+            sweep.end()
+
     def _track_agent(self, agent: Agent) -> None:
+        if _base._active_sweep is not None:
+            self._end_own_sweep()
         self._agent_objects.append(agent)
         aid = getattr(agent, "id", None)
         if aid is not None:
             self._agents_by_id[aid] = agent
 
     def _untrack_agent(self, agent: Agent) -> None:
+        self._end_own_sweep()
         aid = getattr(agent, "id", None)
         if aid is not None:
             self._agents_by_id.pop(aid, None)
@@ -1250,6 +1318,7 @@ class AgentList(_BaseView):
         self._untrack_agent(agent)
 
     def clear(self) -> None:
+        self._end_own_sweep()
         self._agent_objects.clear()
         self._agents_by_id.clear()
 
@@ -1270,6 +1339,7 @@ class AgentList(_BaseView):
         return a
 
     def insert(self, idx: int, agent: Agent) -> None:
+        self._end_own_sweep()
         self._agent_objects.insert(idx, agent)
         aid = getattr(agent, "id", None)
         if aid is not None:

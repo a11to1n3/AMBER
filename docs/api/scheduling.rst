@@ -12,6 +12,12 @@ encode order inside ``step_vectorized`` (see :func:`~ambr.scheduling.shuffled_id
 These helpers do **not** prove schedule equivalence. The snapshot-view contract
 remains an operational monitor only.
 
+Unless a contract monitor watches the run, each phase that
+``activate_agents()`` calls (``step``, and then ``advance`` in simultaneous
+mode) holds the agent columns the method uses while it runs, as
+``agents.step()`` does, and sequential activation batches supported rules;
+see :doc:`../going_faster`.
+
 Example (OOP)::
 
    import ambr as am

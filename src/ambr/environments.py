@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
 from ._deprecation import warn_deprecated
+from .base import end_active_sweep
 
 try:  # optional fast path for large-N neighbour queries
     from scipy.spatial import cKDTree as _cKDTree
@@ -56,6 +57,7 @@ class Environment(ABC):
         ``unittest.mock.Mock`` auto-creates callables for missing attrs, so we
         require a true bound method rather than ``callable(...)``.
         """
+        end_active_sweep()
         model = self.model
         set_frame = getattr(model, '_set_frame', None) if model is not None else None
         if isinstance(set_frame, MethodType):
