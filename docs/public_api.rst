@@ -55,6 +55,7 @@ Activation & viz (optional helpers)
   ``RandomActivation``, ``SimultaneousActivation``, ``shuffled_ids``,
   ``ACTIVATION_MODES``, ``normalize_activation``
 * ``plot_timeseries``, ``plot_grid``, ``HAS_MATPLOTLIB``
+* ``view``, ``Recording`` (:doc:`viewer`)
 
 Not public
 ----------

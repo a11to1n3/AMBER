@@ -1,0 +1,127 @@
+Watching a run in the browser
+=============================
+
+:func:`ambr.view` runs a model, records its agents after setup and after each
+step, and returns a :class:`~ambr.viewer.Recording`. In a Jupyter notebook the
+recording shows as a player with play, pause, single steps and a frame slider.
+:meth:`Recording.save <ambr.viewer.Recording.save>` writes the same player to
+one HTML file that opens without a server or a network connection. The player
+draws agents with `three.js <https://threejs.org>`_ (WebGL 2) and needs no
+Python packages beyond those AMBER installs.
+
+.. literalinclude:: viewer_example.py
+   :language: python
+   :start-at: import numpy as np
+
+.. raw:: html
+
+   <iframe src="viewer/forest_fire.html" title="Forest fire player"
+           style="width:100%;height:602px;border:0" loading="lazy"></iframe>
+
+Display it in a notebook cell or save it:
+
+.. code-block:: python
+
+   recording                          # the player, in Jupyter
+   recording.save("forest_fire.html")
+   recording.results["model"]         # the run's results, as from model.run()
+
+``view`` passes ``steps`` and any further keyword arguments (``mode=``,
+``device=``, ``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`.
+
+Placing agents
+--------------
+
+Agents are drawn at their ``x`` and ``y`` columns; pass ``x=``/``y=`` to use
+other columns and ``z=`` for a 3D view. Without such columns, agents are
+placed by the model's :class:`~ambr.GridEnvironment` (``grid_position``) or
+:class:`~ambr.SpaceEnvironment` (``space_position``, 2D or 3D). Agents without
+a position in a frame are left out of that frame.
+
+On a grid, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]`` and agents are drawn
+as squares. Integer ``x``/``y`` columns are drawn as a grid too; pass
+``grid=False`` to draw them as points. ``bounds=[(xmin, xmax), (ymin, ymax)]``
+sets the drawn area; otherwise it comes from the grid, the space, or the
+recorded positions.
+
+Color and size
+--------------
+
+``color`` takes an agent column, a function of the agent table that returns
+one value per agent, or a CSS color for every agent:
+
+.. code-block:: python
+
+   am.view(model, color="wealth", cmap="viridis", vmin=0, vmax=50)
+   am.view(model, color="state", palette={"S": "#0072B2", "I": "#D55E00", "R": "gray"})
+   am.view(model, color=lambda df: df["wealth"].to_numpy() > 10, labels={True: "rich"})
+   am.view(model, color="tomato", size=0.5, shape="sphere")
+
+Booleans, strings and integer columns with at most 10 values are drawn as
+categories, with a legend. Other numbers are drawn on a color map
+(``"viridis"``, ``"magma"``, ``"cividis"``, ``"coolwarm"`` or ``"grays"``) over
+``[vmin, vmax]``, which defaults to the recorded range. Passing ``palette`` or
+``labels`` makes a column categorical; passing ``cmap`` makes it numeric.
+
+``size`` is a diameter in world units, or an agent column that scales each
+point between 0.35 and 1.65 times the default diameter. ``shape`` is
+``"circle"``, ``"square"`` or ``"sphere"``.
+
+Networks and cell layers
+------------------------
+
+``edges`` draws links between agents: ``True`` for the model's
+:class:`~ambr.NetworkEnvironment`, a networkx graph, or a function of the
+model that returns a graph or ``(agent_id, agent_id)`` pairs. Edges are read
+at every recorded frame, so links that form or break during the run are
+shown. Graph nodes are matched to agents through the ``node_id`` column when
+agents have one, else they are agent ids. Agents without coordinates are
+placed by ``layout``: ``"spring"`` (default up to 2,000 agents), ``"circle"``,
+``"random"`` or a mapping ``agent_id -> (x, y)``.
+
+.. code-block:: python
+
+   am.view(model, edges=lambda m: m.graph, color="cluster_size")
+
+``cells`` draws a 2D array indexed ``[x, y]`` under the agents, for example a
+resource layer. It takes a function of the model, read at every recorded
+frame, and colors values as ``color`` does (``cells_palette``,
+``cells_cmap``):
+
+.. code-block:: python
+
+   am.view(model, cells=lambda m: m.sugar, cells_cmap="cividis")
+
+Chart
+-----
+
+Under the scene, the player plots up to four numeric model reporters over
+time, each scaled to its own range, with a marker at the current frame and
+the values at that step. ``chart=["gini", "total"]`` picks reporters;
+``chart=False`` removes the chart.
+
+Controls
+--------
+
+Drag to pan (2D) or rotate (3D), scroll to zoom. **Space** plays and pauses,
+**←**/**→** step, **Home**/**End** jump to the first and last frame, and **F**
+fits the view. Hovering over an agent shows its id and color value. The player
+follows the browser's light or dark setting; ``theme="light"`` or
+``theme="dark"`` fixes it, and ``background=`` sets the scene color.
+
+Size of a recording
+-------------------
+
+The player adds about 0.6 MB to each file. Each frame stores 2 bytes per
+coordinate and 1 byte per color and size value of every agent, compressed
+with zlib; an array equal to the previous frame's is stored once. Positions
+are kept to 1/65,535 of the drawn area and color values to 1/255 of
+``[vmin, vmax]``. The forest fire above (2,178 trees, 81 frames) takes 0.61 MB
+in all; 20,000 agents moving in 3D over 60 steps take 10 MB. ``every=k`` records
+every ``k``-th step (and the last), and ``view`` warns when a recording
+holds more than 100 MB of agent data.
+
+A model that approves an optimised GPU loop
+(:meth:`~ambr.Model.approve_fast_path`) runs that loop without exposing
+per-step state, so ``view`` raises an error for it. The general GPU path and
+CPU runs can be viewed.

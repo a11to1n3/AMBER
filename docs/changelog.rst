@@ -9,6 +9,16 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``am.view(model, steps=...)`` runs a model and records its agents after
+  setup and after every step for a browser player drawn with three.js. In
+  Jupyter the returned ``Recording`` shows as the player (play, pause, single
+  steps, frame slider, zoom and pan, 3D rotation); ``Recording.save()``
+  writes it to one HTML file that opens offline. Agents are placed by
+  ``x``/``y`` (and ``z``) columns, a ``GridEnvironment``, a
+  ``SpaceEnvironment`` or a network layout, and colored and sized by agent
+  columns. ``edges=`` draws network links read at every frame, ``cells=``
+  draws a 2D layer under the agents, and a chart follows the model
+  reporters. It needs no extra Python packages. See :doc:`viewer`.
 * A Python-loop call (``agents.step()``, ``agents.call()``,
   ``activate_agents()``) gives the same agent table as writes queued one by
   one when code changes the table without the write queue before the next

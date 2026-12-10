@@ -36,6 +36,8 @@ Features
 * **GPU ensemble**: ``GPUEnsembleRunner`` for many short runs; parallelism is
   **never** automatic from a single ``.run()``
 * **OOP activation helpers**: ``activate_agents("random"|"sequential"|"simultaneous")``
+* **Browser viewer**: ``am.view(model, steps=...)`` records a run and plays it
+  in Jupyter or a saved HTML file (three.js); see :doc:`viewer`
 * **Viz helpers**: ``plot_timeseries`` / ``plot_grid`` (``ambr[viz]``)
 * **Environments**: grid, continuous space, and network topologies
 * **Optimization**: grid / random / Bayesian (SMAC) and GPU-batched calibration
@@ -104,6 +106,7 @@ Table of Contents
 
    installation
    quickstart
+   viewer
    from_agentpy
    comparison
    going_faster

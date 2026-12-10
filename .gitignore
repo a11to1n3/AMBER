@@ -88,3 +88,6 @@ artifacts/
 artifacts/**/cupy_cache/
 tmp/
 tools/**/*.log
+
+# Viewer JS build tools (the bundle is src/ambr/_viewer/player.js)
+js/viewer/node_modules/

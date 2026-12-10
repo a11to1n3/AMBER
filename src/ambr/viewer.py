@@ -1,0 +1,774 @@
+"""Interactive viewer for model runs, drawn with three.js in the browser.
+
+:func:`view` runs a model, records the agents after setup and after every
+step, and returns a :class:`Recording`. In Jupyter (JupyterLab, Notebook,
+VS Code, Colab) a recording displays as a player with play, pause, step and
+a frame slider. :meth:`Recording.save` writes the same player as one HTML
+file that opens offline in any current browser.
+
+Agents are drawn as circles, squares or shaded spheres at their ``x``/``y``
+(and optional ``z``) columns, or at their :class:`~ambr.GridEnvironment` /
+:class:`~ambr.SpaceEnvironment` positions. Color and size can follow agent
+columns. Optional layers draw network edges and a grid of cell values, and
+a chart under the scene follows the model reporters over time.
+
+Example::
+
+    rec = am.view(ForestFire(params), steps=60, color="condition",
+                  palette={0: "forestgreen", 1: "orange", 2: "dimgray"})
+    rec                      # shows the player in a notebook
+    rec.save("forest.html")  # one self-contained file
+
+Recording format (``Recording.document``): positions are quantised to 16-bit
+integers over the world bounds, colors to one byte per agent (a palette
+index, or a step of a 256-color map), and sizes to one byte. Each array is
+zlib-compressed and base64-encoded. A frame whose array equals the previous
+frame's reuses it, so static positions or colors are stored once.
+"""
+
+from __future__ import annotations
+
+import base64
+import html as _html
+import json
+import math
+import warnings
+import zlib
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+__all__ = ["view", "Recording"]
+
+#: Okabe–Ito colors (distinguishable with common color-vision deficiencies),
+#: followed by four further qualitative colors.
+DEFAULT_PALETTE = [
+    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9",
+    "#F0E442", "#999999", "#882255", "#44AA99", "#117733", "#DDCC77",
+]
+DEFAULT_COLOR = "#0072B2"
+
+#: Color-map anchors, interpolated to 256 colors.
+COLORMAPS: Dict[str, List[str]] = {
+    "viridis": ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c",
+                "#22a884", "#44bf70", "#7ad151", "#bddf26", "#fde725"],
+    "magma": ["#000004", "#140e36", "#3b0f70", "#641a80", "#8c2981", "#b73779",
+              "#de4968", "#f7705c", "#fe9f6d", "#fecf92", "#fcfdbf"],
+    "cividis": ["#00224e", "#123570", "#3b496c", "#575d6d", "#707173", "#8a8678",
+                "#a59c74", "#c3b369", "#e1cc55", "#fee838"],
+    "coolwarm": ["#3b4cc0", "#6788ee", "#9abbff", "#c9d7f0", "#edd1c2", "#f7a889",
+                 "#e26952", "#b40426"],
+    "grays": ["#f0f0f0", "#bdbdbd", "#737373", "#252525"],
+}
+
+_CATEGORICAL_INT_LIMIT = 10
+_LAYOUT_SPRING_LIMIT = 2000
+_LARGE_RECORDING_BYTES = 100 * 1024 * 1024
+
+
+def _player_js() -> str:
+    return resources.files("ambr").joinpath("_viewer/player.js").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# Recording
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class Recording:
+    """A recorded run and the player that shows it."""
+
+    #: The JSON-serialisable recording read by the player.
+    document: Dict[str, Any]
+    #: The :class:`~ambr.results.RunResults` of the recorded run.
+    results: Any = None
+
+    @property
+    def frames(self) -> int:
+        """Number of recorded frames."""
+        return len(self.document["frames"])
+
+    @property
+    def nbytes(self) -> int:
+        """Size of the encoded agent, edge and cell data in bytes."""
+        return sum(len(b["b64"]) for b in self.document["blobs"])
+
+    def html(self) -> str:
+        """Return the player as one self-contained HTML document."""
+        data = json.dumps(self.document, separators=(",", ":"), allow_nan=False)
+        data = data.replace("</", "<\\/")
+        title = _html.escape(self.document.get("title") or "AMBER model")
+        return (
+            "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>{title}</title>"
+            "<style>html,body{margin:0;padding:0;background:transparent}</style>"
+            "</head><body><div id=\"amber-view\"></div>\n"
+            f"<script id=\"amber-view-data\" type=\"application/json\">{data}</script>\n"
+            f"<script>{_player_js()}</script>\n"
+            "<script>AmberViewer.mount(document.getElementById(\"amber-view\"),"
+            "JSON.parse(document.getElementById(\"amber-view-data\").textContent));</script>\n"
+            "</body></html>\n"
+        )
+
+    def save(self, path: Union[str, Path]) -> Path:
+        """Write the player to ``path`` as one HTML file and return the path."""
+        out = Path(path)
+        out.write_text(self.html(), encoding="utf-8")
+        return out
+
+    def _repr_html_(self) -> str:
+        height = int(self.document["height"]) + 2
+        doc = _html.escape(self.html(), quote=True)
+        return (
+            f"<iframe srcdoc=\"{doc}\" style=\"width:100%;height:{height}px;border:0\" "
+            "title=\"AMBER model viewer\"></iframe>"
+        )
+
+    def __repr__(self) -> str:
+        frames = self.document["frames"]
+        last = frames[-1]["t"] if frames else 0
+        return (f"<Recording {len(frames)} frames, t=0..{last}, "
+                f"{self.nbytes / 1e6:.1f} MB of agent data>")
+
+
+# --------------------------------------------------------------------------- #
+# Public entry point
+# --------------------------------------------------------------------------- #
+
+
+ColorSpec = Union[None, str, Callable[[Any], Sequence[Any]]]
+
+
+def view(
+    model: Any,
+    steps: Optional[int] = None,
+    *,
+    x: str = "x",
+    y: str = "y",
+    z: Optional[str] = None,
+    color: ColorSpec = None,
+    palette: Union[None, Mapping[Any, str], Sequence[str]] = None,
+    labels: Optional[Mapping[Any, str]] = None,
+    cmap: Optional[str] = None,
+    vmin: Optional[float] = None,
+    vmax: Optional[float] = None,
+    size: Union[None, float, str] = None,
+    shape: Optional[str] = None,
+    edges: Any = None,
+    layout: Union[None, str, Mapping[Any, Sequence[float]]] = None,
+    cells: Optional[Callable[[Any], Any]] = None,
+    cells_palette: Union[None, Mapping[Any, str], Sequence[str]] = None,
+    cells_cmap: Optional[str] = None,
+    grid: Union[None, bool, Tuple[int, int]] = None,
+    bounds: Optional[Sequence[Tuple[float, float]]] = None,
+    every: int = 1,
+    chart: Union[None, bool, Sequence[str]] = None,
+    title: Optional[str] = None,
+    height: int = 600,
+    fps: int = 10,
+    autoplay: bool = False,
+    theme: str = "auto",
+    background: Optional[str] = None,
+    **run_kwargs: Any,
+) -> Recording:
+    """Run ``model`` and record it for the three.js player.
+
+    The model runs through :meth:`~ambr.Model.run` with ``steps`` and
+    ``run_kwargs`` (``mode=``, ``device=``, ``auto_batch=``, ``contract=``).
+    One frame is recorded after setup and one after every ``every``-th step,
+    plus the last step.
+
+    Args:
+        model: The model to run.
+        steps: Number of steps, as in :meth:`~ambr.Model.run`.
+        x, y, z: Agent columns holding coordinates. ``z`` gives a 3D view.
+            Without ``x``/``y`` columns, agents are placed by the model's
+            :class:`~ambr.GridEnvironment` or :class:`~ambr.SpaceEnvironment`,
+            or, with ``edges``, by a network layout.
+        color: An agent column, a function of the agent table returning one
+            value per agent, or a CSS color for all agents.
+        palette: Colors for category values: a mapping ``value -> color`` or
+            a list in category order. Giving a palette makes ``color``
+            categorical.
+        labels: Legend names for category values, ``value -> name``.
+        cmap: Color map for numeric values (``"viridis"``, ``"magma"``,
+            ``"cividis"``, ``"coolwarm"``, ``"grays"``). Giving a map makes
+            ``color`` continuous. Without ``palette`` or ``cmap``, booleans,
+            strings and integer columns with at most 10 values are categorical.
+        vmin, vmax: Value range for ``cmap``; defaults to the recorded range.
+        size: Point diameter in world units, or an agent column that scales
+            each point between 0.35 and 1.65 times the default diameter.
+        shape: ``"circle"``, ``"square"`` or ``"sphere"``. Defaults to squares
+            on grids, spheres in 3D and circles otherwise.
+        edges: Network edges between agents: ``True`` for the model's
+            :class:`~ambr.NetworkEnvironment`, a networkx graph whose nodes are
+            agent ids (or ``node_id`` values when agents have that column),
+            or a function of the model returning such a graph or
+            ``(agent_id, agent_id)`` pairs. Edges are read at every frame.
+        layout: Node placement when agents have no coordinates: ``"spring"``,
+            ``"circle"``, ``"random"`` or a mapping ``agent_id -> (x, y)``.
+            Defaults to ``"spring"`` up to 2,000 agents, else ``"circle"``.
+        cells: A function of the model returning a 2D array indexed
+            ``[x, y]``, drawn under the agents (for example a property layer).
+        cells_palette, cells_cmap: As ``palette`` and ``cmap``, for ``cells``.
+        grid: ``(width, height)`` of a grid, ``False`` for none. Defaults to
+            the model's :class:`~ambr.GridEnvironment` or the ``cells`` shape.
+            On a grid, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``.
+        bounds: ``[(xmin, xmax), (ymin, ymax)[, (zmin, zmax)]]``. Defaults to
+            the grid, the model's space, or the recorded range.
+        every: Record every ``every``-th step.
+        chart: Model reporters to plot under the scene: names, ``False`` for
+            none, or ``None`` for the first four numeric reporters.
+        title: Title shown over the scene.
+        height: Total height of the player in pixels.
+        fps: Initial playback speed in frames per second.
+        autoplay: Start playing when the player loads.
+        theme: ``"light"``, ``"dark"``, or ``"auto"`` to follow the browser's
+            light or dark setting.
+        background: Scene background color; defaults to the theme's.
+
+    Returns:
+        A :class:`Recording`; ``recording.results`` holds the run results.
+    """
+    if every < 1:
+        raise ValueError("every must be >= 1")
+    if theme not in ("auto", "light", "dark"):
+        raise ValueError("theme must be 'auto', 'light' or 'dark'")
+    recorder = _Recorder(
+        model, x=x, y=y, z=z, color=color, size=size, edges=edges, cells=cells, every=every,
+    )
+    target = steps if steps is not None else model.p.get("steps", 100)
+    recorder.target = int(target)
+    _refuse_private_gpu_loop(model, run_kwargs)
+    model._step_observers.append(recorder)
+    try:
+        results = model.run(steps=steps, **run_kwargs)
+    finally:
+        model._step_observers.remove(recorder)
+    if not recorder.frames:
+        raise RuntimeError("the run recorded no frames")
+    document = _encode(
+        recorder, model=model, results=results, palette=palette, labels=labels, cmap=cmap,
+        vmin=vmin, vmax=vmax,
+        size=size, shape=shape, layout=layout, cells_palette=cells_palette, cells_cmap=cells_cmap,
+        grid=grid, bounds=bounds, chart=chart, title=title, height=height, fps=fps,
+        autoplay=autoplay, background=background,
+    )
+    document["theme"] = theme
+    recording = Recording(document=document, results=results)
+    if recording.nbytes > _LARGE_RECORDING_BYTES:
+        warnings.warn(
+            f"the recording holds {recording.nbytes / 1e6:.0f} MB of agent data; "
+            "pass every= to record fewer steps", stacklevel=2)
+    return recording
+
+
+def _refuse_private_gpu_loop(model: Any, run_kwargs: Mapping[str, Any]) -> None:
+    from .execution import resolve_config
+
+    config = resolve_config(model, device=run_kwargs.get("device"), mode=run_kwargs.get("mode"),
+                            backend=run_kwargs.get("backend"))
+    if model._fast_path_is_eligible(config, run_kwargs.get("contract", "off"),
+                                    getattr(model, "_run_gpu_fast", None),
+                                    getattr(model, "_setup_gpu_fast", None)):
+        raise RuntimeError(
+            "This model approves an optimised GPU loop, which does not expose per-step state. "
+            "View the general GPU path, which runs when no approval is given, or a CPU run.")
+
+
+# --------------------------------------------------------------------------- #
+# Capture
+# --------------------------------------------------------------------------- #
+
+
+def _environments(model: Any) -> Dict[str, Any]:
+    from .environments import GridEnvironment, NetworkEnvironment, SpaceEnvironment
+
+    found: Dict[str, Any] = {}
+    for value in vars(model).values():
+        for key, cls in (("grid", GridEnvironment), ("space", SpaceEnvironment),
+                         ("network", NetworkEnvironment)):
+            if isinstance(value, cls) and key not in found:
+                found[key] = value
+    return found
+
+
+def _column(frame: Any, name: str) -> np.ndarray:
+    import polars as pl
+
+    series = frame[name]
+    if series.dtype.is_numeric() or series.dtype == pl.Boolean:
+        return series.to_numpy()
+    return np.asarray(series.to_list(), dtype=object)
+
+
+def _tuple_positions(values: List[Any], dims: int) -> Tuple[np.ndarray, np.ndarray]:
+    pos = np.full((len(values), dims), np.nan)
+    for i, v in enumerate(values):
+        if v is not None:
+            pos[i, :] = np.asarray(v, dtype=float)[:dims]
+    return pos, np.isfinite(pos).all(axis=1)
+
+
+class _Recorder:
+    """Step observer that copies what the player needs from each frame."""
+
+    def __init__(self, model: Any, *, x: str, y: str, z: Optional[str], color: ColorSpec,
+                 size: Union[None, float, str], edges: Any, cells: Optional[Callable[[Any], Any]],
+                 every: int) -> None:
+        self.envs = _environments(model)
+        self.x, self.y, self.z = x, y, z
+        self.color, self.size, self.edges, self.cells = color, size, edges, cells
+        self.every = every
+        self.target = 0
+        self.frames: List[Dict[str, Any]] = []
+        self.source: Optional[str] = None
+        self.constant_color: Optional[str] = None
+
+    def __call__(self, model: Any) -> None:
+        t = int(model.t)
+        if t % self.every and t < self.target:
+            return
+        # Models usually create their environments in setup(), after view() starts.
+        self.envs = _environments(model)
+        frame = model.agents_df
+        ids = frame["id"].to_numpy() if "id" in frame.columns else np.arange(frame.height)
+        pos, keep = self._positions(frame)
+        record: Dict[str, Any] = {"t": t}
+        record["ids"] = np.asarray(ids[keep], dtype=np.int64)
+        record["pos"] = None if pos is None else pos[keep]
+        record["color"] = self._color(frame, keep)
+        if isinstance(self.size, str):
+            record["size"] = np.asarray(_column(frame, self.size)[keep], dtype=float)
+        record["edges"] = self._edges(model, frame) if self.edges is not None else None
+        record["cells"] = np.array(self.cells(model), copy=True) if self.cells is not None else None
+        self.frames.append(record)
+
+    def _positions(self, frame: Any) -> Tuple[Optional[np.ndarray], np.ndarray]:
+        cols = frame.columns
+        n = frame.height
+        names = [self.x, self.y] + ([self.z] if self.z else [])
+        if all(c in cols for c in names):
+            self.source = "columns"
+            pos = np.column_stack([np.asarray(frame[c].to_numpy(), dtype=float) for c in names])
+            return pos, np.isfinite(pos).all(axis=1) if n else np.zeros(0, bool)
+        if self.z:
+            raise KeyError(f"view(z={self.z!r}) needs columns {names}; available: {cols}")
+        if "grid" in self.envs and "grid_position" in cols:
+            self.source = "grid"
+            return _tuple_positions(frame["grid_position"].to_list(), 2)
+        if "space" in self.envs and "space_position" in cols:
+            dims = min(int(self.envs["space"].dimensions), 3)
+            self.source = f"space{dims}"
+            return _tuple_positions(frame["space_position"].to_list(), dims)
+        if self.edges is not None:
+            self.source = "layout"
+            return None, np.ones(n, dtype=bool)
+        raise KeyError(
+            f"cannot place agents: no {self.x!r}/{self.y!r} columns, no grid or space "
+            f"positions, and no edges for a network layout; available columns: {cols}")
+
+    def _color(self, frame: Any, keep: np.ndarray) -> Optional[np.ndarray]:
+        spec = self.color
+        if spec is None:
+            return None
+        if callable(spec):
+            values = np.asarray(spec(frame))
+            if values.ndim != 1 or len(values) != frame.height:
+                raise ValueError(f"color function returned {len(values)} values for "
+                                 f"{frame.height} agents")
+            return values[keep]
+        if spec in frame.columns:
+            return _column(frame, spec)[keep]
+        self.constant_color = spec
+        return None
+
+    def _edges(self, model: Any, frame: Any) -> np.ndarray:
+        import networkx as nx
+
+        spec = self.edges
+        if spec is True:
+            env = self.envs.get("network")
+            if env is None:
+                raise ValueError("view(edges=True) needs a NetworkEnvironment on the model")
+            source: Any = env.graph
+        elif callable(spec) and not isinstance(spec, nx.Graph):
+            source = spec(model)
+        else:
+            source = spec
+        if isinstance(source, nx.Graph):
+            pairs = np.asarray(list(source.edges()), dtype=object).reshape(-1, 2)
+            if "node_id" in frame.columns and frame["node_id"].null_count() < frame.height:
+                to_agent = {node: aid for aid, node in zip(frame["id"].to_list(),
+                                                           frame["node_id"].to_list())
+                            if node is not None}
+                mapped = [(to_agent.get(a), to_agent.get(b)) for a, b in pairs]
+                pairs = np.asarray([p for p in mapped if None not in p], dtype=object).reshape(-1, 2)
+        else:
+            pairs = np.asarray(list(source), dtype=object).reshape(-1, 2)
+        return pairs.astype(np.int64) if pairs.size else np.zeros((0, 2), dtype=np.int64)
+
+
+# --------------------------------------------------------------------------- #
+# Encoding
+# --------------------------------------------------------------------------- #
+
+
+class _Blobs:
+    def __init__(self) -> None:
+        self.items: List[Dict[str, Any]] = []
+
+    def add(self, array: np.ndarray, dtype: str) -> int:
+        raw = np.ascontiguousarray(array).tobytes()
+        packed = zlib.compress(raw, 6) if raw else raw
+        use_z = bool(raw) and len(packed) < len(raw)
+        data = packed if use_z else raw
+        self.items.append({"dtype": dtype, "z": use_z,
+                           "b64": base64.b64encode(data).decode("ascii")})
+        return len(self.items) - 1
+
+
+class _Field:
+    """Adds one array per frame, reusing the previous blob when unchanged."""
+
+    def __init__(self, blobs: _Blobs, dtype: str) -> None:
+        self.blobs, self.dtype = blobs, dtype
+        self.last: Optional[np.ndarray] = None
+        self.ref: Optional[int] = None
+
+    def add(self, array: np.ndarray) -> int:
+        if self.last is None or not np.array_equal(self.last, array):
+            self.ref = self.blobs.add(array, self.dtype)
+            self.last = array
+        assert self.ref is not None
+        return self.ref
+
+
+def _lut(name: str) -> List[str]:
+    if name not in COLORMAPS:
+        raise ValueError(f"unknown color map {name!r}; choose from {sorted(COLORMAPS)}")
+    anchors = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in COLORMAPS[name]], float)
+    pos = np.linspace(0.0, 1.0, len(anchors))
+    steps = np.linspace(0.0, 1.0, 256)
+    rgb = np.column_stack([np.interp(steps, pos, anchors[:, k]) for k in range(3)])
+    return ["#%02x%02x%02x" % tuple(int(round(v)) for v in row) for row in rgb]
+
+
+def _sort_key(value: Any) -> Tuple[int, Any]:
+    if isinstance(value, (bool, np.bool_)):
+        return (0, int(value))
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return (1, float(value))
+    return (2, str(value))
+
+
+def _label(value: Any) -> str:
+    if isinstance(value, (np.generic,)):
+        value = value.item()
+    return str(value)
+
+
+def _color_spec(arrays: List[np.ndarray], *, name: Optional[str], palette: Any, cmap: Optional[str],
+                vmin: Optional[float], vmax: Optional[float],
+                labels: Optional[Mapping[Any, str]] = None) -> Tuple[Dict[str, Any], Callable]:
+    """Return the legend/color spec and an encoder from values to bytes."""
+    values = [a for a in arrays if a is not None and len(a)]
+    sample = np.concatenate(values) if values else np.zeros(0)
+    kind = "continuous"
+    if palette is not None or labels is not None:
+        kind = "categorical"
+    elif cmap is None:
+        if sample.dtype.kind in "bOUS":
+            kind = "categorical"
+        elif sample.dtype.kind in "iu" and len(np.unique(sample)) <= _CATEGORICAL_INT_LIMIT:
+            kind = "categorical"
+
+    if kind == "categorical":
+        cats = sorted({v.item() if isinstance(v, np.generic) else v for v in sample.tolist()},
+                      key=_sort_key)
+        if isinstance(palette, Mapping):
+            given = {_label(k): c for k, c in palette.items()}
+            cats = sorted(set(cats) | set(palette.keys()), key=_sort_key)
+        if len(cats) > 256:
+            raise ValueError(f"{name or 'color'} has {len(cats)} categories; at most 256 can be "
+                             "drawn. Pass cmap= to draw the values on a color map.")
+        if isinstance(palette, Mapping):
+            defaults = iter(c for c in DEFAULT_PALETTE if c not in palette.values())
+            colors = [given.get(_label(c)) or next(defaults, "#999999") for c in cats]
+        elif palette is not None:
+            colors = [palette[i % len(palette)] for i in range(len(cats))]
+        elif len(cats) <= len(DEFAULT_PALETTE):
+            colors = DEFAULT_PALETTE[:len(cats)]
+        else:
+            lut = _lut("viridis")
+            colors = [lut[int(round(i * 255 / max(len(cats) - 1, 1)))] for i in range(len(cats))]
+        index = {_label(c): i for i, c in enumerate(cats)}
+        numeric_cats = all(isinstance(c, (bool, int, float, np.generic)) for c in cats)
+        cat_values = np.asarray([float(c) for c in cats]) if numeric_cats else None
+
+        order = np.argsort(cat_values, kind="stable") if cat_values is not None else None
+
+        def encode_cat(a: np.ndarray) -> np.ndarray:
+            if order is not None and np.asarray(a).dtype.kind in "biuf":
+                v = np.asarray(a, dtype=float)
+                known = cat_values[order]  # type: ignore[index]
+                at = np.searchsorted(known, v).clip(0, len(cats) - 1)
+                if np.array_equal(known[at], v):
+                    return order[at].astype(np.uint8)
+            return np.asarray([index[_label(v)] for v in np.asarray(a).tolist()], dtype=np.uint8)
+
+        names = {_label(k): str(v) for k, v in (labels or {}).items()}
+        spec: Dict[str, Any] = {"kind": "categorical", "name": name, "colors": colors,
+                "labels": [names.get(_label(c), _label(c)) for c in cats]}
+        return spec, encode_cat
+
+    numeric = sample.astype(float) if sample.size else sample
+    finite = numeric[np.isfinite(numeric)] if numeric.size else numeric
+    lo = float(vmin) if vmin is not None else (float(finite.min()) if finite.size else 0.0)
+    hi = float(vmax) if vmax is not None else (float(finite.max()) if finite.size else 1.0)
+    if hi <= lo:
+        hi = lo + 1.0
+
+    def encode_num(a: np.ndarray) -> np.ndarray:
+        v = np.asarray(a, dtype=float)
+        q = np.clip(np.round((v - lo) / (hi - lo) * 255.0), 0, 255)
+        return np.where(np.isfinite(q), q, 0).astype(np.uint8)
+
+    spec = {"kind": "continuous", "name": name, "lut": _lut(cmap or "viridis"), "vmin": lo,
+            "vmax": hi}
+    return spec, encode_num
+
+
+def _lattice(frames: List[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
+    """``(width, height)`` when every recorded coordinate is a non-negative integer."""
+    stacked = [f["pos"] for f in frames if f["pos"] is not None and len(f["pos"])]
+    if not stacked:
+        return None
+    pos = np.concatenate(stacked)
+    if pos.min() < 0 or not np.array_equal(pos, np.round(pos)):
+        return None
+    return int(pos[:, 0].max()) + 1, int(pos[:, 1].max()) + 1
+
+
+def _layout_positions(frames: List[Dict[str, Any]], layout: Any) -> Dict[int, Tuple[float, float]]:
+    import networkx as nx
+
+    graph = nx.Graph()
+    for f in frames:
+        graph.add_nodes_from(int(i) for i in f["ids"])
+        if f["edges"] is not None:
+            graph.add_edges_from((int(a), int(b)) for a, b in f["edges"])
+    if isinstance(layout, Mapping):
+        return {int(k): (float(v[0]), float(v[1])) for k, v in layout.items()}
+    method = layout or ("spring" if graph.number_of_nodes() <= _LAYOUT_SPRING_LIMIT else "circle")
+    if method == "spring":
+        placed = nx.spring_layout(graph, seed=0)
+    elif method == "circle":
+        placed = nx.circular_layout(graph)
+    elif method == "random":
+        placed = nx.random_layout(graph, seed=0)
+    else:
+        raise ValueError(f"unknown layout {method!r}; use 'spring', 'circle', 'random' or a mapping")
+    return {int(k): (float(v[0]), float(v[1])) for k, v in placed.items()}
+
+
+def _chart(results: Any, chart: Union[None, bool, Sequence[str]]) -> Optional[Dict[str, Any]]:
+    if chart is False or results is None:
+        return None
+    table = results.get("model") if hasattr(results, "get") else None
+    if table is None or not hasattr(table, "columns") or "t" not in table.columns or not table.height:
+        return None
+    if chart is None or chart is True:
+        names = [c for c in table.columns
+                 if c != "t" and table[c].dtype.is_numeric()][:4]
+    else:
+        names = list(chart)
+        missing = [c for c in names if c not in table.columns]
+        if missing:
+            raise KeyError(f"chart reporters {missing} are not in the model table "
+                           f"(columns: {table.columns})")
+    if not names:
+        return None
+
+    def clean(v: Any) -> Optional[float]:
+        if v is None:
+            return None
+        f = float(v)
+        return f if math.isfinite(f) else None
+
+    return {"names": names, "t": [int(t) for t in table["t"].to_list()],
+            "values": [[clean(v) for v in table[c].to_list()] for c in names]}
+
+
+def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
+            labels: Optional[Mapping[Any, str]], cmap: Optional[str],
+            vmin: Optional[float], vmax: Optional[float], size: Union[None, float, str],
+            shape: Optional[str], layout: Any, cells_palette: Any, cells_cmap: Optional[str],
+            grid: Union[None, bool, Tuple[int, int]], bounds: Any, chart: Any,
+            title: Optional[str], height: int, fps: int, autoplay: bool,
+            background: Optional[str]) -> Dict[str, Any]:
+    frames = rec.frames
+    source = rec.source or "columns"
+
+    if source == "layout":
+        placed = _layout_positions(frames, layout)
+        for f in frames:
+            f["pos"] = np.asarray([placed[int(i)] for i in f["ids"]], dtype=float).reshape(-1, 2)
+
+    dims = 3 if (rec.z or source == "space3") else 2
+
+    # Grid: explicit, the model's GridEnvironment, or the cell layer's shape.
+    cell_shape = None
+    if rec.cells is not None:
+        shapes = {tuple(f["cells"].shape) for f in frames}
+        if len(shapes) != 1 or len(next(iter(shapes))) != 2:
+            raise ValueError(f"cells must return one 2D shape for every frame; got {sorted(shapes)}")
+        cell_shape = next(iter(shapes))
+    grid_size: Optional[Tuple[int, int]] = None
+    if grid not in (None, False, True):
+        grid_size = (int(grid[0]), int(grid[1]))  # type: ignore[index]
+    elif grid is not False and "grid" in rec.envs and dims == 2:
+        env_grid = rec.envs["grid"]
+        grid_size = (int(env_grid.width), int(env_grid.height))
+    elif grid is not False and cell_shape is not None:
+        grid_size = (int(cell_shape[0]), int(cell_shape[1]))
+    elif grid is None and source == "columns" and dims == 2 and bounds is None:
+        grid_size = _lattice(frames)
+    if cell_shape is not None and grid_size is not None and tuple(cell_shape) != grid_size:
+        raise ValueError(f"cells shape {cell_shape} does not match the grid {grid_size}")
+
+    # World bounds.
+    if bounds is not None:
+        world = [(float(a), float(b)) for a, b in bounds][:dims]
+        if len(world) != dims:
+            raise ValueError(f"bounds needs {dims} (min, max) pairs")
+    elif grid_size is not None:
+        world = [(0.0, float(grid_size[0])), (0.0, float(grid_size[1]))]
+    elif source.startswith("space") and "space" in rec.envs:
+        world = [(float(a), float(b)) for a, b in rec.envs["space"].bounds][:dims]
+    else:
+        stacked = [f["pos"] for f in frames if f["pos"] is not None and len(f["pos"])]
+        if stacked:
+            allpos = np.concatenate(stacked)
+            lo, hi = allpos.min(axis=0), allpos.max(axis=0)
+        else:
+            lo, hi = np.zeros(dims), np.ones(dims)
+        world = []
+        for d in range(dims):
+            a, b = float(lo[d]), float(hi[d])
+            pad = (b - a) * 0.02 if b > a else 0.5
+            world.append((a - pad, b + pad))
+    offset = 0.5 if grid_size is not None else 0.0
+
+    blobs = _Blobs()
+    pos_field, col_field = _Field(blobs, "u16"), _Field(blobs, "u8")
+    size_field, ids_field = _Field(blobs, "u8"), _Field(blobs, "i32")
+    edge_field, cell_field = _Field(blobs, "u32"), _Field(blobs, "u8")
+
+    # Colors.
+    if rec.color is not None and rec.constant_color is None:
+        name = rec.color if isinstance(rec.color, str) else None
+        color_spec, encode_color = _color_spec([f["color"] for f in frames], name=name,
+                                               palette=palette, cmap=cmap, vmin=vmin, vmax=vmax,
+                                               labels=labels)
+    else:
+        color_spec = {"kind": "constant", "name": None,
+                      "colors": [rec.constant_color or DEFAULT_COLOR]}
+        encode_color = None
+
+    # Sizes, in world units.
+    n_max = max((len(f["ids"]) for f in frames), default=1) or 1
+    if isinstance(size, (int, float)) and not isinstance(size, bool):
+        base = float(size)
+    elif grid_size is not None:
+        base = 0.86
+    else:
+        spans = [b - a for a, b in world]
+        volume = float(np.prod(spans)) if spans else 1.0
+        base = (0.4 if source == "layout" else 0.55) * (volume / n_max) ** (1.0 / dims)
+        base = min(base, 0.08 * max(spans))
+    size_spec: Dict[str, Any] = {"base": base, "min": base, "max": base, "name": None}
+    size_lo = size_hi = 0.0
+    if isinstance(size, str):
+        allsizes = np.concatenate([f["size"] for f in frames if len(f["size"])] or [np.zeros(1)])
+        finite = allsizes[np.isfinite(allsizes)]
+        size_lo = float(finite.min()) if finite.size else 0.0
+        size_hi = float(finite.max()) if finite.size else 1.0
+        if size_hi > size_lo:
+            size_spec = {"base": base, "min": 0.35 * base, "max": 1.65 * base, "name": size}
+
+    # Cells.
+    cells_spec = None
+    encode_cells = None
+    if cell_shape is not None:
+        color_cells, encode_cells = _color_spec([f["cells"].ravel() for f in frames], name="cells",
+                                                palette=cells_palette, cmap=cells_cmap,
+                                                vmin=None, vmax=None)
+        cells_spec = {"width": int(cell_shape[0]), "height": int(cell_shape[1]),
+                      "color": color_cells}
+
+    ids_fit = all(len(f["ids"]) == 0 or (f["ids"].min() >= -2**31 and f["ids"].max() < 2**31)
+                  for f in frames)
+    out_frames = []
+    for f in frames:
+        n = len(f["ids"])
+        entry: Dict[str, Any] = {"t": f["t"], "n": n}
+        pos = f["pos"] if f["pos"] is not None else np.zeros((n, dims))
+        q = np.empty((n, dims), dtype=np.uint16)
+        for d, (a, b) in enumerate(world):
+            span = (b - a) or 1.0
+            q[:, d] = np.clip(np.round((pos[:, d] - a) / span * 65535.0), 0, 65535)
+        entry["pos"] = pos_field.add(q.ravel())
+        if encode_color is not None:
+            entry["col"] = col_field.add(encode_color(f["color"]))
+        if size_spec["name"] is not None:
+            s = np.clip(np.round((f["size"] - size_lo) / (size_hi - size_lo) * 255.0), 0, 255)
+            entry["size"] = size_field.add(np.where(np.isfinite(s), s, 0).astype(np.uint8))
+        if ids_fit:
+            entry["ids"] = ids_field.add(f["ids"].astype(np.int32))
+        if f["edges"] is not None:
+            order = np.argsort(f["ids"], kind="stable")
+            sorted_ids = f["ids"][order]
+            e = f["edges"]
+            if len(e) and n:
+                ia = np.searchsorted(sorted_ids, e[:, 0]).clip(0, n - 1)
+                ib = np.searchsorted(sorted_ids, e[:, 1]).clip(0, n - 1)
+                ok = (sorted_ids[ia] == e[:, 0]) & (sorted_ids[ib] == e[:, 1])
+                pairs = np.column_stack([order[ia[ok]], order[ib[ok]]]).astype(np.uint32)
+            else:
+                pairs = np.zeros((0, 2), dtype=np.uint32)
+            entry["edges"] = edge_field.add(pairs.ravel())
+        if encode_cells is not None:
+            entry["cells"] = cell_field.add(encode_cells(f["cells"].ravel()))
+        out_frames.append(entry)
+
+    if shape is None:
+        shape = "sphere" if dims == 3 else ("square" if grid_size is not None else "circle")
+    if shape not in ("circle", "square", "sphere"):
+        raise ValueError("shape must be 'circle', 'square' or 'sphere'")
+
+    return {
+        "version": 1,
+        "title": title if title is not None else type(model).__name__,
+        "dims": dims,
+        "bounds": [list(b) for b in world],
+        "offset": offset,
+        "grid": list(grid_size) if grid_size is not None else None,
+        "shape": shape,
+        "size": size_spec,
+        "color": color_spec,
+        "cells": cells_spec,
+        "edges": rec.edges is not None,
+        "chart": _chart(results, chart),
+        "height": int(height),
+        "fps": int(fps),
+        "autoplay": bool(autoplay),
+        "background": background,
+        "frames": out_frames,
+        "blobs": blobs.items,
+    }

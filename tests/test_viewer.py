@@ -1,0 +1,355 @@
+"""Tests for ambr.view: recording, encoding and the HTML player."""
+
+import base64
+import html
+import json
+import re
+import subprocess
+import sys
+import zlib
+from importlib import resources
+
+import runpy
+from pathlib import Path
+
+import networkx as nx
+import numpy as np
+import pytest
+
+import ambr as am
+from ambr.environments import Position
+from ambr.viewer import Recording, view
+
+DTYPES = {"u8": np.uint8, "u16": np.uint16, "u32": np.uint32, "i32": np.int32, "f32": np.float32}
+
+
+def decode(doc, ref):
+    """Decode a blob the way the player does."""
+    blob = doc["blobs"][ref]
+    raw = base64.b64decode(blob["b64"])
+    if blob["z"]:
+        raw = zlib.decompress(raw)
+    return np.frombuffer(raw, dtype=DTYPES[blob["dtype"]])
+
+
+def positions(doc, frame):
+    q = decode(doc, frame["pos"]).reshape(frame["n"], doc["dims"]).astype(float)
+    out = np.empty_like(q)
+    for d, (lo, hi) in enumerate(doc["bounds"]):
+        out[:, d] = lo + q[:, d] * (hi - lo) / 65535.0
+    return out
+
+
+class Walkers(am.Model):
+    def setup(self):
+        n = int(self.p.get("n", 6))
+        self.add_agents(n, x=np.linspace(0.0, 5.0, n), y=np.linspace(1.0, 2.0, n),
+                        kind=np.arange(n) % 3, w=np.linspace(0.0, 1.0, n),
+                        flag=np.arange(n) % 2 == 0)
+
+    def step(self):
+        self.agents.set(x=self.agents.numpy("x") + 1.0)
+        self.record_model("mean_x", float(self.agents.numpy("x").mean()))
+        self.record_model("label", "text")
+
+
+class Lattice(am.Model):
+    def setup(self):
+        self.add_agents(4, x=np.array([0, 1, 2, 7]), y=np.array([0, 3, 1, 2]))
+
+
+class OnGrid(am.Model):
+    def setup(self):
+        self.env = am.GridEnvironment(self, size=(5, 4))
+        self.add_agents(3, kind=np.array([0, 1, 1]))
+        self.env.add_agent_from_id(0, (0, 0))
+        self.env.add_agent_from_id(1, (4, 3))  # agent 2 stays unplaced
+
+    def step(self):
+        pass
+
+
+class InSpace(am.Model):
+    def setup(self):
+        self.add_agents(3)
+        self.space = am.SpaceEnvironment(self, bounds=[(0, 10), (0, 20), (-5, 5)])
+        self.space.set_position([0, 1, 2], [[1, 2, 3], [9, 19, -4], [5, 10, 0]])
+
+    def step(self):
+        pass
+
+
+class OnNetwork(am.Model):
+    def setup(self):
+        self.add_agents(4, value=np.arange(4.0))
+        self.net = am.NetworkEnvironment(self, graph=nx.path_graph(4))
+        for agent_id, node in [(0, 0), (1, 1), (2, 2), (3, 3)]:
+            self.net.move_agent(agent_id, Position((node,), "network"))
+
+    def step(self):
+        self.net.add_edge(0, 3, as_node=True)
+
+
+def test_frames_cover_setup_and_every_step():
+    rec = view(Walkers({"seed": 1}), steps=3)
+    doc = rec.document
+    assert isinstance(rec, Recording)
+    assert [f["t"] for f in doc["frames"]] == [0, 1, 2, 3]
+    assert rec.frames == 4 and all(f["n"] == 6 for f in doc["frames"])
+    assert doc["dims"] == 2 and doc["grid"] is None
+    for f, shift in zip(doc["frames"], range(4)):
+        pos = positions(doc, f)
+        np.testing.assert_allclose(pos[:, 0], np.linspace(0.0, 5.0, 6) + shift, atol=2e-4)
+        np.testing.assert_allclose(pos[:, 1], np.linspace(1.0, 2.0, 6), atol=2e-4)
+    assert decode(doc, doc["frames"][0]["ids"]).tolist() == list(range(6))
+    assert rec.results["model"].height == 3
+
+
+def test_every_keeps_the_last_step():
+    rec = view(Walkers({"seed": 1}), steps=5, every=2)
+    assert [f["t"] for f in rec.document["frames"]] == [0, 2, 4, 5]
+    with pytest.raises(ValueError, match="every"):
+        view(Walkers({"seed": 1}), steps=1, every=0)
+
+
+def test_unchanged_arrays_are_stored_once():
+    doc = view(Walkers({"seed": 1}), steps=3, color="kind").document
+    assert len({f["col"] for f in doc["frames"]}) == 1
+    assert len({f["pos"] for f in doc["frames"]}) == 4
+    assert len({f["ids"] for f in doc["frames"]}) == 1
+
+
+def test_small_integer_columns_are_categorical():
+    doc = view(Walkers({"seed": 1}), steps=1, color="kind").document
+    assert doc["color"]["kind"] == "categorical"
+    assert doc["color"]["labels"] == ["0", "1", "2"]
+    assert decode(doc, doc["frames"][0]["col"]).tolist() == [0, 1, 2, 0, 1, 2]
+
+
+def test_palette_and_labels_name_categories():
+    doc = view(Walkers({"seed": 1}), steps=1, color="kind",
+               palette={2: "red", 0: "#00ff00"}, labels={0: "zero"}).document
+    spec = doc["color"]
+    assert spec["labels"] == ["zero", "1", "2"]
+    assert spec["colors"][0] == "#00ff00" and spec["colors"][2] == "red"
+    assert spec["colors"][1] not in ("red", "#00ff00")
+    listed = view(Walkers({"seed": 1}), steps=1, color="kind", palette=["a", "b"]).document
+    assert listed["color"]["colors"] == ["a", "b", "a"]
+
+
+def test_booleans_and_strings_are_categorical():
+    doc = view(Walkers({"seed": 1}), steps=1, color="flag").document
+    assert doc["color"]["labels"] == ["False", "True"]
+    assert decode(doc, doc["frames"][0]["col"]).tolist() == [1, 0, 1, 0, 1, 0]
+    doc = view(Walkers({"seed": 1}), steps=1,
+               color=lambda df: np.where(df["kind"].to_numpy() == 0, "a", "b")).document
+    assert doc["color"]["labels"] == ["a", "b"] and doc["color"]["name"] is None
+
+
+def test_float_columns_use_a_color_map():
+    doc = view(Walkers({"seed": 1}), steps=1, color="w").document
+    spec = doc["color"]
+    assert spec["kind"] == "continuous" and len(spec["lut"]) == 256
+    assert (spec["vmin"], spec["vmax"]) == (0.0, 1.0)
+    assert decode(doc, doc["frames"][0]["col"]).tolist() == [0, 51, 102, 153, 204, 255]
+    clipped = view(Walkers({"seed": 1}), steps=1, color="kind", cmap="magma", vmin=1,
+                   vmax=2).document
+    assert clipped["color"]["kind"] == "continuous"
+    assert decode(clipped, clipped["frames"][0]["col"]).tolist() == [0, 0, 255, 0, 0, 255]
+    with pytest.raises(ValueError, match="unknown color map"):
+        view(Walkers({"seed": 1}), steps=1, color="w", cmap="jet")
+
+
+def test_a_css_color_paints_every_agent():
+    doc = view(Walkers({"seed": 1}), steps=1, color="tomato").document
+    assert doc["color"] == {"kind": "constant", "name": None, "colors": ["tomato"]}
+    assert "col" not in doc["frames"][0]
+
+
+def test_size_column_scales_points():
+    doc = view(Walkers({"seed": 1}), steps=1, size="w").document
+    spec = doc["size"]
+    assert spec["name"] == "w" and spec["min"] < spec["base"] < spec["max"]
+    assert decode(doc, doc["frames"][0]["size"]).tolist() == [0, 51, 102, 153, 204, 255]
+    assert view(Walkers({"seed": 1}), steps=1, size=0.25).document["size"]["base"] == 0.25
+
+
+def test_integer_coordinates_form_a_lattice():
+    doc = view(Lattice({"seed": 1}), steps=1).document
+    assert doc["grid"] == [8, 4] and doc["shape"] == "square" and doc["offset"] == 0.5
+    assert doc["bounds"] == [[0.0, 8.0], [0.0, 4.0]]
+    free = view(Lattice({"seed": 1}), steps=1, grid=False).document
+    assert free["grid"] is None and free["shape"] == "circle"
+
+
+def test_grid_environment_positions_and_unplaced_agents():
+    rec = view(OnGrid({"seed": 1}), steps=2, color="kind")
+    doc = rec.document
+    assert doc["grid"] == [5, 4] and doc["shape"] == "square"
+    frame = doc["frames"][-1]
+    assert frame["n"] == 2
+    assert decode(doc, frame["ids"]).tolist() == [0, 1]
+    np.testing.assert_allclose(positions(doc, frame), [[0, 0], [4, 3]], atol=1e-3)
+
+
+def test_space_environment_in_three_dimensions():
+    doc = view(InSpace({"seed": 1}), steps=1).document
+    assert doc["dims"] == 3 and doc["shape"] == "sphere"
+    assert doc["bounds"] == [[0.0, 10.0], [0.0, 20.0], [-5.0, 5.0]]
+    np.testing.assert_allclose(positions(doc, doc["frames"][0]),
+                               [[1, 2, 3], [9, 19, -4], [5, 10, 0]], atol=1e-3)
+
+
+def test_z_column_gives_a_3d_view():
+    class Cube(am.Model):
+        def setup(self):
+            self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], z=[0.0, 2.0])
+
+    doc = view(Cube({"seed": 1}), steps=1, z="z", shape="circle").document
+    assert doc["dims"] == 3 and doc["shape"] == "circle"
+    with pytest.raises(KeyError, match="needs columns"):
+        view(Cube({"seed": 1}), steps=1, z="height")
+
+
+def test_network_edges_follow_the_graph_and_node_ids():
+    rec = view(OnNetwork({"seed": 1}), steps=1, edges=True, layout="circle", color="value")
+    doc = rec.document
+    first, last = doc["frames"]
+    assert doc["edges"] is True
+    pairs = decode(doc, first["edges"]).reshape(-1, 2)
+    assert sorted(map(sorted, pairs.tolist())) == [[0, 1], [1, 2], [2, 3]]
+    assert len(decode(doc, last["edges"])) == 8
+    pos = positions(doc, first)
+    assert np.unique(np.round(pos, 3), axis=0).shape[0] == 4  # a circle, no overlaps
+
+
+def test_edges_from_a_function_of_the_model():
+    def ring(model):
+        ids = model.agents_df["id"].to_list()
+        return [(a, b) for a, b in zip(ids, ids[1:] + ids[:1])] + [(0, 99)]
+
+    rec = view(Walkers({"seed": 1, "n": 5}), steps=1, edges=ring)
+    pairs = decode(rec.document, rec.document["frames"][0]["edges"]).reshape(-1, 2)
+    assert pairs.tolist() == [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]]  # 99 is not an agent
+
+
+def test_layout_places_agents_without_coordinates():
+    class Bare(am.Model):
+        def setup(self):
+            self.add_agents(5)
+            self.graph = nx.star_graph(4)
+
+    placed = {i: (float(i), float(i % 2)) for i in range(5)}
+    doc = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout=placed).document
+    np.testing.assert_allclose(positions(doc, doc["frames"][0])[:, 0], np.arange(5),
+                               atol=1e-3)
+    spring = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
+    assert spring["frames"][0]["n"] == 5
+    with pytest.raises(ValueError, match="unknown layout"):
+        view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="kamada")
+    with pytest.raises(KeyError, match="cannot place agents"):
+        view(Bare({"seed": 1}), steps=1)
+
+
+def test_cell_layer_is_indexed_x_then_y():
+    def cells(model):
+        return np.arange(12).reshape(3, 4) % 3
+
+    class Field(am.Model):
+        def setup(self):
+            self.add_agents(1, x=[0], y=[0])
+
+    doc = view(Field({"seed": 1}), steps=1, cells=cells, cells_palette=["a", "b", "c"]).document
+    assert doc["grid"] == [3, 4]
+    assert doc["cells"]["width"] == 3 and doc["cells"]["height"] == 4
+    assert doc["cells"]["color"]["colors"] == ["a", "b", "c"]
+    assert decode(doc, doc["frames"][0]["cells"]).tolist() == (np.arange(12) % 3).tolist()
+    with pytest.raises(ValueError, match="does not match the grid"):
+        view(Field({"seed": 1}), steps=1, cells=cells, grid=(4, 4))
+
+
+def test_chart_lists_numeric_model_reporters():
+    rec = view(Walkers({"seed": 1}), steps=3)
+    chart = rec.document["chart"]
+    assert chart["names"] == ["mean_x"] and chart["t"] == [1, 2, 3]
+    assert chart["values"][0] == pytest.approx([3.5, 4.5, 5.5])
+    assert view(Walkers({"seed": 1}), steps=1, chart=False).document["chart"] is None
+    with pytest.raises(KeyError, match="not in the model table"):
+        view(Walkers({"seed": 1}), steps=1, chart=["missing"])
+
+
+def test_html_embeds_the_player_and_escapes_the_data():
+    rec = view(Walkers({"seed": 1}), steps=1, title="</script><b>x</b>")
+    page = rec.html()
+    assert page.count("</script>") == 3
+    assert "AmberViewer.mount" in page and "var AmberViewer=" in page
+    data = re.search(r'type="application/json">(.*?)</script>', page, re.S).group(1)
+    assert json.loads(data)["title"] == "</script><b>x</b>"
+    assert "<title>&lt;/script&gt;&lt;b&gt;x&lt;/b&gt;</title>" in page
+    frame = rec._repr_html_()
+    assert frame.startswith("<iframe srcdoc=") and 'height:602px' in frame
+    assert html.unescape(re.search(r'srcdoc="(.*?)"', frame, re.S).group(1)) == page
+    assert "Recording 2 frames" in repr(rec)
+
+
+def test_save_writes_one_file(tmp_path):
+    rec = view(Walkers({"seed": 1}), steps=1)
+    out = rec.save(tmp_path / "walk.html")
+    assert out.read_text(encoding="utf-8") == rec.html()
+
+
+def test_options_are_checked():
+    with pytest.raises(ValueError, match="theme must be"):
+        view(Walkers({"seed": 1}), steps=1, theme="blue")
+    assert view(Walkers({"seed": 1}), steps=1, theme="dark").document["theme"] == "dark"
+    with pytest.raises(ValueError, match="shape must be"):
+        view(Walkers({"seed": 1}), steps=1, shape="star")
+    with pytest.raises(ValueError, match="bounds needs 2"):
+        view(Walkers({"seed": 1}), steps=1, bounds=[(0, 1)])
+    with pytest.raises(ValueError, match="returned 2 values"):
+        view(Walkers({"seed": 1}), steps=1, color=lambda df: [1, 2])
+
+
+def test_explicit_bounds_clip_positions():
+    doc = view(Walkers({"seed": 1}), steps=1, bounds=[(0, 2), (0, 2)]).document
+    assert doc["bounds"] == [[0.0, 2.0], [0.0, 2.0]]
+    assert positions(doc, doc["frames"][0])[:, 0].max() == pytest.approx(2.0)
+
+
+def test_observer_is_removed_after_a_failed_run():
+    class Broken(Walkers):
+        def step(self):
+            raise ZeroDivisionError("step failed")
+
+    model = Broken({"seed": 1})
+    with pytest.raises(ZeroDivisionError):
+        view(model, steps=1)
+    assert model._step_observers == []
+
+
+def test_an_approved_gpu_loop_cannot_be_viewed(monkeypatch):
+    model = Walkers({"seed": 1})
+    monkeypatch.setattr(model, "_fast_path_is_eligible", lambda *a: True)
+    with pytest.raises(RuntimeError, match="optimised GPU loop"):
+        view(model, steps=1)
+    assert model._step_observers == []
+
+
+def test_view_loads_lazily_and_ships_its_player():
+    code = ("import sys, ambr; assert 'ambr.viewer' not in sys.modules; "
+            "assert ambr.view.__module__ == 'ambr.viewer'; "
+            "assert 'view' in dir(ambr) and 'Recording' in dir(ambr)")
+    subprocess.run([sys.executable, "-c", code], check=True)
+    player = resources.files("ambr").joinpath("_viewer/player.js")
+    assert player.is_file()
+    text = player.read_text(encoding="utf-8")
+    assert text.startswith("var AmberViewer=") and "</script" not in text
+
+
+def test_docs_example_records_the_forest_fire():
+    example = Path(__file__).resolve().parents[1] / "docs" / "viewer_example.py"
+    recording = runpy.run_path(str(example))["recording"]
+    doc = recording.document
+    assert recording.frames == 81 and doc["grid"] == [60, 60]
+    assert doc["color"]["labels"] == ["tree", "burning", "burned"]
+    assert set(doc["chart"]["names"]) == {"burning", "burned"}
