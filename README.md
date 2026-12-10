@@ -30,7 +30,8 @@ in which agents act. It is unrelated to the Amber molecular dynamics package.
 pip install ambr
 ```
 
-Python 3.10 to 3.13. Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
+Python 3.10 to 3.13, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
+(pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba),
 `ambr[viz]` (matplotlib), and `ambr[advanced]` (SMAC calibration with a
 RandomForest surrogate).

@@ -2,17 +2,25 @@
 
 ## Unreleased
 
-- Environments work on Polars 0.20, the lowest version `ambr` declares.
-  There, creating a `SpaceEnvironment` on a model with agents and clearing a
-  `GridEnvironment` cell raised a Polars panic, and `add_agents()` and
-  `add_agent()` raised a TypeError once a position column existed.
-  `SpaceEnvironment.positions_array()` skips unplaced agents without
-  `is_not_null()`, which Polars 0.20 answers True for `None` in an Object
-  column. A `SpaceEnvironment` or `NetworkEnvironment` created before
-  `add_agents()` now records positions on any Polars version: its column is
-  created when the first agent is placed (before, `set_position()` and
-  `move_agent()` raised a missing-column error). The minimum-dependency CI
-  job now runs the environment tests.
+- `ambr` now requires Polars 1.18 (was 0.20) and networkx 2.6 (was 2.5);
+  NumPy stays at 1.21. These are the oldest versions on which the full test
+  suite passes. On Polars 1.17, 2 tests fail, both writing integers beyond
+  the Int64 range, and older versions fail more. networkx 2.5 cannot be
+  imported with NumPy 2, so `import ambr` failed with that pair. The
+  minimum-dependency CI job now runs the full test suite on Polars 1.18.0,
+  NumPy 1.21.6 and networkx 2.6, in place of eight test files.
+- A `SpaceEnvironment` or `NetworkEnvironment` created before
+  `add_agents()` now records positions: its column is created when the
+  first agent is placed. Before, `set_position()` and `move_agent()`
+  raised a missing-column error.
+- On NumPy before 1.25, writing integers beyond the Int64 maximum into an
+  Int64 column, for example from an agent rule, raised a Polars
+  `InvalidOperationError` instead of giving the column a type that holds
+  them. The range check compared uint64 values with the Int64 bounds in
+  float64, where 2**63 equals 2**63 - 1; it now compares Python integers.
+- A model parameter that Polars cannot put in a column, such as a dict of
+  NumPy arrays on Polars 1.30, no longer stops the model from being created:
+  its column in `model.model_df` holds the value as a Polars Object.
 - A Python-loop call (`agents.step()`, `agents.call()`,
   `activate_agents()`) gives the same agent table as writes queued one by
   one when code changes the table without the write queue before the next

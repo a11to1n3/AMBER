@@ -10,9 +10,12 @@ declared support target until the release wheel matrix covers it.
 
 Core dependencies:
 
-* **polars** >= 0.20.0 - High-performance DataFrame library
+* **polars** >= 1.18.0 - High-performance DataFrame library
 * **numpy** >= 1.21.0 - Numerical computing
-* **networkx** >= 2.5 - Graph and network analysis
+* **networkx** >= 2.6 - Graph and network analysis
+
+These are the oldest versions on which the full test suite passes; CI runs
+it on Polars 1.18.0, NumPy 1.21.6 and networkx 2.6 with Python 3.10.
 
 Optional plotting (``ambr[viz]``) pulls in **matplotlib** >= 3.3.0.
 CI and documentation builds should set ``MPLBACKEND=Agg`` when a

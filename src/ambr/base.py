@@ -80,6 +80,18 @@ class NPRandomCompat:
         return self._rng.integers(low, high, size=size, dtype=dtype, endpoint=False)
 
 
+def _parameter_column(name: str, value: Any) -> pl.Series:
+    """A one-row column holding a model parameter.
+
+    A value Polars cannot type is kept as an Object column; some Polars
+    versions cannot type a dict of NumPy arrays, for example.
+    """
+    try:
+        return pl.Series(name, [value])
+    except Exception:
+        return pl.Series(name, [value], dtype=pl.Object)
+
+
 class BaseModel:
     """Base class for all simulation models, using DataFrames for data storage."""
     def __init__(self, parameters: Dict[str, Any]):
@@ -94,7 +106,9 @@ class BaseModel:
                 self.p[name] = _coerce_param(typ, parameters.get(name, default))
         self.t = 0
         self.agents_df = pl.DataFrame({'id': [], 't': []})
-        self.model_df = pl.DataFrame({'t': [0], **{k: [v] for k, v in parameters.items()}})
+        columns = {'t': pl.Series('t', [0]),
+                   **{k: _parameter_column(k, v) for k, v in parameters.items()}}
+        self.model_df = pl.DataFrame(list(columns.values()))
         # One coherent RNG story: `random` (stdlib) and `rng` (the canonical
         # numpy Generator). `nprandom` is the legacy alias over `rng`.
         seed = parameters.get('seed', None)

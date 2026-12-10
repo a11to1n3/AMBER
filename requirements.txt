@@ -6,6 +6,6 @@
 # Keep in sync with [project] dependencies in pyproject.toml.
 # Matplotlib is optional (ambr[viz]); do not re-add seaborn / scikit-optimize.
 
-polars>=0.20.0
+polars>=1.18.0
 numpy>=1.21.0
-networkx>=2.5
+networkx>=2.6

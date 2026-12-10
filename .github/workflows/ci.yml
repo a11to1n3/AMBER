@@ -141,16 +141,13 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         # Exact declared floors from pyproject.toml dependencies
-        # (numpy>=1.21 for Python 3.10; networkx>=2.5; polars>=0.20).
-        pip install "polars==0.20.0" "numpy==1.21.6" "networkx==2.5"
+        # (numpy>=1.21 for Python 3.10; networkx>=2.6; polars>=1.18).
+        pip install "polars==1.18.0" "numpy==1.21.6" "networkx==2.6"
         pip install -e . --no-deps
         pip install pytest pytest-cov pytest-mock
-    - name: Smoke tests
+    - name: Full test suite
       run: |
-        pytest tests/test_import_smoke.py tests/test_run_provenance.py tests/test_model.py \
-          tests/test_environments.py tests/test_environments_vectorized.py \
-          tests/test_environments_coverage.py tests/test_environment_columns.py \
-          tests/test_grid_schelling_helpers.py -q --tb=short
+        pytest tests/ -q --tb=short
 
   deps-latest:
     name: Latest dependencies
