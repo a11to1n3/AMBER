@@ -89,7 +89,8 @@ _KEPT_TYPES: Tuple[Tuple[Any, FrozenSet[type]], ...] = (
     (pl.Int64, frozenset({int, np.int64, type(None)})),
     (pl.Float64, frozenset({float, int, np.float64, type(None)})),
     (pl.Boolean, frozenset({bool, np.bool_, type(None)})),
-    (pl.String, frozenset({str, type(None)})),
+    # pl.Utf8 is pl.String's name in Polars 0.20, the lowest version supported.
+    (pl.Utf8, frozenset({str, type(None)})),
 )
 
 
@@ -109,7 +110,7 @@ _NAMES: "weakref.WeakKeyDictionary[type, Dict[str, Tuple[Any, FrozenSet[str]]]]"
 
 def _loadable(dtype: Any) -> bool:
     """Whether a column holds numbers, booleans or strings."""
-    return dtype.is_numeric() or dtype == pl.Boolean or dtype == pl.String
+    return dtype.is_numeric() or dtype == pl.Boolean or dtype == pl.Utf8
 
 
 def _functions(value: Any) -> List[Any]:
