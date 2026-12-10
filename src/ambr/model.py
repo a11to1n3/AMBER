@@ -41,7 +41,7 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseModel, end_active_sweep, raw_dict, settle_bindings
+from .base import AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, raw_dict, settle_bindings
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
@@ -70,7 +70,7 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import ensure_columns, note_instance_change, queue_agent_write
+from .agent import Agent as _Agent, ensure_columns, note_instance_change, queue_agent_write
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -459,6 +459,44 @@ class _AgentsBefore:
                 writes.update(self.writes[column])
             if not writes:
                 del pending[column]
+
+
+# Instance attributes of an agent that add_agents does not turn into columns,
+# besides ``_``-prefixed names.
+_AGENT_INTERNAL_NAMES = frozenset({"model", "id", "p"})
+_AGENT_DICT_PROPERTY = _Agent.__dict__["__dict__"]
+
+
+def _reads_instance_dict(cls: Any) -> bool:
+    """Whether ``vars()`` of a ``cls`` instance returns its instance dict unchanged.
+
+    True when the first ``__dict__`` along the MRO is the plain slot or the
+    ``ambr.Agent`` property, which only first syncs pending GPU writes.
+    """
+    if not isinstance(cls, type) or not issubclass(cls, BaseAgent):
+        return False
+    for klass in cls.__mro__:
+        descriptor = klass.__dict__.get("__dict__")
+        if descriptor is not None:
+            return descriptor is _AGENT_DICT_PROPERTY or type(descriptor) is types.GetSetDescriptorType
+    return False
+
+
+@contextmanager
+def _collector_paused():
+    """Turn off automatic cyclic garbage collection for the block.
+
+    Creating agents allocates many objects that the collector tracks, and
+    each automatic collection would walk them again while more are created.
+    """
+    if not gc.isenabled():
+        yield
+        return
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 class Model(BaseModel):
@@ -4202,23 +4240,43 @@ class Model(BaseModel):
             self.agents.agent_type = agent_class
         if agent_class is not None and n > 0:
             agent_columns: Dict[str, Any] = dict(columns)
+            # vars() of an Agent first brings pending GPU writes into the
+            # instance and stores the values batches left on earlier agents;
+            # a new agent outside a GPU run has neither, so read the dict.
+            plain_vars = _reads_instance_dict(agent_class) and not (
+                execution is not None and execution.config.device == "gpu"
+            )
+            # The attributes each agent has after its setup(), as columns in
+            # agent order. An agent with the first agent's attribute names
+            # adds one value to each of that agent's columns.
             extras: Dict[str, list] = {}
+            first_names: Optional[set] = None
+            first_columns: List[Tuple[str, list]] = []
             listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
             try:
-                for i in range(n):
-                    aid = start_id + i
-                    agent = agent_class(self, aid)
-                    agent.setup()
-                    # Forward non-internal Python attrs set in setup()
-                    for k, v in vars(agent).items():
-                        if k in {"model", "id", "p"} or k.startswith("_"):
-                            continue
-                        extras.setdefault(k, []).append(v)
-                    if isinstance(self.agents, AgentList):
-                        self.agents.append(agent)
-                        if self.agents.agent_type is None:
-                            self.agents.agent_type = agent_class
+                with _collector_paused():
+                    for i in range(n):
+                        agent = agent_class(self, start_id + i)
+                        agent.setup()
+                        state = instance_dict(agent) if plain_vars and type(agent) is agent_class else vars(agent)
+                        if state.keys() == first_names:
+                            for k, vals in first_columns:
+                                vals.append(state[k])
+                        else:
+                            # Forward non-internal Python attrs set in setup()
+                            for k, v in state.items():
+                                if k in _AGENT_INTERNAL_NAMES or k.startswith("_"):
+                                    continue
+                                extras.setdefault(k, []).append(v)
+                            if first_names is None:
+                                first_names = set(state)
+                                first_columns = list(extras.items())
+                        agents = self.agents
+                        if isinstance(agents, AgentList):
+                            agents.append(agent)
+                            if agents.agent_type is None:
+                                agents.agent_type = agent_class
                 # Merge extras into columns, with explicit columns taking priority
                 for k, vals in extras.items():
                     if k not in agent_columns:

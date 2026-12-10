@@ -77,6 +77,20 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Random activation of a rule that updates one field of 100,000 agents runs
   20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 ``shuffle_do``: 1.0 s), and
   sequential activation in 1.2 s instead of 3.7 s (Mesa ``do``: 0.37 s).
+* ``Agent.__init__`` writes ``model``, ``id`` and ``p`` into the instance
+  dict when the agent class defines none of these names and does not
+  override ``__setattr__``, with the same effects as writing them through
+  ``Agent.__setattr__``. Creating an agent costs about 0.4 µs instead of
+  1.0 µs.
+* ``add_agents(n, agent_class=...)`` reads each new agent's attributes from
+  its instance dict when no GPU run is active, adds them to the new columns
+  as each ``setup()`` returns, and turns off automatic cyclic garbage
+  collection while it creates the agents (a collector that was off stays
+  off). The columns hold the values each agent has after its own
+  ``setup()``, as before. Creating 100,000 agents whose ``setup()`` sets one
+  attribute takes 0.13 s instead of 0.24 s (Mesa 3.5.4 ``create_agents``:
+  0.13 s), and creating 100,000 agents without attributes takes 0.074 s
+  instead of 0.18 s (Mesa: 0.13 s).
 * A Polars expression written to every agent, as in
   ``agents.set(wealth=pl.when(w > 0.5).then(w * 0.99).otherwise(w + 0.1))``
   or ``agents.wealth = expr``, is evaluated with one ``with_columns`` over the
