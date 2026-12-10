@@ -117,27 +117,33 @@ def _nested(dtype: Any) -> bool:
 
 
 class _ColumnWrites(dict):
-    """Pending agent writes that cover every row of a column, from one batch.
+    """Pending agent writes of a column, with the whole column as one Series.
 
     Readers see the usual ``{agent_id: value}`` dict of ``_pending_writes``.
-    The batch also keeps the same values as one Series (``column``) in the
-    order of the table's id column at that time (``ids``), so the flush can
-    write the column at once instead of entry by entry. Any change through
-    the dict methods marks it ``changed``, and the flush then applies it
-    entry by entry like any other pending writes.
+    A batch or a Python-loop sweep also keeps the column's values as one
+    Series (``column``) in the order of the table's id column at that time
+    (``ids``), so the flush can write the column at once instead of entry by
+    entry. Any change through the dict methods marks it ``changed``, and the
+    flush then applies it entry by entry like any other pending writes.
+
+    When the entries cover only some rows, ``base`` is the table that
+    ``column`` holds the other rows' values of, and the flush writes the
+    column at once only while the table is still that one.
 
     :meth:`deferred` makes the dict entries only when code first reads or
     changes them as a dict (see :class:`_DeferredColumnWrites`).
     """
 
-    __slots__ = ("column", "ids", "changed", "agent_ids")
+    __slots__ = ("column", "ids", "changed", "agent_ids", "base")
 
-    def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series) -> None:
+    def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series,
+                 base: Optional[pl.DataFrame] = None) -> None:
         super().__init__(pairs)
         self.column = column
         self.ids = ids
         self.changed = False
         self.agent_ids = None
+        self.base = base
 
     @staticmethod
     def deferred(agent_ids: List[Any], column: pl.Series, ids: pl.Series) -> "_ColumnWrites":
@@ -152,12 +158,15 @@ class _ColumnWrites(dict):
         writes.ids = ids
         writes.changed = False
         writes.agent_ids = agent_ids
+        writes.base = None
         return writes
 
     def whole_column(self, frame: pl.DataFrame) -> Optional[pl.Series]:
         """The values in ``frame`` row order, or None if they cannot be written at once."""
-        if (self.changed or len(self) != frame.height or len(self.column) != frame.height
+        if (self.changed or len(self.column) != frame.height
                 or "id" not in frame.columns or not frame["id"].equals(self.ids)):
+            return None
+        if len(self) != frame.height and (self.base is None or self.base is not frame):
             return None
         return self.column
 
@@ -600,12 +609,17 @@ class Model(BaseModel):
                 monitor._shared_rng_activations.add(monitor._current_activation)
 
     # The shared streams keep their values under the same instance keys, so
-    # code that reads ``model.__dict__["random"]`` is unchanged.
+    # code that reads ``model.__dict__["random"]`` is unchanged. A read tells
+    # the contract monitor only while it records an activation; agents read
+    # ``model.random`` once per call, so the check stays inline.
     @property
     def random(self):
-        self._note_shared_rng()
+        attrs = self.__dict__
+        monitor = attrs.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            self._note_shared_rng()
         try:
-            return self.__dict__["random"]
+            return attrs["random"]
         except KeyError:
             raise AttributeError("random") from None
 
@@ -615,9 +629,12 @@ class Model(BaseModel):
 
     @property
     def nprandom(self):
-        self._note_shared_rng()
+        attrs = self.__dict__
+        monitor = attrs.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            self._note_shared_rng()
         try:
-            return self.__dict__["nprandom"]
+            return attrs["nprandom"]
         except KeyError:
             raise AttributeError("nprandom") from None
 

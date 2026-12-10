@@ -2,7 +2,7 @@ from operator import index as integer_index
 import threading
 from inspect import getattr_static
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Iterable, Iterator, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, FrozenSet, Iterable, Iterator, Optional, Tuple
 
 import polars as pl
 
@@ -448,9 +448,9 @@ class _SweepColumn(property):
 
 
 # The columns a running sweep holds (ambr._sweep): for each name, the held
-# values by agent and the instance dict of each swept agent by ``id(agent)``.
-# The sweep keeps its agents alive, so their ids stay theirs until it ends.
-_held_columns: Dict[str, Tuple[_HeldValues, Dict[int, Dict[str, Any]]]] = {}
+# values by agent and the classes of the agents the sweep loaded. Agents of
+# those classes hash and compare by identity (see ambr._sweep._plan).
+_held_columns: Dict[str, Tuple[_HeldValues, FrozenSet[type]]] = {}
 
 
 # Marks a name the class does not define, so it can become a column descriptor.
@@ -680,19 +680,23 @@ class Agent(BaseAgent):
         if write_hooks:
             held = _held_columns.get(name)
             if held is not None:
-                attrs = held[1].get(id(self))
-                if attrs is not None:
+                values = held[0]
+                # Only an agent of a loaded class is looked up in the held
+                # values: other classes may hash and compare by other means.
+                if type(self) in held[1] and self in values:
                     # A running sweep holds this column for this agent
                     # (ambr._sweep): it holds what a read of the queued write
                     # would return, and the instance keeps the value, as below.
                     if type(value) in _HOST_TYPES:
-                        held[0][self] = value
+                        values[self] = value
+                        attrs = instance_dict(self)
                         if name not in attrs:
                             _instance_changes += 1
                         attrs[name] = value
                         return
                     if not callable(value):
-                        held[0][self] = host_value(value)
+                        values[self] = host_value(value)
+                        attrs = instance_dict(self)
                         if name not in attrs:
                             _instance_changes += 1
                         attrs[name] = value

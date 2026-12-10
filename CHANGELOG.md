@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Python-loop calls that write other agents' fields take less time. A write
+  to a held column looks the agent up in the held values, not in a second
+  table keyed by `id(agent)`. When a quarter or more of a held column's
+  values changed, the flush writes the whole column at once, provided the
+  agent table is still the one the call read and the column keeps its type.
+  Pending writes still hold only the changed values. `model.random` and
+  `model.nprandom` check inline whether the contract monitor records an
+  activation. Steps of the Boltzmann wealth exchange in
+  `benchmarks/run_mesa_style.py`, timed on an Apple M2 Pro (minimum of
+  interleaved runs):
+  - 100,000 agents: 67 ms instead of 80 ms (Mesa 3.5.4: 23 ms).
+  - 1,000,000 agents: 0.94 s instead of 1.32 s (Mesa 3.5.4: 0.34 s).
 - `benchmarks/run_mesa_style.py` times the same Mesa-style agent code
   (an agent class with `step()`, activated by `self.agents.step()` or Mesa's
   `self.agents.do("step")`) in AMBER and Mesa 3, and checks that every lane

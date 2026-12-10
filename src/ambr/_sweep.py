@@ -74,6 +74,10 @@ _MIN_AGENTS = 64
 # this share of the list reads and writes through the descriptors.
 _MIN_SHARE = 8
 
+# A sweep writes a held column back whole when at least one in this many of
+# its values changed (see _Sweep.end).
+_WHOLE_SHARE = 4
+
 # The names in the code of each (class, method) and of the class's methods
 # and properties that it names, with the method they were found for.
 _NAMES: "weakref.WeakKeyDictionary[type, Dict[str, Tuple[Any, FrozenSet[str]]]]" = (
@@ -201,8 +205,9 @@ class _Sweep:
         self.root = root
         # (class, name, the _Column to put back)
         self.restore: List[Tuple[type, str, _Column]] = []
-        # (name, values, ids, snapshot, the table's ids when every row is held in order)
-        self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any]] = []
+        # (name, values, ids, snapshot, and when every row is held in order,
+        # the table's ids and the table)
+        self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any]] = []
 
     def end(self) -> None:
         """Put the ``_Column`` descriptors back and queue the changed values."""
@@ -217,33 +222,49 @@ class _Sweep:
         from .model import _ColumnWrites
 
         pending = self.model.__dict__["_pending_writes"]
-        for name, values, ids, snapshot, frame_ids in self.held:
+        for name, values, ids, snapshot, frame_ids, frame in self.held:
             new = list(values.values())
             changed = list(map(is_not, new, snapshot))
             count = changed.count(True)
             if not count:
                 continue
             writes = pending.get(name)
-            if writes is None and frame_ids is not None and count == len(new):
+            # When a quarter of the values or more changed, writing the whole
+            # column costs less than writing them one by one. The pending
+            # writes are the changed values, as below; the values that did not
+            # change are the table's, so the flush writes the whole column
+            # while the table is still ``frame`` (see _ColumnWrites), provided
+            # that the column keeps its type: it does when one Series of all
+            # the values has it.
+            if writes is None and frame_ids is not None and count * _WHOLE_SHARE >= len(new):
                 try:
                     column = written_series(name, new)
                 except Exception:
                     column = None
                 if column is not None:
-                    pending[name] = _ColumnWrites(zip(ids, new), column, frame_ids)
-                    continue
+                    if count == len(new):
+                        pending[name] = _ColumnWrites(zip(ids, new), column, frame_ids)
+                        continue
+                    if column.dtype == frame.schema[name]:
+                        pending[name] = _ColumnWrites(
+                            compress(zip(ids, new), changed), column, frame_ids, frame
+                        )
+                        continue
             if writes is None:
                 writes = pending.setdefault(name, {})
-            for agent_id, value in compress(zip(ids, new), changed):
-                writes[agent_id] = value
+            pairs = compress(zip(ids, new), changed)
+            if type(writes) is dict:
+                writes.update(pairs)
+            else:
+                for agent_id, value in pairs:
+                    writes[agent_id] = value
 
 
 def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
             tracked: Dict[Any, Any], model: Any, frame: Any) -> Any:
     """The agents' classes, instance dicts, ids and table rows, kept until one may change.
 
-    Returns ``(stamp, classes, dicts, by_id, ids, rows, in_order)``, where
-    ``by_id`` maps ``id(agent)`` to the agent's instance dict and
+    Returns ``(stamp, classes, dicts, ids, rows, in_order)``, where
     ``in_order`` says that the agents hold the table's rows in order, or
     None when an agent has no row, is not the one tracked under its id, or
     is bound to another model. ``rows`` is None while the model has no
@@ -294,8 +315,7 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     else:
         rows = None
     in_order = rows is not None and len(ids) == height and bool((rows == np.arange(height)).all())
-    by_id = dict(zip(map(id, agents), dicts))
-    layout = (stamp, set(map(type, agents)), dicts, by_id, ids,
+    layout = (stamp, set(map(type, agents)), dicts, ids,
               None if rows is None else rows.tolist(), in_order)
     if changes is not None:
         root_attrs["_ambr_sweep_layout"] = (agents, *layout)
@@ -341,7 +361,7 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     layout = _layout(state, root_attrs, agents, tracked, model, frame)
     if layout is None:
         return None
-    stamp, classes, dicts, by_id, ids, rows, in_order = layout
+    stamp, classes, dicts, ids, rows, in_order = layout
     names: set = set()
     for cls in classes:
         names |= _method_names(cls, method_name)
@@ -362,7 +382,7 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     base._active_sweep = sweep
     try:
         for name, held, swaps in plans:
-            _hold(sweep, frame, name, held, swaps, classes, agents, dicts, by_id, ids, rows,
+            _hold(sweep, frame, name, held, swaps, classes, agents, dicts, ids, rows,
                   in_order, root_attrs, stamp)
     except BaseException:
         sweep.end()
@@ -375,7 +395,7 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
 
 def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
           swaps: Dict[type, _Column], classes: set, agents: Any, dicts: List[Any],
-          by_id: Dict[int, Any], ids: List[Any], rows: Optional[List[int]], in_order: bool,
+          ids: List[Any], rows: Optional[List[int]], in_order: bool,
           root_attrs: Dict[str, Any], stamp: Any) -> None:
     """Hold column ``name`` for the agents of the ``held`` classes."""
     # Writes of held columns skip ``settle_bindings``: store any values that
@@ -390,7 +410,6 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
         member_dicts = list(compress(dicts, keep))
         member_ids = list(compress(ids, keep))
         member_rows = None if rows is None else list(compress(rows, keep))
-        by_id = dict(zip(map(id, members), member_dicts))
         whole = False
     # A read returns a callable that the instance holds under the name; such
     # a column stays with its _Column. Only counted instance changes store
@@ -450,10 +469,11 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
     values.column = next(iter(swaps.values()))
     # Values for every row in the table's order: the flush writes them as one
     # column while the table has these ids in this order.
-    sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None))
+    sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None,
+                       frame if whole else None))
     for owner, column in swaps.items():
         sweep.restore.append((owner, name, column))
         type.__setattr__(owner, name, _SweepColumn(column, values))
-    _held_columns[name] = (values, by_id)
+    _held_columns[name] = (values, classes_held)
     if "held" not in write_hooks:
         write_hooks.append("held")

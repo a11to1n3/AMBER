@@ -16,6 +16,7 @@ import pytest
 import ambr as am
 from ambr import _auto_batch, _sweep, base
 from ambr.agent import _Column, _held_columns, _SweepColumn
+from ambr.model import _ColumnWrites
 from ambr.environments import SpaceEnvironment
 
 N = 80
@@ -132,6 +133,59 @@ class Giver(am.Agent):
             other.wealth += 1
             self.wealth -= 1
             self.model.seen.append((self.id, other.id, other.wealth, self.wealth))
+
+
+@pytest.mark.parametrize(
+    "every, raise_by, whole",
+    [(2, 1, [True] * STEPS), (2, 0.5, [False] + [True] * (STEPS - 1)), (10, 1, [False] * STEPS)],
+    ids=["half-of-the-agents", "a-wider-type-first", "a-tenth-of-the-agents"],
+)
+def test_a_column_that_changed_in_part_is_written_back_exactly(
+    monkeypatch, held, every, raise_by, whole
+):
+    # A quarter of the values or more written back as one column, when the
+    # column keeps its type; otherwise agent by agent.
+    class Part(am.Agent):
+        def setup(self):
+            self.wealth = self.id
+
+        def step(self):
+            if self.id % every == 0:
+                self.wealth = self.wealth + raise_by
+
+    kinds = []
+
+    def step(model):
+        model.agents.step()
+        kinds.append(type(model._pending_writes.get("wealth")) is _ColumnWrites)
+        model.seen.append([(type(a.wealth), a.wealth) for a in model.agents])
+
+    swept = compare(monkeypatch, lambda: build(Part, step=step))
+    assert held == [["wealth"]] * STEPS
+    assert kinds == whole + [False] * STEPS
+    assert swept[0].schema["wealth"] == (pl.Int64 if raise_by == 1 else pl.Float64)
+
+
+def test_a_table_replaced_before_a_partial_write_back_is_flushed_keeps_its_values(
+    monkeypatch, held
+):
+    # The whole column holds the other rows' values from the table the sweep
+    # read; once the table is replaced, only the changed values are written.
+    class Part(am.Agent):
+        def setup(self):
+            self.wealth = self.id
+
+        def step(self):
+            if self.id % 2 == 0:
+                self.wealth = self.wealth + 1
+
+    def step(model):
+        model.agents.step()
+        population = model.population
+        population.replace_frame(population.data.with_columns(pl.col("wealth") * 10))
+
+    compare(monkeypatch, lambda: build(Part, step=step))
+    assert held == [["wealth"]] * STEPS
 
 
 # --- what a sweep holds -------------------------------------------------------
@@ -658,6 +712,30 @@ def test_a_value_compared_subclass_defined_mid_sweep_reads_its_own_values(monkey
             self.wealth = self.wealth * 2
 
     compare(monkeypatch, lambda: build(Origin, steps=1))
+
+
+def test_a_write_by_an_agent_of_a_class_the_sweep_did_not_load_hashes_nothing(monkeypatch, held):
+    # The held values are found by agent, and only the loaded classes hash
+    # and compare by identity: a write by an agent of another class must not
+    # be looked up there.
+    hashed = []
+
+    class Outsider(am.Agent):
+        def __hash__(self):
+            hashed.append(1)
+            return object.__hash__(self)
+
+    class Origin(Wealth):
+        def step(self):
+            super().step()
+            if self.id == 9:
+                stray = Outsider.__new__(Outsider)
+                stray.wealth = 5.0
+                self.model.seen.append(vars(stray)["wealth"])
+
+    compare(monkeypatch, lambda: build(Origin, steps=1))
+    assert held == [["wealth"]]
+    assert not hashed
 
 
 def test_a_new_subclass_mid_sweep_gets_the_column_descriptor(monkeypatch, held):
