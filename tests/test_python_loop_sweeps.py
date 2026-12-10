@@ -166,6 +166,59 @@ def test_a_column_that_changed_in_part_is_written_back_exactly(
     assert swept[0].schema["wealth"] == (pl.Int64 if raise_by == 1 else pl.Float64)
 
 
+@pytest.mark.parametrize(
+    "start, value",
+    [
+        (str, np.int64(4)),
+        (str, np.float32(0.5)),
+        (int, np.int32(4)),
+        (int, True),
+        (float, 2**60),
+        (bool, 1),
+        (float, np.float32(0.5)),
+    ],
+    ids=["a-number-into-text", "a-float32-into-text", "an-int32-into-int64",
+         "a-bool-into-int64", "a-large-int-into-float64", "an-int-into-bool",
+         "a-float32-into-float64"],
+)
+def test_a_column_that_changed_in_part_takes_the_type_a_partial_write_gives(
+    monkeypatch, held, start, value
+):
+    # Polars converts a value to the type of the values around it without a
+    # check (4 to "4" in a String Series); the write of a third of the
+    # values gives the type that writing those values gives.
+    class Part(am.Agent):
+        def setup(self):
+            self.x = start(self.id)
+
+        def step(self):
+            if self.id % 3 == 0:
+                self.x = value
+            self.model.seen.append((type(self.x), self.x))
+
+    compare(monkeypatch, lambda: build(Part))
+    assert held == [["x"]] * STEPS
+
+
+def test_a_value_no_type_holds_with_the_others_raises_as_on_the_exact_path(monkeypatch):
+    import datetime
+
+    class Part(am.Agent):
+        def setup(self):
+            self.x = self.id
+
+        def step(self):
+            if self.id % 3 == 0:
+                self.x = datetime.datetime(2021, 1, 1)
+
+    with pytest.raises(TypeError, match="no column type holds"):
+        build(Part)
+    with monkeypatch.context() as patch:
+        patch.setattr(_sweep, "_MIN_AGENTS", 10**9)
+        with pytest.raises(TypeError, match="no column type holds"):
+            build(Part)
+
+
 def test_a_table_replaced_before_a_partial_write_back_is_flushed_keeps_its_values(
     monkeypatch, held
 ):

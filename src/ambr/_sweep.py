@@ -78,6 +78,28 @@ _MIN_SHARE = 8
 # its values changed (see _Sweep.end).
 _WHOLE_SHARE = 4
 
+# Column types, each with the Python types of values that a column of the
+# type holds as they are. When only some of a column's values changed and
+# all of them have these types, writing the changed values keeps the column's
+# type (``ambr._dtypes.partial_write_dtype``), so the whole column, which
+# also holds the unchanged values, can take their place (see _Sweep.end).
+# Polars converts other values to the column's type without a check, as the
+# number 4 to the string "4", where a write of them changes the type.
+_KEPT_TYPES: Tuple[Tuple[Any, FrozenSet[type]], ...] = (
+    (pl.Int64, frozenset({int, np.int64, type(None)})),
+    (pl.Float64, frozenset({float, int, np.float64, type(None)})),
+    (pl.Boolean, frozenset({bool, np.bool_, type(None)})),
+    (pl.String, frozenset({str, type(None)})),
+)
+
+
+def _kept_types(dtype: Any) -> Optional[FrozenSet[type]]:
+    """The Python types a ``dtype`` column holds as they are (see _KEPT_TYPES)."""
+    for column_type, kinds in _KEPT_TYPES:
+        if dtype == column_type:
+            return kinds
+    return None
+
 # The names in the code of each (class, method) and of the class's methods
 # and properties that it names, with the method they were found for.
 _NAMES: "weakref.WeakKeyDictionary[type, Dict[str, Tuple[Any, FrozenSet[str]]]]" = (
@@ -235,7 +257,8 @@ class _Sweep:
             # change are the table's, so the flush writes the whole column
             # while the table is still ``frame`` (see _ColumnWrites), provided
             # that the column keeps its type: it does when one Series of all
-            # the values has it.
+            # the values has it and every value has a type the column holds
+            # as it is (see _KEPT_TYPES).
             if writes is None and frame_ids is not None and count * _WHOLE_SHARE >= len(new):
                 try:
                     column = written_series(name, new)
@@ -245,7 +268,9 @@ class _Sweep:
                     if count == len(new):
                         pending[name] = _ColumnWrites(zip(ids, new), column, frame_ids)
                         continue
-                    if column.dtype == frame.schema[name]:
+                    dtype = frame.schema[name]
+                    kinds = _kept_types(dtype) if column.dtype == dtype else None
+                    if kinds is not None and kinds.issuperset(map(type, new)):
                         pending[name] = _ColumnWrites(
                             compress(zip(ids, new), changed), column, frame_ids, frame
                         )
