@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `benchmarks/run_mesa_style.py` times the same Mesa-style agent code
+  (an agent class with `step()`, activated by `self.agents.step()` or Mesa's
+  `self.agents.do("step")`) in AMBER and Mesa 3, and checks that every lane
+  ends in the same state. On an Apple M2 Pro at 100,000 agents and 50 steps,
+  an own-field rule takes 0.21 s in AMBER and 0.71 s in Mesa 3.5.4; the
+  Boltzmann wealth exchange with a random partner takes 5.8 s in AMBER and
+  1.4 s in Mesa. Results and figure: `benchmarks/results/mesa_style.json`
+  and `.svg`.
 - `agents.random()` draws an index into the kept agent ids instead of
   converting every id to a Python list on each call. With a NumPy generator
   it returns the same ids as before and leaves the generator in the same

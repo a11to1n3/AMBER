@@ -144,6 +144,56 @@ not as proof of identical stochastic trajectories.
 
 ## Published results
 
+### Mesa-style agent code
+
+[`run_mesa_style.py`](run_mesa_style.py) times models written the way Mesa
+models are written: an agent class with a `step()` method, activated once per
+step in creation order (`self.agents.step()` in AMBER, `self.agents.do("step")`
+in Mesa 3). Both frameworks run the same agent code.
+
+- **Own-field rule** (`decay`): `if self.wealth > 0.5: self.wealth =
+  self.wealth * 0.99`, `else: self.wealth = self.wealth + 0.1`. AMBER runs it
+  as column operations.
+- **Random-partner exchange** (`exchange`): the Boltzmann wealth model. An
+  agent with wealth gives one unit to a partner drawn with
+  `self.model.random.choice` from a list of the agents. The method writes
+  another agent's field and draws from the shared random stream, so AMBER
+  runs it in the Python loop with or without automatic batching.
+
+Each case uses seed 42, 50 steps and five timed runs after two warm-ups, with
+the lane order rotated between repeats and a 600-second guard. Wall time
+covers model construction, agent creation, the steps and the read of every
+agent's final `wealth` into a NumPy array. Both frameworks seed `model.random`
+as `random.Random(42)`, and all lanes end in the same final state in all
+eight cases. The runs used an Apple M2 Pro with Python 3.13.14, Polars 2.2.0,
+Mesa 3.5.4 and AMBER at commit `b6bbf5b`.
+
+Median seconds:
+
+| Agents | Own-field rule: AMBER | AMBER, `auto_batch=False` | Mesa | Exchange: AMBER | AMBER, `auto_batch=False` | Mesa |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 0.007 | 0.025 | 0.007 | 0.042 | 0.042 | 0.012 |
+| 10,000 | 0.025 | 0.281 | 0.068 | 0.492 | 0.496 | 0.133 |
+| 100,000 | 0.212 | 2.81 | 0.706 | 5.84 | 5.87 | 1.39 |
+| 1,000,000 | 2.13 | 32.4 | 8.14 | 86.5 | 87.0 | 20.8 |
+
+From 10,000 agents up, AMBER runs the own-field rule 2.7–3.8 times faster
+than Mesa. The exchange runs about four times slower than in Mesa: in the
+Python loop, each write of an agent field and each read of `model.random`
+costs more in AMBER than a plain attribute access does in Mesa.
+
+[Timing samples and environment](results/mesa_style.json) ·
+[Figure](results/mesa_style.svg) · [Plot script](plot_mesa_style.py)
+
+```bash
+POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_mesa_style.py \
+    --out benchmarks/results/mesa_style.json
+python benchmarks/plot_mesa_style.py
+```
+
+Add `--lanes amber amber-loop mesa amber-gpu` on a CUDA host to time the
+own-field rule under `model.gpu().run()` as well.
+
 ### Matched-rule framework scaling
 
 The Round 75 RTX 5090 campaign timed AMBER `0.5.2+fix.11` in GPU,
