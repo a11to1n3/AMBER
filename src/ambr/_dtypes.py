@@ -345,20 +345,26 @@ def written_series(name: str, values: List[Any]) -> pl.Series:
     and the inferred Series does not hold them, each kind is converted on its
     own and the Series takes the first type that holds them all exactly, as a
     partial write chooses; :class:`TypeError` is raised when there is none.
-    Values of other types keep the type Polars infers.
+    Values of other types keep the type Polars infers. NumPy scalars among
+    values of other types count as the Python numbers they hold, so the
+    type does not depend on the order of the values.
     """
-    series = pl.Series(name, values, strict=False)
     kinds = set(map(type, values))
     kinds.discard(type(None))
-    if (len(kinds) <= 1 and not kinds & {list, tuple, np.ndarray}) or not _number_leaf(series.dtype):
-        return series
+    nested = bool(kinds & {list, tuple, np.ndarray})
+    if len(kinds) <= 1 and not nested:
+        return pl.Series(name, values, strict=False)
     # NumPy scalars compare through float64, which would hide a rounding, and
-    # Polars converts the values after a NumPy scalar to its type.
+    # Polars converts the values after a NumPy scalar to its type: 3 after
+    # np.float32(0.5) gives Float32, before it Float64.
     plain = (
         [value.item() if isinstance(value, np.generic) else value for value in values]
         if any(issubclass(kind, np.generic) for kind in kinds)
         else values
     )
+    series = pl.Series(name, values if nested else plain, strict=False)
+    if not _number_leaf(series.dtype):
+        return series
     if np.ndarray in kinds:
         if all(map(_same, series.to_list(), values)):
             return series

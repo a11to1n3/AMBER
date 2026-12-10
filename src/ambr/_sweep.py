@@ -228,8 +228,8 @@ class _Sweep:
         # (class, name, the _Column to put back)
         self.restore: List[Tuple[type, str, _Column]] = []
         # (name, values, ids, snapshot, and when every row is held in order,
-        # the table's ids and the table)
-        self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any]] = []
+        # the table's ids and the table; the agents written, one per write)
+        self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any, List[Any]]] = []
 
     def end(self) -> None:
         """Put the ``_Column`` descriptors back and queue the changed values."""
@@ -244,10 +244,15 @@ class _Sweep:
         from .model import _ColumnWrites
 
         pending = self.model.__dict__["_pending_writes"]
-        for name, values, ids, snapshot, frame_ids, frame in self.held:
+        records = getattr(self.model.__dict__.get("population"), "_sweep_rewrites", None)
+        for name, values, ids, snapshot, frame_ids, frame, written in self.held:
             new = list(values.values())
             changed = list(map(is_not, new, snapshot))
             count = changed.count(True)
+            if written and count < len(new) and records is not None:
+                # Writes that left the object the column held are not queued
+                # below; keep a record of them until the flush (see ambr.base).
+                records.append((self.model, pending, name, values, ids, new, changed, written))
             if not count:
                 continue
             writes = pending.get(name)
@@ -494,11 +499,12 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
     values.column = next(iter(swaps.values()))
     # Values for every row in the table's order: the flush writes them as one
     # column while the table has these ids in this order.
+    written: List[Any] = []
     sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None,
-                       frame if whole else None))
+                       frame if whole else None, written))
     for owner, column in swaps.items():
         sweep.restore.append((owner, name, column))
         type.__setattr__(owner, name, _SweepColumn(column, values))
-    _held_columns[name] = (values, classes_held)
+    _held_columns[name] = (values, classes_held, written.append)
     if "held" not in write_hooks:
         write_hooks.append("held")

@@ -1093,3 +1093,149 @@ def test_activating_objects_whose_model_has_no_attribute_dict_calls_them():
     things = [Thing() for _ in range(3)]
     am.activate(things, "random")
     assert [thing.calls for thing in things] == [1, 1, 1]
+
+
+# --- writes of the value a column already held --------------------------------
+
+
+class Rewriter(am.Agent):
+    """Writes that leave the object the column held, and some that change it."""
+
+    def setup(self):
+        self.flag = self.id % 2 == 0
+        self.level = self.id
+        self.other = 0
+
+    def step(self):
+        self.flag = self.flag  # the object the column holds
+        self.level = self.level + 1  # and back: the same small int again
+        self.level = self.level - 1
+        if self.id % 5 == 0:
+            self.level = self.level + 3
+        self.model.seen.append((self.flag, self.level))
+
+
+def _quietly(edit):
+    def run(model):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            edit(model)
+
+    return run
+
+
+# Changes of the agent table that bypass the write queue. On the exact path,
+# every write is queued, so a write of the value an agent's column already
+# held puts that value back at the next flush, over the change.
+TABLE_EDITS = {
+    "set_agent_value": _quietly(lambda model: model.population.set_agent_value(6, "level", 500)),
+    "batch_update": _quietly(lambda model: model.population.batch_update(
+        {"level": np.arange(N) * 10, "flag": np.zeros(N, dtype=bool)})),
+    "batch_update_by_ids": _quietly(lambda model: model.population.batch_update_by_ids(
+        [2, 5, 6], {"level": [-1, -2, -3]})),
+    "data_setter": _quietly(lambda model: setattr(model.population, "data", model.population.data.with_columns(
+        pl.col("level") * 7, pl.col("flag").not_()))),
+    "replace_frame": lambda model: model.population.replace_frame(
+        model.population.data.with_columns(pl.col("level").reverse())),
+    "agents_df": lambda model: setattr(model, "agents_df", model.population.data.with_columns(
+        pl.col("level") + 1000)),
+}
+
+
+@pytest.mark.parametrize("edit", TABLE_EDITS.values(), ids=TABLE_EDITS.keys())
+@pytest.mark.parametrize("when", ["after", "during", "after-two-sweeps"])
+def test_a_table_change_before_the_flush_gives_what_queued_rewrites_give(
+    monkeypatch, held, edit, when
+):
+    if when == "during":
+        class Agent(Rewriter):
+            def step(self):
+                super().step()
+                if self.id == 40:
+                    edit(self.model)
+
+        def step(model):
+            model.agents.step()
+    else:
+        Agent = Rewriter
+
+        def step(model):
+            model.agents.step()
+            if when == "after-two-sweeps":
+                model.agents.step()
+            model.seen.append([(agent.flag, agent.level) for agent in model.agents])
+            edit(model)
+
+    compare(monkeypatch, lambda: build(Agent, step=step))
+    if edit is TABLE_EDITS["agents_df"] and when != "during":
+        # A call right after the table is assigned is not swept.
+        assert held[0] == ["flag", "level"] and all(entry == held[0] for entry in held)
+    else:
+        assert held == [["flag", "level"]] * (STEPS * (2 if when == "after-two-sweeps" else 1))
+
+
+def test_a_change_of_other_columns_keeps_the_rewrites_out_of_the_queue(monkeypatch, held):
+    counts = []
+
+    def step(model):
+        model.agents.step()
+        model.population.replace_frame(
+            model.population.data.with_columns(pl.col("other") + 1), ["other"]
+        )
+        counts.append((len(model.population._sweep_rewrites), "flag" in model._pending_writes))
+        model.agents_df  # flushes
+
+    swept = compare(monkeypatch, lambda: build(Rewriter, step=step))
+    assert counts[:STEPS] == [(2, False)] * STEPS
+    assert swept[0]["other"].to_list() == [STEPS] * N
+
+
+def test_rewrite_records_last_until_the_flush(held):
+    model = make(Rewriter, steps=1)
+    model.run()
+    assert model.population._sweep_rewrites == []
+    model.agents.step()
+    assert [record[2] for record in model.population._sweep_rewrites] == ["flag", "level"]
+    model.agents_df
+    assert model.population._sweep_rewrites == []
+    model.agents.step()
+    model._pending_writes = {}
+    model.population.replace_frame(model.population.data.clone())
+    assert model.population._sweep_rewrites == [] and model._pending_writes == {}
+
+
+class Widen(am.Agent):
+    def setup(self):
+        self.x = self.id
+
+    def step(self):
+        self.x = self.x + 0
+        if self.id == 7 and self.model.calls == 1:
+            self.model.agents.by_id(3).x = np.float32(0.5)
+        self.model.seen.append((type(self.x), self.x))
+
+
+def test_a_type_a_flush_widens_to_counts_the_rewrites(monkeypatch, held):
+    # On the exact path the queue holds every agent's integer next to the
+    # float32, and their Series is Float64; without them it is Float32.
+    swept = compare(monkeypatch, lambda: build(Widen))
+    assert swept[0].schema["x"] == pl.Float64
+
+
+def test_rewrites_of_a_dropped_queue_take_no_part(monkeypatch, held):
+    # Code that sets the table drops the queue first (as the agents_df
+    # setter does); a write after that is the only one the flush sees.
+    class Late(Widen):
+        def step(self):
+            self.x = self.x + 0
+
+    def step(model):
+        model.agents.step()
+        model._pending_writes = {}
+        model.agents.by_id(3).x = np.float32(0.5)
+        model.seen.append(model.agents_df.schema["x"])
+
+    swept = compare(monkeypatch, lambda: build(Late, step=step, steps=1))
+    assert swept[2] == [pl.Float32]

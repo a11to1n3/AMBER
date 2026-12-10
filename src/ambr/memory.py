@@ -57,7 +57,7 @@ def ensure_memory_columns(model: "Model") -> None:
         elif frame.schema[name] != memory._array_dtype or frame[name].null_count():
             updates.append(memory._converted(frame[name]))
     if updates:
-        population.replace_frame(frame.with_columns(updates))
+        population.replace_frame(frame.with_columns(updates), [update.name for update in updates])
 
 
 def _is_cupy(values: Any) -> bool:

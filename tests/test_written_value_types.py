@@ -195,7 +195,10 @@ def test_a_failed_flush_leaves_the_table():
         ([0, 2.5], pl.Float64, [0.0, 2.5]),
         ([True, 2], pl.Int64, [1, 2]),
         ([2**70, 4.0], pl.Float64, [float(2**70), 4.0]),
-        ([np.float32(0.5), 1], pl.Float32, [0.5, 1.0]),
+        ([np.float32(0.5), 1], pl.Float64, [0.5, 1.0]),
+        ([1, np.float32(0.5)], pl.Float64, [1.0, 0.5]),
+        ([np.float32(0.5), np.float32(1)], pl.Float32, [0.5, 1.0]),
+        ([np.int32(1), np.uint8(2)], pl.Int64, [1, 2]),
         ([np.int32(1), 2**40, 2.5], pl.Float64, [1.0, float(2**40), 2.5]),
         ([np.float32(0.5), 0.1, 1], pl.Float64, [0.5, 0.1, 1.0]),
         ([[BIG], None, [4.0]], pl.List(pl.Int64), [[BIG], None, [4]]),
@@ -213,7 +216,10 @@ def test_a_failed_flush_leaves_the_table():
         "integer and fraction",
         "Boolean and integer",
         "power of two beyond 2**53",
-        "NumPy float32",
+        "NumPy float32 first, then an integer",
+        "an integer first, then a NumPy float32",
+        "NumPy float32 only",
+        "NumPy int32 and uint8",
         "NumPy int32 first, then a larger integer",
         "NumPy float32 first, then a float64",
         "lists with null",
@@ -229,6 +235,18 @@ def test_written_series_keeps_each_value(values, dtype, expected):
     assert series.name == "x"
     assert series.dtype == dtype
     assert series.to_list() == expected
+
+
+def test_written_series_type_does_not_depend_on_the_order_of_the_values():
+    # The exact path queues values in the order agents write them, and a
+    # Python-loop sweep in the order of the agents.
+    import itertools
+
+    pool = [3, 0.5, True, None, 2**60, np.int64(4), np.int32(4), np.uint8(4),
+            np.float32(0.5), np.float64(0.25), np.bool_(True)]
+    for combo in itertools.combinations(pool, 3):
+        types = {str(written_series("x", list(order)).dtype) for order in itertools.permutations(combo)}
+        assert len(types) == 1, (combo, types)
 
 
 def test_written_series_keeps_nan_next_to_integers():

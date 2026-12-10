@@ -448,9 +448,10 @@ class _SweepColumn(property):
 
 
 # The columns a running sweep holds (ambr._sweep): for each name, the held
-# values by agent and the classes of the agents the sweep loaded. Agents of
+# values by agent, the classes of the agents the sweep loaded, and the
+# ``append`` of the list of agents written, one entry per write. Agents of
 # those classes hash and compare by identity (see ambr._sweep._plan).
-_held_columns: Dict[str, Tuple[_HeldValues, FrozenSet[type]]] = {}
+_held_columns: Dict[str, Tuple[_HeldValues, FrozenSet[type], Any]] = {}
 
 
 # Marks a name the class does not define, so it can become a column descriptor.
@@ -689,6 +690,7 @@ class Agent(BaseAgent):
                     # would return, and the instance keeps the value, as below.
                     if type(value) in _HOST_TYPES:
                         values[self] = value
+                        held[2](self)
                         attrs = instance_dict(self)
                         if name not in attrs:
                             _instance_changes += 1
@@ -696,6 +698,7 @@ class Agent(BaseAgent):
                         return
                     if not callable(value):
                         values[self] = host_value(value)
+                        held[2](self)
                         attrs = instance_dict(self)
                         if name not in attrs:
                             _instance_changes += 1

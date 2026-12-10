@@ -221,7 +221,11 @@ eighth of the model's agent list. It holds the columns of numbers, Booleans
 and strings that the method's code names, including other methods of the
 class that it calls and the base-class methods that ``super()`` reaches,
 in one dict per column. Reading a held column is a dict lookup, and when
-the call ends each changed value is queued as the write it stands for.
+the call ends each changed value is queued as the write it stands for. The
+call keeps a record of the writes that left a value as the column held it
+(``x = x``, or a value written and set back) until the next flush: code that
+changes the agent table before then queues them first, so they put the value
+back, as queued writes do.
 ``activate_agents()`` holds columns in each phase it calls (``step``, and
 then ``advance`` in simultaneous mode). The final agent table, the values on
 the agent objects and what each agent reads are the same as when every write

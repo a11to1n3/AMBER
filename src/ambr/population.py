@@ -1,10 +1,10 @@
-from typing import Any, Dict, Optional, Union, TYPE_CHECKING, Type
+from typing import Any, Dict, Iterable, List, Optional, Union, TYPE_CHECKING, Type
 import warnings
 import polars as pl
 import numpy as np
 
 from ._deprecation import warn_deprecated
-from .base import end_active_sweep
+from .base import end_active_sweep, queue_sweep_rewrites
 from .gpu import host_value
 from ._dtypes import partial_write_dtype, written_series
 
@@ -41,6 +41,22 @@ class Population:
         # Buffer for batch operations
         self._pending_updates: Dict[int, Dict[str, Any]] = {}
 
+        # Records of the writes that Python-loop sweeps kept out of the write
+        # queue, until the next flush (see ambr.base).
+        self._sweep_rewrites: List[Any] = []
+
+    def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
+        """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
+
+        Each change of existing values in the table calls this first, with
+        the columns it changes (all when None), so that the queued writes
+        apply after the change, as when every agent write is queued.
+        """
+        end_active_sweep()
+        records = self.__dict__.get("_sweep_rewrites")
+        if records:
+            queue_sweep_rewrites(records, None if columns is None else set(columns))
+
     @property
     def data(self) -> pl.DataFrame:
         """Read the agent table (single system of record)."""
@@ -54,12 +70,15 @@ class Population:
             "agents.set(**cols) / agents.col = values (or Model agents_df)",
             stacklevel=3,
         )
-        end_active_sweep()
+        self._before_edit()
         self._data = value
 
-    def replace_frame(self, df: pl.DataFrame) -> None:
-        """Replace the table without deprecation (Model write path only)."""
-        end_active_sweep()
+    def replace_frame(self, df: pl.DataFrame, columns: Optional[Iterable[str]] = None) -> None:
+        """Replace the table without deprecation (Model write path only).
+
+        ``columns`` names the columns whose values may change; None means any.
+        """
+        self._before_edit(columns)
         self._data = df
 
     @property
@@ -204,6 +223,7 @@ class Population:
 
     def _set_agent_value(self, agent_id: int, column: str, value: Any) -> None:
         """Internal single-cell write (no deprecation warning)."""
+        self._before_edit((column,))
         if hasattr(value, 'dtype'):  # Handle numpy scalars
             if np.issubdtype(value.dtype, np.integer):
                 pl_type = pl.Int64
@@ -237,6 +257,7 @@ class Population:
         updates: Dict[str, Union[np.ndarray, list]],
         selector: Optional[pl.Expr] = None,
     ) -> None:
+        self._before_edit(updates)
         if selector is None:
             self._data = self._data.with_columns([
                 pl.Series(k, v) for k, v in updates.items()
@@ -265,6 +286,7 @@ class Population:
         ids: Union[list, np.ndarray],
         data: Dict[str, Union[list, np.ndarray, Any]],
     ) -> None:
+        self._before_edit(data)
         id_series = pl.Series("id", ids)
         count = len(ids)
 

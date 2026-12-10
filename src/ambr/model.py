@@ -41,7 +41,10 @@ import warnings
 import numpy as np
 import time
 from datetime import timedelta
-from .base import AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, raw_dict, settle_bindings
+from .base import (
+    AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, kept_out_writes, raw_dict,
+    settle_bindings, take_sweep_rewrites,
+)
 from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
@@ -864,6 +867,10 @@ class Model(BaseModel):
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
         end_active_sweep()
+        # The writes sweeps kept out of the queue for these columns (see
+        # ambr.base): after this flush, they no longer matter.
+        records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
+        rewrites = take_sweep_rewrites(records, columns) if records else None
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.exposed_frame is not None:
             reconcile_host_frame(self, execution)
@@ -883,14 +890,21 @@ class Model(BaseModel):
         else:
             for name in selected:
                 del pending[name]
-        self._apply_pending_writes(selected)
+        self._apply_pending_writes(selected, rewrites)
         if selected.keys() & memories(self).keys():
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
-    def _apply_pending_writes(self, pending) -> None:
+    def _apply_pending_writes(self, pending, rewrites=None) -> None:
+        """Write ``pending`` (column -> {agent id: value}) into the agent table.
+
+        ``rewrites`` holds, by column, the records of writes that sweeps kept
+        out of the queue (see ambr.base); they take part when a column's
+        type widens, as they do when every write is queued.
+        """
         df = self.population.data
+        written_columns = list(pending)
 
         # Empty / missing id: build the frame entirely from the buffer.
         if df.is_empty() or "id" not in df.columns:
@@ -900,7 +914,7 @@ class Model(BaseModel):
                 data_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
             self.population.replace_frame(pl.DataFrame(
                 [written_series(k, v) for k, v in data_cols.items()]
-            ))
+            ), written_columns)
             self._bump_id_version()
             return
 
@@ -936,22 +950,34 @@ class Model(BaseModel):
             done = {column.name for column in whole}
             pending = {col: id_to_val for col, id_to_val in pending.items() if col not in done}
             if not pending:
-                self.population.replace_frame(df)
+                self.population.replace_frame(df, written_columns)
                 return
-
-        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
 
         # The values of each column as one Series that holds each exactly
         # (agents write them one by one), with the ids they belong to.
         targets: Dict[str, Any] = {}
         written_by_col: Dict[str, Tuple[List[Any], pl.Series]] = {}
-        for col, id_to_val in pending.items():
+        for col, id_to_val in list(pending.items()):
             if col in declared:
                 continue  # A memory keeps its array type; pushes check each value.
             if col in df.columns:
                 written = written_series(col, list(id_to_val.values()))
+                target = partial_write_dtype(df[col], written, col)
+                if rewrites and col in rewrites and target != df.schema[col]:
+                    # The type widens: the values chosen from include the
+                    # writes sweeps kept out of the queue.
+                    added = dict(id_to_val)
+                    for record in rewrites[col]:
+                        for agent_id, value in kept_out_writes(record):
+                            added.setdefault(agent_id, value)
+                    if len(added) != len(id_to_val):
+                        pending[col] = id_to_val = added
+                        written = written_series(col, list(id_to_val.values()))
+                        target = partial_write_dtype(df[col], written, col)
                 written_by_col[col] = (list(id_to_val), written)
-                targets[col] = partial_write_dtype(df[col], written, col)
+                targets[col] = target
+
+        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
 
         # Fast path: shared id→row index + list scatter (keeps None, not nan).
         try:
@@ -989,7 +1015,7 @@ class Model(BaseModel):
                     if target == pl.Object
                     else pl.Series(col, base, strict=False)
                 )
-            self.population.replace_frame(df.with_columns(new_cols))
+            self.population.replace_frame(df.with_columns(new_cols), written_columns)
             return
         except Exception:
             pass
@@ -1005,7 +1031,7 @@ class Model(BaseModel):
         update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
         df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
         update_df = pl.DataFrame(update)
-        self.population.replace_frame(df.update(update_df, on="id", how="left"))
+        self.population.replace_frame(df.update(update_df, on="id", how="left"), written_columns)
 
     # --- snapshot-view contract seams ---------------------------------------
 

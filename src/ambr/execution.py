@@ -276,7 +276,7 @@ def _sync_memory_to_frame(model: "Model", ex: ActiveExecution, name: str) -> Non
     values, valid = ex.memory_columns[name]
     memory = _memory_names(model)[name]
     series = memory._encode(to_host(values), to_host(valid))
-    model.population.replace_frame(model.population.data.with_columns(series))
+    model.population.replace_frame(model.population.data.with_columns(series), [series.name])
     ex.dirty_columns.discard(name)
 
 
@@ -335,7 +335,7 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
 
             note_instance_change()
         del ex.agent_writes[name]
-    model.population.replace_frame(df.with_columns(pl.Series(name, host)))
+    model.population.replace_frame(df.with_columns(pl.Series(name, host)), [name])
     if name not in ex.borrowed_columns:
         ex.dirty_columns.discard(name)
 

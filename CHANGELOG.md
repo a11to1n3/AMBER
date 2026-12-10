@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- A Python-loop call (`agents.step()`, `agents.call()`,
+  `activate_agents()`) gives the same agent table as writes queued one by
+  one when code changes the table without the write queue before the next
+  flush. The call queues a value only when it is not the object the column
+  held before, so writes such as `x = x`, `True` over `True`, or a value
+  written and set back were not queued; a queued write puts its value back
+  over a later change of the table, and these did not. The call now keeps a
+  record of such writes until the next flush. `population.set_agent_value()`,
+  `batch_update()`, `batch_update_by_ids()`, the `population.data` setter and
+  `replace_frame()` queue them before they change those columns, and a flush
+  that gives a column a wider type counts them, as it counts queued writes.
+  Called while agents run, `set_agent_value()`, `batch_update()` and
+  `batch_update_by_ids()` now first end the call's holding of columns, as
+  the other two do, so the agents after them read the changed table. The
+  record costs about 15 ns per write in such a call: on an Apple M2 Pro,
+  100,000 own-field writes take about 1.5 ms more per step.
+- The type a column takes when agents write numbers of mixed types to it no
+  longer depends on the order of the writes. NumPy scalars among values of
+  other types count as the Python numbers they hold: `np.float32(0.5)`
+  written together with integers gives Float64 in any order (before:
+  Float32 when the float32 came first). Writes of one NumPy type keep its
+  type.
 - Python-loop calls that write other agents' fields take less time. A write
   to a held column looks the agent up in the held values, not in a second
   table keyed by `id(agent)`. When a quarter or more of a held column's
