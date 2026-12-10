@@ -1,81 +1,133 @@
 Quick Start Guide
 =================
 
-This guide will get you up and running with AMBER in just a few minutes.
-
-Two lanes, one model
---------------------
-
-AMBER keeps an **AgentPy-shaped OOP lane** (agents, lists, method calls) and a
-**vectorized lane** (columnar views) on the same ``Model``. Start with the lane
-that matches how you think; scale with the other.
+This guide builds one small model, runs it, and then makes it run faster.
 
 Coming from AgentPy? See :doc:`from_agentpy`.
 
-Want speed / GPU without guessing? See :doc:`going_faster` and run::
+Your first model
+----------------
 
-   import ambr as am
-   am.print_status()
-   print(am.recommend(100_000))
-
-Place a run with Keras-style chaining (mode defaults to ``vectorized``).
-Prefer ``step_vectorized()`` for the columnar lane and ``step_oop()`` for
-tracked Agent objects; legacy ``step()`` is the fallback. GPU runs use the
-vectorized lane only and require **NVIDIA + CuPy** (not Apple Metal/MPS)::
-
-   results = model.cpu(mode="vectorized").run()
-   if am.GPU_AVAILABLE:
-       results = model.gpu().run()
-   results = model.cpu(mode="oop").run()  # Agent objects; not available on GPU
-
-For a CPU boost on Mac (no CUDA), install Numba::
-
-   pip install 'ambr[perf]'
-
-Lane A — AgentPy-shaped (intuitive first model)
------------------------------------------------
+Every agent starts with 10 coins. At each step, every agent that has a coin
+gives one to a random agent.
 
 .. code-block:: python
 
    import ambr as am
+   import numpy as np
 
    class WealthAgent(am.Agent):
        def setup(self):
-           self.wealth = 1
+           self.wealth = 10
 
-       def transfer(self):
+       def step(self):
+           # Give one coin to a random agent.
            if self.wealth > 0:
-               other = self.model.agents.by_id(self.model.agents.random())
-               other.wealth += 1
+               recipient = self.model.agents.by_id(self.model.agents.random())
+               recipient.wealth += 1
                self.wealth -= 1
 
    class WealthModel(am.Model):
        def setup(self):
-           self.agents = am.AgentList(self, self.p.n, WealthAgent)
+           self.add_agents(self.p.n, agent_class=WealthAgent)
 
-       def step_oop(self):
-           # Explicit OOP lane — called only under cpu(mode="oop")
-           self.agents.transfer()  # call the method on every agent
+       def step(self):
+           self.agents.step()
 
        def update(self):
-           self.record_model('total', int(self.agents.wealth.sum()))
+           wealth = np.sort(self.agents.wealth.to_numpy())
+           richest = wealth[-(len(wealth) // 10):]
+           self.record_model("richest_share", richest.sum() / wealth.sum())
 
-   # mode="oop" so provenance reports execution_lane cpu/oop (not vectorized)
-   results = WealthModel({'n': 50, 'steps': 20, 'seed': 1}).cpu(mode="oop").run()
-   print(results.model.tail(3).to_dicts())     # ASCII-safe (also results['model'])
-   print(results.agents.head().to_dicts())
-   print(results.info.get("mode"), results.info.get("execution_lane"))
+   results = WealthModel({"n": 1_000, "steps": 200, "seed": 42}).run()
+   share = results.model["richest_share"]
+   print(f"The richest 10% own {share[0]:.0%} of the coins after step 1, {share[-1]:.0%} after step {len(share)}")
 
-Lane B — vectorized (fast path at scale)
-----------------------------------------
+.. code-block:: text
 
-AMBER stores the population as a Polars DataFrame. The view API is three moves:
+   The richest 10% own 12% of the coins after step 1, 29% after step 200
 
-* ``self.agents`` — whole population
-* ``self.agents.where(predicate)`` — filter
-* ``self.agents.at[ids]`` — select by id
+Everyone starts equal and every recipient is picked at random, yet inequality
+grows.
 
-``view.col`` is a Series; ``view.col = value`` writes back through the model.
+* ``WealthAgent`` describes one agent: ``setup()`` runs when the agent is
+  created, and ``step()`` is its rule.
+* ``WealthModel`` describes the model: ``setup()`` creates the agents, and
+  ``step()`` runs once per step. ``self.agents.step()`` calls every agent's
+  ``step()``.
+* ``agents.random()`` returns a random agent's id, and ``agents.by_id(id)``
+  the agent itself.
+* ``update()`` runs after each step. ``record_model`` stores a value for that
+  step.
+* The dictionary holds the parameters. ``steps`` and ``seed`` set how long the
+  model runs and make it repeatable; ``n`` is our own, read as ``self.p.n``.
+* ``results.model`` has one row per step, and ``results.agents`` one row per
+  agent, as it is at the end of the run.
+
+To plot the result, install ``ambr[viz]`` and add::
+
+   import matplotlib.pyplot as plt
+
+   am.plot_timeseries(results, ["richest_share"])
+   plt.show()
+
+The same model with column operations
+-------------------------------------
+
+The first version runs ``step()`` for one agent at a time, which takes a
+while with many agents. ``step_vectorized()`` moves all the coins at once:
+
+.. code-block:: python
+
+   class ColumnWealthModel(WealthModel):
+       def step_vectorized(self):
+           donors = self.agents.where(self.agents.wealth > 0)
+           donors.wealth -= 1
+           recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
+           self.agents.at[recipients].scatter_add(wealth=1)
+
+   results = ColumnWealthModel({"n": 100_000, "steps": 200, "seed": 42}).run()
+
+``run()`` uses ``step_vectorized()`` when a model has one. On an Apple M2 Pro
+this run takes about a second, and the same run of ``WealthModel`` about a
+minute.
+
+The two versions differ in one way. In ``step()`` the agents act one after
+another, so a coin received early in a step can be given away later in that
+step. In ``step_vectorized()`` they all give at the same time.
+
+AMBER stores the agents in a Polars DataFrame, and column operations select
+the rows to change:
+
+* ``self.agents``: all agents
+* ``self.agents.where(condition)``: the agents that match a condition
+* ``self.agents.at[ids]``: the agents with these ids
+
+Reading ``view.col`` gives a column, and ``view.col = value`` writes one.
+``scatter_add`` adds up repeated ids, so an agent picked twice gets two coins.
+
+A rule that only changes the agent's own fields needs no second version:
+AMBER batches it automatically. See :doc:`going_faster`.
+
+Choosing how a model runs
+-------------------------
+
+::
+
+   results = model.run()                  # CPU: step_vectorized() if defined, else step()
+   results = model.cpu(mode="oop").run()  # CPU: step_oop() if defined, else step()
+   results = model.gpu().run()            # NVIDIA GPU: step_vectorized() if defined, else step()
+
+GPU runs need an **NVIDIA GPU and CuPy** (not Apple Metal/MPS), and
+``am.GPU_AVAILABLE`` is ``True`` when both are found. Numba speeds up column
+writes on a CPU, including Macs::
+
+   pip install 'ambr[perf]'
+
+To see what this machine can use::
+
+   am.print_status()
+   print(am.recommend(100_000))
 
 Canonical verbs (learn these)
 -----------------------------
@@ -116,60 +168,6 @@ helper scheduled for removal in 1.0.
 columnar write per step), not from extra public ``batch_*`` methods. Subset
 ``set`` / ``scatter_add`` / tensor ``commit`` are the hot paths that stay
 optimized; aliases only forward to the same seams.
-
-Your first model
-----------------
-
-A wealth transfer model where agents randomly exchange money, written the
-vectorized way:
-
-.. code-block:: python
-
-   import ambr as am
-
-   class WealthModel(am.Model):
-       def setup(self):
-           # Bulk-create 100 agents with random initial wealth — no loop.
-           self.add_agents(
-               100,
-               wealth=self.rng.integers(1, 10, size=100),
-           )
-
-       def step_vectorized(self):
-           # Every agent with wealth > 0 gives $1 to a random other agent.
-           donors = self.agents.where(self.agents.wealth > 0)
-           donors.wealth -= 1
-
-           # Pick a random recipient for each donor (with replacement),
-           # then scatter the $1 credits — duplicate recipients correctly
-           # receive multiple dollars via scatter_add.
-           ids = self.agents.ids.to_numpy()
-           recipients = self.rng.choice(ids, size=len(donors))
-           self.agents.at[recipients].scatter_add(wealth=1)
-
-       def update(self):
-           # Prefer update() / model_reporters for post-step aggregates.
-           # record_model inside step() is also retained (later stages win on
-           # duplicate keys: step → model_reporters → update).
-           self.record_model('total_wealth', int(self.agents.wealth.sum()))
-
-   # Prefer GPU when available (NVIDIA + CuPy); else CPU vectorized.
-   model = WealthModel({'steps': 100, 'seed': 42, 'show_progress': False})
-   if am.GPU_AVAILABLE:
-       results = model.gpu().run()
-   else:
-       results = model.cpu(mode="vectorized").run()
-   print(results.info)
-
-   # Inspect the results
-   print("Final wealth distribution (first 10 agents):")
-   print(results['agents'].select(['id', 'wealth']).head(10).to_dicts())
-
-That's the whole idiom. No per-agent loops, no ``update_agent_data`` calls,
-and no ``.item()`` ceremonies. ``step_vectorized()`` is a handful of view-API
-calls regardless of whether you have 100 agents or 100 000 — and the
-vectorized lane runs under ``.gpu()`` with device-resident columns when
-NVIDIA + CuPy are available.
 
 Understanding the results
 -------------------------

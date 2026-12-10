@@ -51,36 +51,47 @@ Install AMBER using pip:
 
    pip install ambr
 
-Create your first model:
+Create your first model. Every agent starts with 10 coins, and at each step
+every agent that has a coin gives one to a random agent:
 
 .. code-block:: python
 
    import ambr as am
+   import numpy as np
+
+   class WealthAgent(am.Agent):
+       def setup(self):
+           self.wealth = 10
+
+       def step(self):
+           # Give one coin to a random agent.
+           if self.wealth > 0:
+               recipient = self.model.agents.by_id(self.model.agents.random())
+               recipient.wealth += 1
+               self.wealth -= 1
 
    class WealthModel(am.Model):
-       # Declarative per-step metric -> results['model'].
-       model_reporters = {'total_wealth': lambda m: int(m.agents.wealth.sum())}
-
        def setup(self):
-           # Bulk-create the population in one columnar write — no per-agent loop.
-           self.add_agents(100, wealth=self.rng.integers(1, 10, size=100))
+           self.add_agents(self.p.n, agent_class=WealthAgent)
 
-       def step_vectorized(self):
-           # Every agent with wealth > 0 gives $1 to a random other agent.
-           donors = self.agents.where(self.agents.wealth > 0)
-           donors.wealth -= 1
-           recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
-           self.agents.at[recipients].scatter_add(wealth=1)
+       def step(self):
+           self.agents.step()
 
-   # Fluent placement: GPU when NVIDIA+CuPy available, else CPU vectorized
-   model = WealthModel({'steps': 50, 'seed': 42, 'show_progress': False})
-   if am.GPU_AVAILABLE:
-       results = model.gpu().run()
-   else:
-       results = model.cpu(mode="vectorized").run()
-   print(results.info)
-   print(results.model.tail(3).to_dicts())       # also results['model']
-   print(am.recommend(10_000))
+       def update(self):
+           wealth = np.sort(self.agents.wealth.to_numpy())
+           richest = wealth[-(len(wealth) // 10):]
+           self.record_model("richest_share", richest.sum() / wealth.sum())
+
+   results = WealthModel({"n": 1_000, "steps": 200, "seed": 42}).run()
+   share = results.model["richest_share"]
+   print(f"The richest 10% own {share[0]:.0%} of the coins after step 1, {share[-1]:.0%} after step {len(share)}")
+
+.. code-block:: text
+
+   The richest 10% own 12% of the coins after step 1, 29% after step 200
+
+Everyone starts equal and every recipient is picked at random, yet inequality
+grows. :doc:`quickstart` explains this model and makes it run faster.
 
 For more examples, check the ``examples/`` directory in the repository.
 See :doc:`changelog` for **0.8.0** (agent memory and networks stored in

@@ -26,7 +26,7 @@ operations — no per-agent loop.
            )
 
        def step(self):
-           # Every agent with wealth > 0 gives $1 to a random other agent.
+           # Every agent with wealth > 0 gives $1 to a random agent.
            donors = self.agents.where(self.agents.wealth > 0)
            donors.wealth -= 1
 

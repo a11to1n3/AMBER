@@ -1,12 +1,75 @@
-"""Durable smokes for the public README wealth examples.
+"""Durable smokes for the README and quickstart wealth examples.
 
-These snippets must stay copy-paste runnable on CPU. Failures here mean the
-README (or the matching quickstart vectorized path) has regressed.
+The README, the docs home page and the quickstart start with the same model.
+The first tests here run that code as printed and compare its output with the
+output shown on the pages. The others cover related wealth models.
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
 import ambr as am
+from tests.test_doc_fences import _extract_md, _extract_rst
+
+ROOT = Path(__file__).resolve().parents[1]
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+DOCS_HOME = (ROOT / "docs/index.rst").read_text(encoding="utf-8")
+QUICKSTART = (ROOT / "docs/quickstart.rst").read_text(encoding="utf-8")
+
+FIRST_OUTPUT = "The richest 10% own 12% of the coins after step 1, 29% after step 200"
+
+
+def _run(code: str, tmp_path: Path) -> str:
+    """Run ``code`` as a script and return what it prints."""
+    script = tmp_path / "example.py"
+    script.write_text(code, encoding="utf-8")
+    path = [str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=90,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(filter(None, path)),
+            "PYTHONUTF8": "1",
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def test_every_page_starts_with_the_same_example():
+    first = _extract_md(README)[0]
+    assert _extract_rst(DOCS_HOME)[0] == first
+    assert _extract_rst(QUICKSTART)[0] == first
+
+
+def test_the_first_example_prints_the_output_shown(tmp_path):
+    for page in (README, DOCS_HOME, QUICKSTART):
+        assert FIRST_OUTPUT in page
+    assert _run(_extract_md(README)[0], tmp_path).strip() == FIRST_OUTPUT
+
+
+@pytest.mark.parametrize("page", ["README", "quickstart"])
+def test_the_column_version_runs_after_the_first_example(page, tmp_path):
+    fences = _extract_md(README) if page == "README" else _extract_rst(QUICKSTART)
+    first, columns = fences[:2]
+    assert "class ColumnWealthModel(WealthModel):" in columns
+    check = """
+results = ColumnWealthModel({"n": 1_000, "steps": 200, "seed": 42}).run()
+share = results.model["richest_share"]
+assert results.agents["wealth"].sum() == 10_000
+assert share[0] < 0.13 and share[-1] > 0.25, (share[0], share[-1])
+"""
+    _run(first + columns.replace("100_000", "1_000") + check, tmp_path)
 
 
 def test_readme_oop_wealth():
