@@ -9,6 +9,17 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* Environments work on Polars 0.20, the lowest version ``ambr`` declares.
+  There, creating a ``SpaceEnvironment`` on a model with agents and clearing
+  a ``GridEnvironment`` cell raised a Polars panic, and ``add_agents()`` and
+  ``add_agent()`` raised a TypeError once a position column existed.
+  ``SpaceEnvironment.positions_array()`` skips unplaced agents without
+  ``is_not_null()``, which Polars 0.20 answers True for ``None`` in an
+  Object column. A ``SpaceEnvironment`` or ``NetworkEnvironment`` created
+  before ``add_agents()`` now records positions on any Polars version: its
+  column is created when the first agent is placed (before,
+  ``set_position()`` and ``move_agent()`` raised a missing-column error).
+  The minimum-dependency CI job now runs the environment tests.
 * A Python-loop call (``agents.step()``, ``agents.call()``,
   ``activate_agents()``) gives the same agent table as writes queued one by
   one when code changes the table without the write queue before the next

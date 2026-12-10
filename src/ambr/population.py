@@ -8,6 +8,17 @@ from .base import end_active_sweep, queue_sweep_rewrites
 from .gpu import host_value
 from ._dtypes import partial_write_dtype, written_series
 
+
+def _null_column(name: str, dtype, height: int):
+    """A column of ``height`` nulls of ``dtype``, as a Series or an expression.
+
+    Object columns are built from a list: Polars 0.20 cannot cast a literal
+    to ``pl.Object``.
+    """
+    if dtype == pl.Object:
+        return pl.Series(name, [None] * height, dtype=pl.Object)
+    return pl.lit(None).cast(dtype).alias(name)
+
 if TYPE_CHECKING:
     pass
 
@@ -111,11 +122,11 @@ class Population:
             if col not in data.columns:
                 # Column exists in new_df but not in the table
                 dtype = new_df.schema[col]
-                data = data.with_columns(pl.lit(None).cast(dtype).alias(col))
+                data = data.with_columns(_null_column(col, dtype, data.height))
             if col not in new_df.columns:
                 # Column exists in the table but not new_df
                 dtype = data.schema[col]
-                new_df = new_df.with_columns(pl.lit(None).cast(dtype).alias(col))
+                new_df = new_df.with_columns(_null_column(col, dtype, new_df.height))
 
         # Handle type mismatches between matching columns
         for col in all_cols:
