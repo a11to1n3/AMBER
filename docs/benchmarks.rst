@@ -46,6 +46,19 @@ all lanes end in the same final state in every case. See
    ``b6bbf5b``. In panel (b) the two AMBER lines coincide: the exchange runs
    in the Python loop with or without automatic batching.
 
+AMBER 0.8.0 and commit ``b6bbf5b``
+----------------------------------
+
+On the four matched-rule workloads, AMBER at commit ``b6bbf5b`` runs the loop
+CPU mode 2.1–3.4 times faster than AMBER 0.8.0 in every case that completed
+from 1,000 to 1 million agents: 68.8 s instead of 229.7 s for wealth transfer
+at 1 million agents. Vectorized CPU mode runs at 0.87–1.17 times the speed of
+0.8.0 and GPU mode at 0.99–1.01 times. Both versions end in the same final
+state in every case that completed. The runs used a workstation with an Intel
+Core i9-11900KF and an RTX 3090 and, for the Schelling CPU modes, a Google
+Colab CPU VM. See ``benchmarks/README.md`` for the table, the machines and the
+protocol.
+
 Matched-rule framework scaling
 --------------------------------
 

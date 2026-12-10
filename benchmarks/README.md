@@ -194,6 +194,67 @@ python benchmarks/plot_mesa_style.py
 Add `--lanes amber amber-loop mesa amber-gpu` on a CUDA host to time the
 own-field rule under `model.gpu().run()` as well.
 
+### AMBER 0.8.0 and commit `b6bbf5b`
+
+These runs time the four matched-rule workloads with AMBER 0.8.0 and with
+AMBER at commit `b6bbf5b` in GPU (`model.gpu().run()`), vectorized CPU and
+loop CPU modes. They use the workload rules, seed, 50 steps and wall-time
+scope of the framework-scaling runs below: construction, setup, the steps
+and the final host export.
+
+In every loop CPU case that completed, from 1,000 to 1 million agents, commit
+`b6bbf5b` runs 2.1–3.4 times faster than 0.8.0. Vectorized CPU mode runs at
+0.87–1.10 times the speed of 0.8.0 on the workstation and 0.99–1.17 times on
+the VM, and GPU mode at 0.99–1.01 times. The random walk at 1 million agents,
+0.87 on the workstation, measured 0.99 on the VM with the two versions
+alternating. Both versions end in the same final state in every case that
+completed.
+
+Loop CPU, median seconds:
+
+| Workload | Agents | 0.8.0 | `b6bbf5b` | Speed-up |
+|---|---:|---:|---:|---:|
+| Wealth transfer | 1,000 | 0.236 | 0.080 | 2.96× |
+|  | 10,000 | 2.267 | 0.672 | 3.37× |
+|  | 100,000 | 22.9 | 6.846 | 3.35× |
+|  | 1,000,000 | 229.7 | 68.8 | 3.34× |
+|  | 10,000,000 | > 600 | > 600 | — |
+| Random walk | 1,000 | 0.511 | 0.189 | 2.70× |
+|  | 10,000 | 4.862 | 1.721 | 2.83× |
+|  | 100,000 | 51.1 | 17.3 | 2.96× |
+|  | 1,000,000 | 476.6 | 175.2 | 2.72× |
+|  | 10,000,000 | > 600 | > 600 | — |
+| SIR | 1,000 | 1.218 | 0.472 | 2.58× |
+|  | 10,000 | 12.0 | 4.272 | 2.80× |
+|  | 100,000 | 130.1 | 53.8 | 2.42× |
+|  | 1,000,000 | > 600 | > 600 | — |
+| Schelling (VM) | 1,000 | 1.008 | 0.388 | 2.60× |
+|  | 10,000 | 10.4 | 4.168 | 2.49× |
+|  | 100,000 | 112.5 | 50.0 | 2.25× |
+|  | 1,000,000 | 1,169 | 549.8 | 2.13× |
+
+`> 600`: the 600-second guard stopped the first warm-up.
+
+- **Workstation** (GPU mode for all four workloads, CPU modes for wealth
+  transfer, random walk and SIR): Intel Core i9-11900KF, NVIDIA RTX 3090
+  (driver 560.35.05, CUDA 12.6), Python 3.11.4, Polars 1.42.0, NumPy 2.4.6
+  and CuPy 14.1.1. CPU runs are pinned to four physical cores with four
+  Polars threads. Each case has two warm-ups and five timed runs in one
+  process per version, with a 600-second guard per run.
+- **VM** (CPU modes for Schelling, vectorized CPU for the random walk): a
+  Google Colab high-memory CPU VM with an Intel Xeon at 2.20 GHz, four pinned
+  physical cores and four Polars threads, Python 3.11.18, Polars 1.42.0 and
+  NumPy 2.4.6. Each timed run starts a fresh process after one untimed run
+  (none for the loop from 100,000 agents or for 10 million agents), and the
+  version order alternates between rounds. Each case has five rounds, three
+  for the loop at 1 million agents, with a 1,500-second limit per run. Other
+  jobs shared the workstation during its Schelling CPU runs, so those cases
+  were timed on the VM. The VM runs the random walk in vectorized mode 2.5–2.9
+  times slower than the workstation, so compare speed-ups, not seconds,
+  across the two machines.
+
+[Timing samples, environments and driver hashes](results/compare_0_8_0.json)
+
 ### Matched-rule framework scaling
 
 The Round 75 RTX 5090 campaign timed AMBER `0.5.2+fix.11` in GPU,

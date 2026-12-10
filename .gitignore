@@ -71,6 +71,7 @@ benchmarks/results/amber_*.log
 !benchmarks/results/automatic_batching_0_6_0.json
 !benchmarks/results/mesa_style.json
 !benchmarks/results/framework_scaling_fix11.json
+!benchmarks/results/compare_0_8_0.json
 
 # Local release notes / scratch (never ship)
 PR_DESCRIPTIONS.md
