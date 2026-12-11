@@ -286,7 +286,7 @@ find less sugar within their sight than they need.
 - Explained in :doc:`sugarscape`, with what to change to experiment
 - Shows: agents that act one after another in a random order with
   ``activate_agents(mode="random")``; arrays of the model for the sugar and
-  the occupied cells; agents that leave the run with ``agents.pop()``
+  the occupied cells; agents that leave the run with ``agent.remove()``
 
 .. _example-virus-on-network:
 

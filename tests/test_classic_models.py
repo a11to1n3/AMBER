@@ -414,26 +414,33 @@ def test_wolf_sheep_runs_without_animals():
 # -- Sugarscape ---------------------------------------------------------------
 
 SUGAR = {"size": 16, "n": 70, "steps": 25, "seed": 3}
-FORAGER_COLUMNS = ("alive", "x", "y", "vision", "metabolism", "sugar", "harvest")
+FORAGER_COLUMNS = ("x", "y", "vision", "metabolism", "sugar", "harvest")
 
 
 def _sugarscape_run(parameters, model_class=None):
     """Run Sugarscape and keep a log of it.
 
-    Returns the model, its results, the agent table at the start and after
-    every step, and per step the sugar on the grid before the agents act,
-    after they have acted, and after it has grown back.
+    Returns the model, its results, the living agents at the start and after
+    every step, per step the agents that died, and per step the sugar on the
+    grid before the agents act, after they have acted, and after it has grown
+    back. An agent is logged as its values of ``FORAGER_COLUMNS`` under its
+    id; one that died, as it was when it died.
     """
     sugarscape = _example("sugarscape")
-    tables, grids = [], []
+    agents, died, grids = [], [], []
 
     class Recorded(model_class or sugarscape.SugarscapeModel):
+        def note(self):
+            ids, *columns = (column.tolist() for column in _table(self, "id", *FORAGER_COLUMNS))
+            agents.append(dict(zip(ids, zip(*columns))))
+
         def setup(self):
             super().setup()
-            tables.append(_table(self, *FORAGER_COLUMNS))
+            self.note()
 
         def step(self):
             grids.append([self.sugar.copy()])
+            died.append({})
             super().step()
 
         def grow_back(self):
@@ -443,36 +450,45 @@ def _sugarscape_run(parameters, model_class=None):
 
         def update(self):
             super().update()
-            tables.append(_table(self, *FORAGER_COLUMNS))
+            self.note()
 
-    model = Recorded({"show_progress": False, **parameters})
-    results = model.run()
-    return model, results, tables, grids
+    def logged_remove(agent):
+        died[-1][agent.id] = tuple(getattr(agent, name) for name in FORAGER_COLUMNS)
+        am.Agent.remove(agent)
+
+    sugarscape.Forager.remove = logged_remove
+    try:
+        model = Recorded({"show_progress": False, **parameters})
+        results = model.run()
+    finally:
+        del sugarscape.Forager.remove
+    return model, results, agents, died, grids
 
 
 @pytest.mark.unit
 def test_sugarscape_harvest_is_the_sugar_that_left_the_grid():
-    model, results, tables, grids = _sugarscape_run(SUGAR)
+    model, results, agents, died, grids = _sugarscape_run(SUGAR)
     assert len(grids) == 25
     harvested_total = 0
-    for before, after, (start, moved, grown) in zip(tables, tables[1:], grids):
-        alive0, _, _, _, metabolism, sugar0, _ = before
-        alive1, x1, y1, _, _, sugar1, harvest = after
-        # What the agents that acted took is what the grid lost.
-        taken = int(harvest[alive0].sum())
+    for before, after, dead, (start, moved, grown) in zip(agents, agents[1:], died, grids):
+        # Every agent acted, and ended the step alive or dead.
+        assert set(after) | set(dead) == set(before) and not set(after) & set(dead)
+        end = {i: after.get(i, dead.get(i)) for i in before}
+        # What the agents took is what the grid lost.
+        taken = sum(harvest for *_, harvest in end.values())
         assert taken == int(start.sum() - moved.sum())
-        assert (harvest[alive0] >= 0).all()
+        assert all(harvest >= 0 for *_, harvest in end.values())
         harvested_total += taken
         # Each agent's stock: plus its harvest, minus its metabolism.
-        np.testing.assert_array_equal(
-            sugar1[alive0], sugar0[alive0] + harvest[alive0] - metabolism[alive0]
-        )
-        # An agent with nothing left is dead, and the dead stay as they were.
-        np.testing.assert_array_equal(alive1, alive0 & (sugar1 > 0))
-        np.testing.assert_array_equal(sugar1[~alive0], sugar0[~alive0])
+        for i, (_, _, _, metabolism, sugar, _) in before.items():
+            assert end[i][4] == sugar + end[i][5] - metabolism
+        # An agent with nothing left is dead.
+        assert all(sugar > 0 for *_, sugar, _ in after.values())
+        assert all(sugar <= 0 for *_, sugar, _ in dead.values())
         # A cell with an agent on it was emptied, and no other cell lost sugar.
         stood = np.zeros_like(start, dtype=bool)
-        stood[y1[alive0], x1[alive0]] = True
+        for x, y, *_ in end.values():
+            stood[y, x] = True
         assert (moved[stood] == 0).all()
         np.testing.assert_array_equal(moved[~stood], start[~stood])
         # Then every cell grows back by one unit, up to its capacity.
@@ -484,32 +500,31 @@ def test_sugarscape_harvest_is_the_sugar_that_left_the_grid():
 @pytest.mark.unit
 def test_sugarscape_agents_move_within_sight_and_never_share_a_cell():
     size = SUGAR["size"]
-    model, results, tables, _ = _sugarscape_run(SUGAR)
-    moved_once = died_once = False
-    for before, after in zip(tables, tables[1:]):
-        alive0, x0, y0, vision, *_ = before
-        alive1, x1, y1, *_ = after
-        cells = (y1 * size + x1)[alive1]
-        assert len(set(cells.tolist())) == len(cells), "two agents share a cell"
-        # Along the row or along the column, as far as the agent sees.
-        dx = np.minimum((x1 - x0) % size, (x0 - x1) % size)
-        dy = np.minimum((y1 - y0) % size, (y0 - y1) % size)
-        assert ((dx == 0) | (dy == 0))[alive0].all()
-        assert ((dx + dy) <= vision)[alive0].all()
-        assert ((dx + dy) == 0)[~alive0].all()
-        moved_once = moved_once or bool((dx + dy)[alive0].any())
-        died_once = died_once or bool((alive0 & ~alive1).any())
-    assert moved_once and died_once
+    model, results, agents, died, _ = _sugarscape_run(SUGAR)
+    moved_once = False
+    for before, after, dead in zip(agents, agents[1:], died):
+        cells = [(x, y) for x, y, *_ in after.values()]
+        assert len(set(cells)) == len(cells), "two agents share a cell"
+        end = {i: after.get(i, dead.get(i)) for i in before}
+        for i, (x0, y0, vision, *_) in before.items():
+            x1, y1 = end[i][:2]
+            # Along the row or along the column, as far as the agent sees.
+            dx = min((x1 - x0) % size, (x0 - x1) % size)
+            dy = min((y1 - y0) % size, (y0 - y1) % size)
+            assert (dx == 0 or dy == 0) and dx + dy <= vision
+            moved_once = moved_once or dx + dy > 0
+    assert moved_once and any(died)
 
-    alive, x, y, vision, metabolism, _, _ = tables[-1]
+    last = agents[-1]
     occupied = np.zeros((size, size), dtype=bool)
-    occupied[y[alive], x[alive]] = True
+    for x, y, *_ in last.values():
+        occupied[y, x] = True
     np.testing.assert_array_equal(model.occupied, occupied)
-    assert sorted(agent.id for agent in model.agents) == np.flatnonzero(alive).tolist()
-    last = results.model.row(-1, named=True)
-    assert last["agents"] == int(alive.sum()) < 70
-    assert last["mean_vision"] == pytest.approx(vision[alive].mean())
-    assert last["mean_metabolism"] == pytest.approx(metabolism[alive].mean())
+    assert sorted(agent.id for agent in model.agents) == sorted(last)
+    row = results.model.row(-1, named=True)
+    assert row["agents"] == len(last) < 70
+    assert row["mean_vision"] == pytest.approx(np.mean([a[2] for a in last.values()]))
+    assert row["mean_metabolism"] == pytest.approx(np.mean([a[3] for a in last.values()]))
 
 
 def _staged(capacity, agents):
@@ -531,11 +546,11 @@ def _staged(capacity, agents):
             self.occupied[:] = False
             self.occupied[y, x] = True
 
-    model, _, tables, _ = _sugarscape_run(
+    model, _, logged, _, _ = _sugarscape_run(
         {"size": len(capacity), "n": len(agents), "steps": 1, "seed": 0}, Staged
     )
-    _, x, y, _, _, _, harvest = tables[-1]
-    return list(zip(x.tolist(), y.tolist(), harvest.tolist())), model
+    after = logged[-1]
+    return [(x, y, harvest) for _, (x, y, *_, harvest) in sorted(after.items())], model
 
 
 @pytest.mark.unit
@@ -610,7 +625,7 @@ def test_sugarscape_records_no_agent_when_all_have_starved():
         def landscape(self):
             return np.zeros((self.p.size, self.p.size), dtype=np.int64)
 
-    model, results, tables, _ = _sugarscape_run(
+    model, results, agents_logged, died, _ = _sugarscape_run(
         {"size": 6, "n": 10, "steps": 28, "seed": 1}, Barren
     )
     agents = results.model["agents"].to_list()
@@ -618,7 +633,9 @@ def test_sugarscape_records_no_agent_when_all_have_starved():
     assert agents[0] <= 10 and agents[24:] == [0] * 4
     assert sorted(agents, reverse=True) == agents
     assert results.model["mean_vision"][-1] == 0.0
-    assert len(tables[-1][0]) == 10 and not tables[-1][0].any()
+    # The ten agents have left the list and the agent table.
+    assert sum(len(dead) for dead in died) == 10 and agents_logged[-1] == {}
+    assert model.agents_df.height == 0
     assert not model.occupied.any() and list(model.agents) == []
 
 

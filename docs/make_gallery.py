@@ -340,7 +340,7 @@ def run_sugarscape(small: bool):
     class Recorded(example.SugarscapeModel):
         def record(self):
             states.append(
-                (self.sugar.copy(), np.column_stack(self.living().numpy("x", "y")))
+                (self.sugar.copy(), np.column_stack(self.agents.numpy("x", "y")))
             )
 
         def setup(self):

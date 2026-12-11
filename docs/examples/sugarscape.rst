@@ -48,12 +48,12 @@ the cells in its sight by their indices, without a search of the agent table.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: Forager
 
-An agent that dies leaves ``self.agents`` with ``agents.pop()``, which leaves
-its row in the agent table, and the column ``alive`` tells the rows of the dead
-from those of the living. The model's reporters read the living agents:
+An agent that dies calls ``self.remove()``. It leaves ``self.agents``, and
+its row leaves the agent table, so the model's reporters read the living
+agents from ``self.agents``:
 
 .. literalinclude:: ../../examples/sugarscape.py
-   :pyobject: SugarscapeModel.living
+   :pyobject: SugarscapeModel.update
 
 ``activate_agents(mode="random")`` calls ``step`` on every agent, in an order
 drawn from ``self.rng``. Each agent sees the cells that the agents before it

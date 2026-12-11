@@ -18,10 +18,10 @@ Then the sugar of every cell grows back by ``growback`` units, up to the
 capacity of the cell.
 
 ``Forager`` is an agent class with these rules as one method. An agent that
-dies leaves ``self.agents`` with ``self.agents.pop(index)``; its row stays
-in the agent table, with ``alive`` set to False. The model keeps the sugar,
-the capacity and the occupied cells as arrays, so an agent reads the cells in
-its sight without a search of the agent table.
+dies calls ``self.remove()``, which takes it out of ``self.agents`` and its
+row out of the agent table. The model keeps the sugar, the capacity and the
+occupied cells as arrays, so an agent reads the cells in its sight without a
+search of the agent table.
 """
 
 from __future__ import annotations
@@ -78,9 +78,7 @@ class Forager(am.Agent):
         self.sugar += most - self.metabolism
         if self.sugar <= 0:
             model.occupied[y, x] = False
-            self.alive = False
-            # pop leaves the row in the table; self.remove() would not.
-            model.agents.pop(model.agents.index(self))
+            self.remove()
 
 
 class SugarscapeModel(am.Model):
@@ -120,15 +118,7 @@ class SugarscapeModel(am.Model):
             metabolism=rng.integers(1, p.max_metabolism + 1, size=p.n),
             sugar=rng.integers(5, 26, size=p.n),
             harvest=0,
-            alive=True,
         )
-
-    def living(self):
-        """The agents that are alive."""
-        agents = self.agents
-        if len(agents) == 0:  # a run with n=0
-            return agents
-        return agents.where(agents.alive)
 
     def grow_back(self):
         self.sugar = np.minimum(self.sugar + self.p.growback, self.capacity)
@@ -138,12 +128,12 @@ class SugarscapeModel(am.Model):
         self.grow_back()
 
     def update(self):
-        living = self.living()
-        vision, metabolism = living.numpy("vision", "metabolism")
-        self.record_model("agents", len(living))
-        self.record_model("mean_vision", float(vision.mean()) if len(living) else 0.0)
+        agents = self.agents
+        vision, metabolism = agents.numpy("vision", "metabolism")
+        self.record_model("agents", len(agents))
+        self.record_model("mean_vision", float(vision.mean()) if len(agents) else 0.0)
         self.record_model(
-            "mean_metabolism", float(metabolism.mean()) if len(living) else 0.0
+            "mean_metabolism", float(metabolism.mean()) if len(agents) else 0.0
         )
         self.record_model("sugar_on_grid", int(self.sugar.sum()))
 
