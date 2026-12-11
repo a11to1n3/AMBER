@@ -306,6 +306,116 @@ def test_pop_and_clear_only_shorten_the_list():
     assert model.agents_df.height == 4
 
 
+class Wolf(am.Agent):
+    def setup(self):
+        self.energy = 1
+
+    def hunt(self):
+        self.energy += 1
+
+
+def _pack(kind):
+    """A model of three sheep and two wolves, and a list of the wolves."""
+    model = am.Model(_params())
+    if kind == "model.agents":
+        model.flock = am.AgentList(model, 3, Sheep)
+        model.add_agents(2, agent_class=Wolf)
+        return model, model.agents
+    model.add_agents(3, agent_class=Sheep)
+    if kind == "AgentList":
+        return model, am.AgentList(model, 2, Wolf)
+    wolves = model.add_agents(2, agent_class=Wolf)
+    if kind == "add_agents":
+        return model, wolves
+    if kind == "of_type":
+        return model, model.agents.of_type(Wolf)
+    if kind == "where":
+        return model, model.agents.where(model.agents.energy == 1)
+    if kind == "copy":
+        return model, am.AgentList(model, list(wolves)).copy()
+    pack = am.AgentList(model)
+    for wolf in wolves:
+        pack.append(wolf)
+    return model, pack
+
+
+def _remove_all(wolves):
+    for wolf in list(wolves):
+        wolf.remove()
+
+
+def _one_by_one(wolves):
+    while len(wolves):
+        wolves.remove(wolves[0])
+
+
+@pytest.mark.parametrize(
+    "kind, leave",
+    [
+        *((kind, _remove_all) for kind in (
+            "model.agents", "AgentList", "add_agents", "of_type", "where", "copy", "appended")),
+        ("AgentList", _one_by_one),
+        ("AgentList", lambda wolves: wolves.clear()),
+        ("AgentList", lambda wolves: [wolves.pop(), wolves.pop()]),
+        ("appended", lambda wolves: wolves.clear()),
+        ("model.agents", _one_by_one),
+    ],
+)
+def test_a_list_whose_agents_have_all_left_is_empty(kind, leave):
+    model, wolves = _pack(kind)
+    leave(wolves)
+    before = model.agents_df
+    assert len(wolves) == 0 and list(wolves) == []
+    assert wolves.ids.to_list() == [] and wolves.id.to_list() == []
+    assert wolves.energy.to_list() == []
+    assert wolves.numpy("energy").tolist() == []
+    assert len(wolves.where(pl.col("energy") > 0)) == 0
+    assert len(wolves.of_type(Sheep)) == 0
+    wolves.energy = 9
+    wolves.energy = 9.5
+    wolves.energy = []
+    wolves.energy = pl.col("energy") * 2
+    wolves.set(energy="none")
+    wolves.where(pl.col("energy") > 0).set(energy=9)
+    if kind != "where":
+        assert len(wolves.hunt()) == 0
+    assert len(wolves.call("hunt")) == 0
+    with pytest.raises(ValueError, match="empty"):
+        wolves.random()
+    assert model.agents_df.equals(before)
+
+
+def test_copies_and_sums_of_an_empty_list_are_empty():
+    _model, wolves = _pack("AgentList")
+    _remove_all(wolves)
+    assert len(wolves.copy()) == 0
+    assert len(wolves + wolves.copy()) == 0
+    assert len(wolves + []) == 0
+
+
+def test_a_list_takes_agents_again_after_its_agents_have_left():
+    model, wolves = _pack("AgentList")
+    _remove_all(wolves)
+    wolves.append(am.AgentList(model, 1, Wolf)[0])
+    wolves.hunt()
+    assert wolves.energy.to_list() == [2]
+    assert len(wolves) == 1
+
+
+def test_rows_without_agent_objects_are_listed_after_all_agents_were_removed():
+    model = _flock()
+    _remove_all(model.agents)
+    assert len(model.agents) == 0
+    model.add_agents(2, energy=3)
+    assert len(model.agents) == 2
+    model.agents.energy = 4
+    assert model.agents_df["energy"].to_list() == [4, 4]
+    model = _flock()
+    _remove_all(model.agents)
+    model.agents_df = pl.DataFrame({"id": [7, 8], "energy": [1, 2]})
+    assert model.agents.energy.to_list() == [1, 2]
+
+
 def test_views_made_earlier_stop_listing_the_agent():
     model = _flock()
     selected = model.agents.where(model.agents.energy > 0)

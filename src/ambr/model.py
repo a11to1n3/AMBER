@@ -872,6 +872,7 @@ class Model(BaseModel):
         self._pending_writes = {}
         # The new table holds the rows the caller gives it.
         self._pending_removals = {}
+        self._list_whole_table()
         self._set_frame(value)
         self._bump_id_version()
         self._contract.record_frame_replacement()
@@ -1677,6 +1678,7 @@ class Model(BaseModel):
             (agents, tuple(agents._agent_objects), dict(agents._agents_by_id))
             for agents in self._agent_lists if agents is not forward_roster[0]
         ]
+        forward_emptied = [(agents, agents._emptied) for agents in self._agent_lists]
         forward_id_floor = self.population._id_floor
         undo: List[Tuple[Any, Dict[str, Any]]] = []
         forward_step_data = self._current_step_data
@@ -1791,6 +1793,8 @@ class Model(BaseModel):
                     current[:] = listed
                     agents._agents_by_id.clear()
                     agents._agents_by_id.update(tracked)
+            for agents, emptied in forward_emptied:
+                agents._emptied = emptied
             del self._removed_ids[removed:]
             self._pending_removals = {}
             self.population._id_floor = forward_id_floor
@@ -4637,10 +4641,17 @@ class Model(BaseModel):
             return self._created(listed, start_id, n, agent_class)
 
         self.population._append_agents(n, self.t, columns)
+        self._list_whole_table()
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
         return self._created(into, start_id, n, agent_class)
+
+    def _list_whole_table(self) -> None:
+        """Let ``model.agents`` without agent objects stand for the rows of the table."""
+        agents = self.__dict__.get("agents")
+        if getattr(agents, "_emptied", False):
+            agents._emptied = False
 
     def _created(self, agents: Any, start_id: int, n: int, agent_class: Optional[Type]) -> Any:
         """A view of the ``n`` agents with ids from ``start_id`` on, in the list ``agents``.

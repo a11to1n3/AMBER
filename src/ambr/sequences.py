@@ -302,7 +302,9 @@ class _BaseView:
                         except (ValueError, TypeError):
                             return results
                     return _dispatch
-            elif agents is not None and callable(getattr(getattr(root, "agent_type", None), name, None)):
+            elif agents is not None and callable(
+                getattr(self._head(getattr(root, "agent_type", None)), name, None)
+            ):
                 # A tracked population with no agents left (or none added):
                 # a method call reaches no agent, rather than reading the
                 # ``step`` column or failing.
@@ -1310,7 +1312,15 @@ class AgentList(_BaseView):
     is not ``model.agents``. ``AgentClass`` can be a function of the model and
     an id that makes an agent. ``AgentList(model, agents)`` lists agents that
     exist already and adds no rows.
+
+    A list whose agents have all left it is empty. One that never held an
+    agent object, such as ``model.agents`` of a model whose agents are rows
+    only, stands for every row of the agent table, and so does
+    ``model.agents`` after ``pop`` or ``clear`` took its last agent object.
     """
+
+    # Whether the agents of the list have all left it (_note_departure).
+    _emptied = False
 
     def __init__(
         self,
@@ -1399,6 +1409,19 @@ class AgentList(_BaseView):
                 roster[:] = [item for item in roster if item is not agent]
         if self._agents_by_id.get(agent_id) is agent:
             del self._agents_by_id[agent_id]
+        self._note_departure(agent)
+
+    def _note_departure(self, agent: Agent) -> None:
+        """``agent`` left the list: with no other agent left, the list is empty."""
+        if not self._agent_objects:
+            object.__setattr__(self, "_emptied", True)
+            if self.__dict__.get("agent_type") is None:
+                # A method call on the empty list calls no agent.
+                object.__setattr__(self, "agent_type", type(agent))
+
+    def _is_model_list(self) -> bool:
+        """Whether this list is ``model.agents``."""
+        return getattr(self.__dict__.get("model"), "__dict__", {}).get("agents") is self
 
     def _ids_of_type(self, agent_class: type) -> pl.Series:
         """The ids of this list's agents that are instances of ``agent_class``, in list order.
@@ -1452,6 +1475,8 @@ class AgentList(_BaseView):
                 object.__setattr__(self, "_ids_cache", cached)
             # A clone shares the data but not later in-place changes.
             return cached[2].clone()
+        if self._emptied:
+            return pl.Series("id", [], dtype=pl.Int64)
         # Fall back to the full DataFrame for view-only or vectorized usage.
         df = self.model._frame_for_columns()
         return df["id"] if "id" in df.columns else pl.Series("id", [], dtype=pl.Int64)
@@ -1477,7 +1502,7 @@ class AgentList(_BaseView):
         if self._agent_objects:
             return len(self._agent_objects)
         model = self.__dict__.get("model")
-        if model is None:
+        if model is None or self._emptied:
             return 0
         try:
             df = model._frame_for_columns()
@@ -1545,7 +1570,10 @@ class AgentList(_BaseView):
             combined = self._agent_objects + other
         else:
             raise TypeError(f"Cannot add {type(other)} to AgentList")
-        return AgentList(self.model, combined, agent_type=self.agent_type)
+        new_list = AgentList(self.model, combined, agent_type=self.agent_type)
+        if self._emptied or getattr(other, "_emptied", False):
+            new_list._emptied = True
+        return new_list
 
     # --- list-like mutation --------------------------------------------------
 
@@ -1565,25 +1593,28 @@ class AgentList(_BaseView):
         leaves that list. ValueError is raised when the list does not hold
         the agent.
         """
-        model = self.__dict__.get("model")
-        if (
-            getattr(model, "__dict__", {}).get("agents") is self
-            and self._agents_by_id.get(getattr(agent, "id", None)) is agent
-        ):
-            remove = getattr(model, "_remove_agent", None)
+        own = self._is_model_list()
+        if own and self._agents_by_id.get(getattr(agent, "id", None)) is agent:
+            remove = getattr(self.model, "_remove_agent", None)
             if remove is not None and remove(agent):
                 return
         self._agent_objects.remove(agent)
         self._untrack_agent(agent)
+        if not own:
+            self._note_departure(agent)
 
     def clear(self) -> None:
         self._end_own_sweep()
+        last = self._agent_objects[-1:]
         self._agent_objects.clear()
         self._agents_by_id.clear()
+        if last and not self._is_model_list():
+            self._note_departure(last[0])
 
     def copy(self) -> "AgentList":
         new_list = AgentList(self.model, list(self._agent_objects))
         new_list.agent_type = self.agent_type
+        new_list._emptied = self._emptied
         return new_list
 
     def index(self, agent: Agent) -> int:
@@ -1595,6 +1626,8 @@ class AgentList(_BaseView):
     def pop(self, idx: int = -1) -> Agent:
         a = self._agent_objects.pop(idx)
         self._untrack_agent(a)
+        if not self._is_model_list():
+            self._note_departure(a)
         return a
 
     def insert(self, idx: int, agent: Agent) -> None:

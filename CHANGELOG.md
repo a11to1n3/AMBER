@@ -20,6 +20,11 @@
   cell occupied, and later method calls were no longer batched. `remove` on
   a list that is not `model.agents`, and `pop` and `clear` on every list,
   shorten the list only, as before.
+- An `AgentList` whose agents have all left it is empty: its length is 0, its
+  columns have no values and a column write to it changes no agent. Before,
+  it stood for the whole agent table, as a list that never held an agent
+  object still does, and as `model.agents` does after `pop` or `clear` took
+  its last agent.
 - While a method call on a list's agents runs, an agent taken out of the
   list before its turn is not called and no other agent loses its turn, and
   an agent put into the list is called after the others in the same call,

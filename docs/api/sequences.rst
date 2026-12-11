@@ -202,6 +202,8 @@ the id of an agent was assigned.
 list of the model and the agent table. On a list that is not
 ``model.agents``, ``remove(agent)`` shortens that list only, and so do
 ``pop()`` and ``clear()`` on every list. Agent lists do not take ``del``.
+A list whose agents have all left it is empty: its columns have no values and
+a column write to it changes no agent.
 
 While a method call on a list's agents runs, such as ``agents.step()``, an
 agent taken out of the list before its turn is not called and no other agent
