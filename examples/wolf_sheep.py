@@ -19,7 +19,7 @@ cell and acts from the next step on.
 ``Sheep`` and ``Wolf`` are agent classes, and the model keeps both in
 ``self.agents``. Each class sets the column ``kind`` in its ``setup``, and
 ``self.agents.where(self.agents.kind == "sheep")`` selects one kind. An
-animal that dies leaves the list with ``self.agents.remove(animal)``; its row
+animal that dies leaves the list with ``self.agents.pop(index)``; its row
 stays in the agent table, with ``alive`` set to False. The young of a step
 are added with one ``add_agents`` call per kind. The grass is an array of the
 model.
@@ -47,7 +47,10 @@ class Animal(am.Agent):
 
     def die(self):
         self.alive = False
-        self.model.agents.remove(self)
+        # pop takes the animal out of the list and leaves its row in the
+        # table; self.remove() would take the row out as well.
+        agents = self.model.agents
+        agents.pop(agents.index(self))
 
     def breed(self, chance):
         """With the probability ``chance``, give half of the energy to a young."""

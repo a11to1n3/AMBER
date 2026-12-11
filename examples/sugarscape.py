@@ -18,7 +18,7 @@ Then the sugar of every cell grows back by ``growback`` units, up to the
 capacity of the cell.
 
 ``Forager`` is an agent class with these rules as one method. An agent that
-dies leaves ``self.agents`` with ``self.agents.remove(agent)``; its row stays
+dies leaves ``self.agents`` with ``self.agents.pop(index)``; its row stays
 in the agent table, with ``alive`` set to False. The model keeps the sugar,
 the capacity and the occupied cells as arrays, so an agent reads the cells in
 its sight without a search of the agent table.
@@ -79,7 +79,8 @@ class Forager(am.Agent):
         if self.sugar <= 0:
             model.occupied[y, x] = False
             self.alive = False
-            model.agents.remove(self)
+            # pop leaves the row in the table; self.remove() would not.
+            model.agents.pop(model.agents.index(self))
 
 
 class SugarscapeModel(am.Model):

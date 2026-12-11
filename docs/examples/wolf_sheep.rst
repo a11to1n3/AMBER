@@ -78,9 +78,10 @@ young of a step are not in the list.
 Animals that die
 ~~~~~~~~~~~~~~~~
 
-``self.model.agents.remove(self)`` takes an animal out of ``self.agents``.
-No later step calls it, and column reads such as ``self.agents.energy`` leave
-it out. Its row stays in the agent table and in ``results.agents``, so
+``die`` takes an animal out of ``self.agents`` with ``pop``. No later step
+calls it, and column reads such as ``self.agents.energy`` leave it out. Its
+row stays in the agent table and in ``results.agents``, as ``pop`` leaves it
+there (``self.remove()`` would take the row out as well), so
 ``die`` also sets the column ``alive`` to False, which tells the rows of the
 dead from those of the living. When the last animal has left the list,
 ``self.agents`` covers every row of the table again, which is why ``living``

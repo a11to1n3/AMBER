@@ -48,8 +48,8 @@ the cells in its sight by their indices, without a search of the agent table.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: Forager
 
-An agent that dies leaves ``self.agents`` with ``agents.remove()``. Its row
-stays in the agent table, and the column ``alive`` tells the rows of the dead
+An agent that dies leaves ``self.agents`` with ``agents.pop()``, which leaves
+its row in the agent table, and the column ``alive`` tells the rows of the dead
 from those of the living. The model's reporters read the living agents:
 
 .. literalinclude:: ../../examples/sugarscape.py

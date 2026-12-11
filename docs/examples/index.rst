@@ -263,7 +263,7 @@ the two counts rise and fall one after the other.
 - Explained in :doc:`wolf_sheep`, with what to change to experiment
 - Shows: two agent classes in ``self.agents``, selected by a column with
   ``agents.where()``; agents that are added during the run with
-  ``add_agents()`` and leave it with ``agents.remove()``
+  ``add_agents()`` and leave it with ``agents.pop()``
 
 .. _example-sugarscape:
 
@@ -286,7 +286,7 @@ find less sugar within their sight than they need.
 - Explained in :doc:`sugarscape`, with what to change to experiment
 - Shows: agents that act one after another in a random order with
   ``activate_agents(mode="random")``; arrays of the model for the sugar and
-  the occupied cells; agents that leave the run with ``agents.remove()``
+  the occupied cells; agents that leave the run with ``agents.pop()``
 
 .. _example-virus-on-network:
 
