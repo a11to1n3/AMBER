@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- `GridEnvironment` keeps an index of its cells: the agent on each cell, the
+  cell of each agent, and the empty cells. `get_agent_at_pos`,
+  `add_agent_from_id`, `add_agent`, `remove_agent_from_pos`, `move_agent`,
+  `get_random_empty_cell`, `get_empty_cells_in_radius` and `empty_positions`
+  answer from it; before, each call read the `id` and `grid_position` columns
+  of the agent table. The time of a lookup, a placement and a removal does
+  not depend on the number of agents; a random empty cell, and the record of
+  the empty cells at a placement or removal, take a number of steps that
+  grows with the logarithm of the number of cells. The helpers
+  return what they returned before, and `get_random_empty_cell` draws the
+  same cells from the same seed: tests give a grid with the index and a grid
+  that reads the table the same random calls, mixed with writes of
+  `grid_position` by other code, and compare every answer, error and agent
+  table. On an Apple M2 Pro, one step of the `SegregationModel` of
+  `examples/smac_calibration_advanced.py` takes 0.64, 1.30, 2.76 and 5.53
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 8.6 times the time for 8
+  times the agents (before: 1.06, 2.76, 7.43 and 22.5 seconds, 21 times),
+  and the `update()` and recording that follow it 0.03, 0.05, 0.10 and
+  0.20 seconds (before: 0.18, 0.62, 2.23 and 9.02).
+- A placement, a move or a removal by these helpers is queued like an agent
+  attribute write. `agent.grid_position`, the helpers, `model.agents_df`
+  and `model.population.data` give the new position at once: the
+  `grid_position` column takes the queued positions when the agent table
+  is next read, or changed through the model or its population. A helper
+  call no longer applies the pending attribute writes of other columns; a
+  pending `agent.grid_position = ...` is applied by the next helper call.
+- The first helper call after a read of `model.agents_df` compares the `id`
+  and `grid_position` columns with the index once and gives the model a copy
+  of the returned frame. In-place edits of the returned frame made after
+  that call do not change the model; before, they did until a placement
+  replaced the model's table.
+- `model.get_agent_data(agent_id)` returns its one-row frame without marking
+  the agent table as held by other code: agent attribute reads keep their
+  cached columns after it, and the grid helpers do not compare the table
+  again.
 - On Polars 1.18, reading the agent table raised `SchemaError` when the
   pending agent attribute writes held values of one column for agents in
   another order than their rows (agent 4, then agent 2) together with a

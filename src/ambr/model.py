@@ -179,6 +179,13 @@ class _ColumnWrites(dict):
             return None
         return self.column
 
+    def applied(self) -> None:
+        """Called by the flush once the table holds the Series ``whole_column`` gave it."""
+
+    def parts(self, frame: pl.DataFrame) -> Optional[Tuple[pl.Series, Dict[Any, Any]]]:
+        """None; or a column for the flush to write first, and the entries to apply to it one by one."""
+        return None
+
     def __setitem__(self, key: Any, value: Any) -> None:
         self.changed = True
         super().__setitem__(key, value)
@@ -804,6 +811,9 @@ class Model(BaseModel):
         """
         state = self.__dict__
         state["_ambr_handed_out_frame_id"] = id(frame)
+        # How many times a frame was handed out: an index of a column checks
+        # the column again after each (see ambr.environments).
+        state["_ambr_hand_outs"] = state.get("_ambr_hand_outs", 0) + 1
         state.pop("_ambr_read_cache", None)
 
     def _agents_frame(self) -> pl.DataFrame:
@@ -843,6 +853,7 @@ class Model(BaseModel):
         *,
         written_columns: Optional[List[str]] = None,
         target_ids: Optional[Iterable[Any]] = None,
+        changed_columns: Optional[Iterable[str]] = None,
     ) -> None:
         """Internal single write seam for the agent table.
 
@@ -855,20 +866,38 @@ class Model(BaseModel):
         When ``written_columns`` is provided and the contract is active, those
         columns are recorded as lane/view commits (``scatter_add`` deliberately
         omits this -- it is the sanctioned multi-write reducer).
+
+        A call that names ``written_columns``, or ``changed_columns`` when it
+        records no commit, keeps the rows and their order and changes the
+        values of those columns only; ``Population._change_count`` counts the
+        change for them alone. With neither, any column may have changed.
         """
-        self.population.replace_frame(df)
+        self.population.replace_frame(
+            df, changed=written_columns if changed_columns is None else changed_columns
+        )
         refresh_tracked_device_columns(self, written_columns)
         if written_columns is not None and self._contract.active:
             self._contract.record_commit(written_columns, target_ids)
 
     _queue_write = queue_agent_write
 
-    def _bump_id_version(self) -> None:
-        """Invalidate id→row caches after the agent id set changes."""
+    def _bump_id_version(self, *, appended: bool = False) -> None:
+        """Invalidate id→row caches after the agent id set changes.
+
+        ``appended`` says that the change added rows after the ones the
+        table had, which keep their place: the population's change counts
+        then stay as they are (see ``Population._change_count``).
+        """
         self._id_version += 1
         # Caches filled by ambr._id_index.resolve_positions / ids_are_arange.
         self._id_pos_cache = None
         self._ids_arange_cache = None
+        if not appended:
+            # Other rows, or rows in another order: so for every column that
+            # an index is kept of.
+            population = self.__dict__.get("population")
+            if getattr(population, "_change_counts", None):
+                population._count_change()
 
     def _flush_pending_writes(self, *, columns=None) -> None:
         """Apply queued ``Agent`` writes, optionally for selected columns.
@@ -901,18 +930,22 @@ class Model(BaseModel):
         else:
             for name in selected:
                 del pending[name]
-        self._apply_pending_writes(selected, rewrites)
+        for name in self._apply_pending_writes(selected, rewrites):
+            selected[name].applied()
         if selected.keys() & memories(self).keys():
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
-    def _apply_pending_writes(self, pending, rewrites=None) -> None:
+    def _apply_pending_writes(self, pending, rewrites=None) -> Iterable[str]:
         """Write ``pending`` (column -> {agent id: value}) into the agent table.
 
         ``rewrites`` holds, by column, the records of writes that sweeps kept
         out of the queue (see ambr.base); they take part when a column's
         type widens, as they do when every write is queued.
+
+        Returns the names of the columns written at once, each from the
+        Series that its :class:`_ColumnWrites` gave.
         """
         df = self.population.data
         written_columns = list(pending)
@@ -927,7 +960,23 @@ class Model(BaseModel):
                 [written_series(k, v) for k, v in data_cols.items()]
             ), written_columns)
             self._bump_id_version()
-            return
+            return ()
+
+        # Pending writes that come in two parts (see _ColumnWrites.parts):
+        # the table takes the first part before any entry is applied.
+        for col, id_to_val in list(pending.items()):
+            parts = id_to_val.parts(df) if isinstance(id_to_val, _ColumnWrites) else None
+            if parts is not None:
+                first, rest = parts
+                df = df.with_columns(first.alias(col))
+                self.population.replace_frame(df, [col])
+                pending = {
+                    name: rest if name == col else writes
+                    for name, writes in pending.items()
+                    if name != col or rest
+                }
+        if not pending:
+            return ()
 
         # Polars update requires matching join-key types.
         if df["id"].dtype == pl.Null:
@@ -949,6 +998,7 @@ class Model(BaseModel):
         # A batch that wrote every row of a column left its values as one
         # Series: write those columns at once, with the same type rules.
         whole = []
+        done: Any = ()
         for col, id_to_val in pending.items():
             if not isinstance(id_to_val, _ColumnWrites) or col in declared or col in missing:
                 continue
@@ -962,7 +1012,7 @@ class Model(BaseModel):
             pending = {col: id_to_val for col, id_to_val in pending.items() if col not in done}
             if not pending:
                 self.population.replace_frame(df, written_columns)
-                return
+                return done
 
         # The values of each column as one Series that holds each exactly
         # (agents write them one by one), with the ids they belong to.
@@ -1027,7 +1077,7 @@ class Model(BaseModel):
                     else pl.Series(col, base, strict=False)
                 )
             self.population.replace_frame(df.with_columns(new_cols), written_columns)
-            return
+            return done
         except Exception:
             pass
 
@@ -1043,6 +1093,7 @@ class Model(BaseModel):
         df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
         update_df = pl.DataFrame(update)
         self.population.replace_frame(df.update(update_df, on="id", how="left"), written_columns)
+        return done
 
     # --- snapshot-view contract seams ---------------------------------------
 
@@ -1941,6 +1992,7 @@ class Model(BaseModel):
         "_activation",
         "_activation_override_order",
         "_agent_vars",
+        "_ambr_hand_outs",
         "_ambr_handed_out_frame_id",
         "_ambr_read_cache",
         "_auto_batch_enabled",
@@ -4230,7 +4282,7 @@ class Model(BaseModel):
             if k not in {"model", "id", "p"} and not k.startswith("_")
         }
         self.population.add_agent(agent.id, self.t, **attributes)
-        self._bump_id_version()
+        self._bump_id_version(appended=True)
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
@@ -4349,7 +4401,7 @@ class Model(BaseModel):
                         pending.pop(agent_id, None)
                     if not pending:
                         self._pending_writes.pop(column)
-            self._bump_id_version()
+            self._bump_id_version(appended=True)
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
             ensure_columns(agent_class, self.population.data.columns)
@@ -4357,7 +4409,7 @@ class Model(BaseModel):
             return self.agents
 
         self.population.batch_add_agents(n, step=self.t, **columns)
-        self._bump_id_version()
+        self._bump_id_version(appended=True)
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
@@ -4368,9 +4420,15 @@ class Model(BaseModel):
     def get_agent_data(self, agent_id: Any) -> pl.DataFrame:
         """Return a 1-row DataFrame with the current state of ``agent_id``.
 
-        Uses :attr:`agents_df` so pending buffered writes are flushed first.
+        Pending buffered writes are flushed first. Under contract checking,
+        a call inside an activation counts as a whole-column read of every
+        column, as a read of :attr:`agents_df` does.
         """
-        return self.agents_df.filter(pl.col('id') == agent_id)
+        frame = self._agents_frame()
+        monitor = self._contract
+        if monitor.active:
+            monitor.record_frame_read(frame.columns)
+        return frame.filter(pl.col('id') == agent_id)
 
     def update_agent_data(self, agent_id: int, data: Dict[str, Any]):
         """Deprecated: use ``agent.<col> = value`` or ``agents.at[id].set(...)``.
