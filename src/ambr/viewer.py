@@ -100,7 +100,8 @@ class Recording:
     def html(self) -> str:
         """Return the player as one self-contained HTML document."""
         data = json.dumps(self.document, separators=(",", ":"), allow_nan=False)
-        data = data.replace("</", "<\\/")
+        # No "<" in the data, so no text in it can end or open a tag or comment.
+        data = data.replace("<", "\\u003c")
         title = _html.escape(self.document.get("title") or "AMBER model")
         return (
             "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"

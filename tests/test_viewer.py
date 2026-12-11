@@ -292,6 +292,22 @@ def test_html_embeds_the_player_and_escapes_the_data():
     assert "Recording 2 frames" in repr(rec)
 
 
+@pytest.mark.parametrize("text", ["<!--<script>", "<!--", "</SCRIPT >"])
+def test_text_from_the_model_cannot_change_the_page(text):
+    class Named(am.Model):
+        def setup(self):
+            self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], kind=[text, "plain"])
+
+    rec = view(Named({"seed": 1}), steps=1, color="kind", title=text)
+    page = rec.html()
+    start = page.index('type="application/json">') + len('type="application/json">')
+    data = page[start:page.index("</script>", start)]
+    assert "<" not in data
+    doc = json.loads(data)
+    assert doc["title"] == text and text in doc["color"]["labels"]
+    assert html.escape(text) in page[:start]
+
+
 def test_save_writes_one_file(tmp_path):
     rec = view(Walkers({"seed": 1}), steps=1)
     out = rec.save(tmp_path / "walk.html")
