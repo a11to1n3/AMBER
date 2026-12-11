@@ -90,7 +90,8 @@ def test_every_notebook_installs_amber_first_and_opens_in_colab():
     for path in notebooks:
         cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
         code = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
-        assert code[0].strip() == "%pip install -q ambr", path.name
+        # A notebook may name the oldest release it runs with.
+        assert re.fullmatch(r'%pip install -q (ambr|"ambr>=[0-9.]+")', code[0].strip()), path.name
         link = (
             "https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/"
             f"examples/{path.name}"
