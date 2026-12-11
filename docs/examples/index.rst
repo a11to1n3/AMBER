@@ -2,7 +2,7 @@ Examples
 ========
 
 .. meta::
-   :description: Example agent-based models for AMBER ABM, with a picture of each: wealth exchange, forest fire, Schelling segregation, flocking, virus spread and a button network.
+   :description: Example agent-based models for AMBER ABM, with a picture of each: wealth exchange, forest fire, Schelling segregation, flocking, virus spread, a button network, the Game of Life, wolf-sheep predation, Sugarscape and a virus on a network.
 
 Each model on this page is a script or a notebook in the
 `examples folder <https://github.com/a11to1n3/AMBER/tree/main/examples>`_ of
@@ -46,6 +46,30 @@ the repository. The pictures are drawn from runs of these models;
       :target: #example-button-network
 
       Button network
+
+   .. figure:: images/game_of_life.gif
+      :alt: Live cells on a grid thinning out from a random start into small patterns, some of which move
+      :target: #example-game-of-life
+
+      Game of Life
+
+   .. figure:: images/wolf_sheep.gif
+      :alt: Sheep and wolves moving over patches of grass, with a chart of the two counts rising and falling
+      :target: #example-wolf-sheep
+
+      Wolf-sheep predation
+
+   .. figure:: images/sugarscape.gif
+      :alt: Agents gathering on two hills of sugar, with a chart of the falling number of agents
+      :target: #example-sugarscape
+
+      Sugarscape
+
+   .. figure:: images/virus_on_network.gif
+      :alt: Nodes of a network changing from susceptible to infected to resistant, with a chart of the three counts
+      :target: #example-virus-on-network
+
+      Virus on a network
 
 To run a script, clone the repository and install AMBER with matplotlib:
 
@@ -196,6 +220,109 @@ stays small; around one thread per two buttons it starts to grow quickly.
   (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_)
 - Shows: a networkx graph kept next to the agent table, and
   ``agents.set()`` to write the degree and the cluster size of every button
+
+.. _example-game-of-life:
+
+Game of Life
+------------
+
+.. image:: images/game_of_life.gif
+   :alt: Live cells on a grid thinning out from a random start into small patterns, some of which move
+   :width: 408
+
+A grid of 64 by 64 cells that wraps around at its edges; at the start 30% of the cells are alive.
+
+This is Conway's Game of Life. A live cell with two or three live neighbours
+stays alive, a dead cell with exactly three live neighbours becomes alive,
+and all cells change at the same time. A random grid thins out into patterns
+that stay, patterns that repeat, and gliders that travel.
+
+- Script: `examples/game_of_life.py <https://github.com/a11to1n3/AMBER/blob/main/examples/game_of_life.py>`_
+- Explained in :doc:`game_of_life`, with what to change to experiment
+- Shows: one agent per cell with the columns ``x``, ``y`` and ``alive``; a
+  step that reads ``alive`` as one array with ``agents.numpy()``, counts the
+  neighbours of all cells at once and writes the column with ``agents.set()``
+
+.. _example-wolf-sheep:
+
+Wolf-sheep predation
+--------------------
+
+.. image:: images/wolf_sheep.gif
+   :alt: Sheep and wolves moving over patches of grass, with a chart of the two counts rising and falling
+   :width: 720
+
+120 sheep and 25 wolves at the start, on a grid of 40 by 40 cells; eaten grass is grown again after 20 steps.
+
+Sheep eat grass and wolves eat sheep. An animal loses energy as it walks,
+dies when it has none left, and gives birth with a fixed probability. More
+sheep feed more wolves, more wolves leave fewer sheep, and the two counts
+rise and fall one after the other.
+
+- Script: `examples/wolf_sheep.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wolf_sheep.py>`_
+- Explained in :doc:`wolf_sheep`, with what to change to experiment
+- Shows: two agent classes in ``self.agents``, selected by a column with
+  ``agents.where()``; agents that are added during the run with
+  ``add_agents()`` and leave it with ``agents.remove()``
+
+.. _example-sugarscape:
+
+Sugarscape
+----------
+
+.. image:: images/sugarscape.gif
+   :alt: Agents gathering on two hills of sugar, with a chart of the falling number of agents
+   :width: 720
+
+400 agents at the start, on a grid of 50 by 50 cells with two hills of sugar.
+
+This is the Sugarscape of Epstein and Axtell with constant growback. Each
+agent moves to the free cell with the most sugar that it can see, takes the
+sugar, uses up some of its stock and dies when nothing is left. The agents
+gather on the hills, and their number falls to what the sugar that grows
+back can feed.
+
+- Script: `examples/sugarscape.py <https://github.com/a11to1n3/AMBER/blob/main/examples/sugarscape.py>`_
+- Explained in :doc:`sugarscape`, with what to change to experiment
+- Shows: agents that act one after another in a random order with
+  ``activate_agents(mode="random")``; arrays of the model for the sugar and
+  the occupied cells; agents that leave the run with ``agents.remove()``
+
+.. _example-virus-on-network:
+
+Virus on a network
+------------------
+
+.. image:: images/virus_on_network.gif
+   :alt: Nodes of a network changing from susceptible to infected to resistant, with a chart of the three counts
+   :width: 720
+
+200 nodes with 4 links each on average; 3 nodes are infected at the start.
+
+An infected node passes the virus to its susceptible neighbours with a fixed
+probability. A virus check can clear an infected node, which then becomes
+resistant or susceptible again. The virus spreads through the network until
+enough nodes are resistant, and then dies out.
+
+- Script: `examples/virus_on_network.py <https://github.com/a11to1n3/AMBER/blob/main/examples/virus_on_network.py>`_
+- Explained in :doc:`virus_on_network`, with what to change to experiment
+- Shows: ``am.NetworkEnvironment`` around a networkx graph; one agent per
+  node with the columns ``node_id`` and ``state``; a step on all links and
+  all nodes at once with ``agents.numpy()`` and ``agents.set()``
+
+Model pages
+-----------
+
+Each of these pages describes one model, goes through its code and says what
+happens when a parameter is changed.
+
+.. toctree::
+   :maxdepth: 1
+
+   game_of_life
+   wolf_sheep
+   sugarscape
+   virus_on_network
 
 GPU and calibration scripts
 ---------------------------
