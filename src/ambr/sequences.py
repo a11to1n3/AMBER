@@ -27,8 +27,10 @@ import polars as pl
 
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
-from .agent import Agent, id_assignments
-from .base import end_active_sweep
+from .agent import Agent, class_assignments, id_assignments
+from .base import (
+    Calls, SkippedAgent, end_active_sweep, roster_added, roster_removed, running_calls,
+)
 from . import _sweep
 from . import base as _base
 from .model import Model
@@ -279,7 +281,10 @@ class _BaseView:
             root = self._root()
             agents = getattr(root, "_agent_objects", None)
             if agents:
-                method = getattr(agents[0], name, None)
+                # A view of a list with several classes calls the methods of
+                # its own agents, which the list's first agent may lack.
+                head = agents[0] if self is root else self._head(agents[0])
+                method = getattr(head, name, None)
                 if callable(method):
                     def _dispatch(*args, **kwargs):
                         if args or kwargs:
@@ -569,7 +574,15 @@ class _BaseView:
             new_ids = base_ids.filter(pl.Series("mask", mask))
         else:
             raise TypeError("predicate must be a polars Series (boolean) or Expr")
-        return FilteredAgentList(model, new_ids, parent=self._root())
+        return self._narrowed(new_ids)
+
+    def _narrowed(self, ids: pl.Series) -> "FilteredAgentList":
+        """A view of some of this view's agents; it keeps the agent class of a view that has one."""
+        view = FilteredAgentList(self.__dict__["model"], ids, parent=self._root())
+        kind = self.__dict__.get("agent_type") if "_parent" in self.__dict__ else None
+        if kind is not None:
+            object.__setattr__(view, "agent_type", kind)
+        return view
 
     def select(self, selection) -> "_BaseView":
         """Deprecated AgentPy filter; use ``where(expr)`` / ``at[ids]`` / ``[mask]``."""
@@ -603,13 +616,62 @@ class _BaseView:
                         f"view length ({ids.len()})"
                     )
                 picked = ids.filter(pl.Series("mask", arr))
-                return FilteredAgentList(model, picked, parent=root)
+                return self._narrowed(picked)
             # List of ids
             return FilteredAgentList(model, pl.Series("id", arr.tolist()), parent=root)
         raise TypeError(f"select() unsupported type: {type(selection)}")
 
     def _root(self) -> "AgentList":
         return self.__dict__.get("_parent") or self  # type: ignore[return-value]
+
+    def _head(self, default: Any) -> Any:
+        """What a method name is looked up on: this view's first agent.
+
+        An empty view of one agent class (from ``of_type``, from
+        ``add_agents`` with a class, or a selection of either) answers with
+        that class, and any other view without a first agent object with
+        ``default``.
+        """
+        ids = self._ids_series()
+        if len(ids):
+            agent = (getattr(self._root(), "_agents_by_id", None) or {}).get(ids[0])
+            return default if agent is None else agent
+        kind = self.__dict__.get("agent_type")
+        return default if kind is None else kind
+
+    def of_type(self, agent_class: type) -> "FilteredAgentList":
+        """Return a view of the agents that are instances of ``agent_class``.
+
+        The view lists them in this view's order and includes the agents of
+        subclasses::
+
+            wolves = self.agents.of_type(Wolf)
+            wolves.step()
+            hungry = wolves.where(wolves.energy < 2)
+
+        It is a view like the one :meth:`where` returns: its columns can be
+        read and written, and it can be iterated, counted and filtered
+        again. It holds the agents the list has when it is made; agents
+        added later are in the view of a later call, and an agent removed
+        with :meth:`ambr.Agent.remove` leaves the view. Rows without an
+        agent object, which ``add_agents(n)`` without ``agent_class``
+        makes, belong to no class.
+
+        The list keeps the classes of its agents between calls, so a call
+        reads the agents only after the list has changed.
+        """
+        if not isinstance(agent_class, type):
+            raise TypeError(
+                f"of_type takes an agent class, not {type(agent_class).__name__}"
+            )
+        root = self._root()
+        ids = root._ids_of_type(agent_class)
+        if self is not root:
+            own = self._ids_series()
+            ids = own.filter(own.is_in(ids.to_list()))
+        view = FilteredAgentList(self.__dict__["model"], ids, parent=root)
+        object.__setattr__(view, "agent_type", agent_class)
+        return view
 
     # --- length / iteration -------------------------------------------------
 
@@ -660,13 +722,29 @@ class _BaseView:
         # runs (ambr._sweep), so reads and writes skip the column descriptors
         # and the write queue.
         sweep = None if traced else _sweep.begin(model, method_name, len(self))
+        # The calls go through a copy of the agents. An agent taken out of
+        # the list during the sweep is replaced there by a stand-in: it is
+        # not called if its turn had not come, and no other agent loses its
+        # turn. An agent appended to the list during a sweep of the list
+        # itself is called after the others.
+        root = self._root()
+        calls = Calls(
+            list(ordered), getattr(root, "__dict__", {}).get("_agent_objects"),
+            grows=self is root and not monitor._in_replay,
+        )
+        ordered = calls.agents
+        running_calls.append(calls)
         results = []
         try:
             with model._watch_sweep_rng():
                 if not traced and not optional:
-                    results = list(map(methodcaller(method_name, *args, **kwargs), ordered))
+                    results = calls.results(
+                        list(map(methodcaller(method_name, *args, **kwargs), ordered))
+                    )
                     return results
                 for agent in ordered:
+                    if type(agent) is SkippedAgent:
+                        continue
                     aid = getattr(agent, "id", None) if traced else None
                     if aid is not None:
                         if monitor._in_replay:
@@ -687,6 +765,7 @@ class _BaseView:
                             else:
                                 monitor.end_activation()
         finally:
+            running_calls.remove(calls)
             if sweep is not None:
                 sweep.end()
         return results
@@ -1122,6 +1201,11 @@ class _Roster(list):
     Each list method that changes the list adds one to ``changes``, also on
     the list that ``AgentList.agents`` returns, so ``AgentList`` rebuilds the
     ids of its agents only after a change.
+
+    While a method call on the list's agents runs, such as
+    ``agents.step()``, an agent put into the list joins the call and an
+    agent taken out is passed over (``ambr.base.Calls``). A new order of
+    the list, from ``sort`` or ``reverse``, is that of the next call.
     """
 
     changes = 0
@@ -1129,29 +1213,43 @@ class _Roster(list):
     def append(self, item):
         list.append(self, item)
         self.changes += 1
+        if running_calls:
+            roster_added(self, (item,))
 
     def insert(self, index, item):
         list.insert(self, index, item)
         self.changes += 1
+        if running_calls:
+            roster_added(self, (item,))
 
     def extend(self, items):
+        before = len(self)
         try:
             list.extend(self, items)
         finally:
             self.changes += 1
+            if running_calls:
+                roster_added(self, self[before:])
 
     def remove(self, item):
         list.remove(self, item)
         self.changes += 1
+        if running_calls:
+            roster_removed(self, (item,))
 
     def pop(self, index=-1):
         item = list.pop(self, index)
         self.changes += 1
+        if running_calls:
+            roster_removed(self, (item,))
         return item
 
     def clear(self):
+        items = list(self) if running_calls else ()
         list.clear(self)
         self.changes += 1
+        if items:
+            roster_removed(self, items)
 
     def sort(self, *, key=None, reverse=False):
         try:
@@ -1164,18 +1262,32 @@ class _Roster(list):
         self.changes += 1
 
     def __setitem__(self, index, value):
+        before = tuple(self) if running_calls else None
         list.__setitem__(self, index, value)
         self.changes += 1
+        if before is not None:
+            kept = {id(item) for item in self}
+            known = {id(item) for item in before}
+            roster_removed(self, [item for item in before if id(item) not in kept])
+            roster_added(self, [item for item in self if id(item) not in known])
 
     def __delitem__(self, index):
+        items = ()
+        if running_calls:
+            items = self[index] if isinstance(index, slice) else (self[index],)
         list.__delitem__(self, index)
         self.changes += 1
+        if items:
+            roster_removed(self, items)
 
     def __iadd__(self, items):
+        before = len(self)
         try:
             return list.__iadd__(self, items)
         finally:
             self.changes += 1
+            if running_calls:
+                roster_added(self, self[before:])
 
     def __imul__(self, times):
         result = list.__imul__(self, times)
@@ -1203,6 +1315,10 @@ class AgentList(_BaseView):
         object.__setattr__(self, "model", model)
         object.__setattr__(self, "_agent_objects", _Roster())
         object.__setattr__(self, "_agents_by_id", {})
+        # Agent.remove takes the agent out of every list of its model.
+        lists = getattr(model, "__dict__", {}).get("_agent_lists")
+        if lists is not None:
+            lists.add(self)
 
         if agents_or_n is None:
             agents_or_n = []
@@ -1252,6 +1368,57 @@ class AgentList(_BaseView):
         aid = getattr(agent, "id", None)
         if aid is not None:
             self._agents_by_id.pop(aid, None)
+
+    def _forget(self, agent: Agent, agent_id: Any) -> None:
+        """Take the agent tracked under ``agent_id`` out of this list (``Agent.remove``)."""
+        self._end_own_sweep()
+        roster = self._agent_objects
+        repeated = len(roster) != len(self._agents_by_id)
+        try:
+            index = roster.index(agent)
+        except ValueError:
+            index = -1
+        if index >= 0 and roster[index] is not agent:
+            # The class compares its agents by value: find this very agent.
+            index = next((i for i, item in enumerate(roster) if item is agent), -1)
+        if index >= 0:
+            del roster[index]
+            if repeated:
+                roster[:] = [item for item in roster if item is not agent]
+        if self._agents_by_id.get(agent_id) is agent:
+            del self._agents_by_id[agent_id]
+
+    def _ids_of_type(self, agent_class: type) -> pl.Series:
+        """The ids of this list's agents that are instances of ``agent_class``, in list order.
+
+        The classes of the agents are read once and kept until the list, an
+        agent's id or an agent's class changes; each class asked for then
+        costs one pass over the kept classes.
+        """
+        roster = self._agent_objects
+        if not roster:
+            return pl.Series("id", [], dtype=pl.Int64)
+        changes = getattr(roster, "changes", None)
+        stamp = (changes, id_assignments(), class_assignments())
+        cache = self.__dict__.get("_type_cache")
+        if changes is None or cache is None or cache[0] is not roster or cache[1] != stamp:
+            cache = (roster, stamp, self._ids_series(), list(map(type, roster)), {})
+            if changes is not None:
+                object.__setattr__(self, "_type_cache", cache)
+        ids = cache[4].get(agent_class)
+        if ids is None:
+            classes = cache[3]
+            kinds = set(classes)
+            matching = {kind for kind in kinds if issubclass(kind, agent_class)}
+            if len(matching) == len(kinds):
+                ids = cache[2]
+            elif not matching:
+                ids = pl.Series("id", [], dtype=pl.Int64)
+            else:
+                mask = pl.Series("mask", list(map(matching.__contains__, classes)), dtype=pl.Boolean)
+                ids = cache[2].filter(mask)
+            cache[4][agent_class] = ids
+        return ids.clone()
 
     # --- view hooks ----------------------------------------------------------
 
@@ -1378,6 +1545,22 @@ class AgentList(_BaseView):
             self._track_agent(a)
 
     def remove(self, agent: Agent) -> None:
+        """Take ``agent`` out of this list.
+
+        On a model's own list, ``model.agents``, this is ``agent.remove()``
+        (:meth:`ambr.Agent.remove`): the agent also leaves the agent table
+        and every other list of the model. On any other list the agent only
+        leaves that list. ValueError is raised when the list does not hold
+        the agent.
+        """
+        model = self.__dict__.get("model")
+        if (
+            getattr(model, "__dict__", {}).get("agents") is self
+            and self._agents_by_id.get(getattr(agent, "id", None)) is agent
+        ):
+            remove = getattr(model, "_remove_agent", None)
+            if remove is not None and remove(agent):
+                return
         self._agent_objects.remove(agent)
         self._untrack_agent(agent)
 
@@ -1540,7 +1723,38 @@ class _SubView(_BaseView):
 
 
 class FilteredAgentList(_SubView):
-    """Subset view produced by ``agents.where(...)`` / ``agents[mask]``."""
+    """Subset view produced by ``agents.where(...)``, ``agents[mask]``,
+    ``agents.of_type(AgentClass)`` and ``model.add_agents(...)``.
+
+    The view holds the ids of its agents. An agent removed from the model
+    (:meth:`ambr.Agent.remove`) after the view was made leaves the view.
+    """
+
+    def __init__(self, model: Model, ids: Optional[pl.Series], parent: AgentList):
+        super().__init__(model, ids, parent)
+        removed = getattr(model, "__dict__", {}).get("_removed_ids")
+        object.__setattr__(self, "_removals_seen", len(removed) if removed else 0)
+
+    def _ids_series(self) -> pl.Series:
+        state = self.__dict__
+        removed = getattr(state["model"], "__dict__", {}).get("_removed_ids")
+        if removed:
+            seen = state.get("_removals_seen", 0)
+            if len(removed) != seen:
+                # Drop the agents removed since the view was made or last read.
+                gone = removed[seen:]
+                object.__setattr__(self, "_removals_seen", len(removed))
+                ids = self._ids
+                if gone and ids is not None:
+                    object.__setattr__(self, "_ids", ids.filter(~ids.is_in(gone)))
+        return self._ids
+
+    def _whole_list(self) -> bool:
+        """Whether the view lists every agent of its list, in the list's order."""
+        root = self._parent
+        roster = getattr(root, "_agent_objects", None)
+        ids = self._ids_series()
+        return bool(roster) and len(roster) == len(ids) and ids.equals(root._ids_series())
 
 
 class ScatterAgentList(_SubView):

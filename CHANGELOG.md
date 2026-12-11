@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+- `agent.remove()` takes an agent out of its model. The agent leaves
+  `model.agents`, every other `AgentList` of the model and the agent table:
+  `model.agents_df`, column reads such as `model.agents.wealth`, the cells of
+  a grid and `results.agents` no longer contain it, and `results["agent_vars"]`
+  has a row for it for each step at whose end it was in the model. A method
+  call on the agents that is running (`agents.step()`, `activate_agents()`,
+  a `stage_agents()` loop) does not call the agent if its turn had not come,
+  and no other agent loses its turn. The object keeps `id`, `model` and the
+  values of its attributes, later assignments change only the object, and no
+  later agent gets its id. Views made earlier by `where` stop listing the
+  agent. Method calls that are batched stay batched after a removal. A class
+  whose agents set an attribute named `remove` keeps it as a column.
+- `model.agents.remove(agent)` does what `agent.remove()` does. Before, it
+  took the agent out of the list only: the agent's row stayed in the agent
+  table, `results.agents` listed it with the values it had, a grid kept its
+  cell occupied, and later method calls were no longer batched. `remove` on
+  a list that is not `model.agents`, and `pop`, `clear` and `del` on every
+  list, shorten the list only, as before.
+- While a method call on a list's agents runs, an agent taken out of the
+  list before its turn is not called and no other agent loses its turn, and
+  an agent put into the list is called after the others in the same call.
+  Before, taking an agent out of `model.agents` during `agents.step()` made
+  the next agent lose its turn. `sort` and `reverse` on the list during the
+  call set the order of the next call.
+- `agents.of_type(AgentClass)` returns a view of the agents that are
+  instances of a class, subclasses included, in list order. It is a view like
+  the one `where` returns, and `view.of_type(AgentClass)` narrows a view. The
+  list keeps the classes of its agents until an agent is added or removed or
+  the class or id of an agent is assigned.
+- A method call on a view calls the method that the view's own agents
+  have. Before, the method was looked up on the first agent of the whole
+  list, so in a model of sheep and wolves
+  `agents.where(agents.kind == "wolf").hunt()` raised `AttributeError` when
+  the first agent was a sheep. A method call on an empty view from `of_type`,
+  from `add_agents(n, agent_class=...)` or from a `where` on either reaches
+  no agent.
+- `model.add_agents(...)` returns a view of the agents it made, of the type
+  that `where` returns. Before, it returned `model.agents`, the list of all
+  agents, so `wolves = self.add_agents(5, agent_class=Wolf)` after an earlier
+  call held the sheep too. Code that used the result as the whole list now
+  reads `model.agents`. A method call on a view of every agent of
+  `model.agents` in list order, such as the result of a model's first
+  `add_agents` call, is batched as the call on `model.agents` is.
+  `AgentList(model, n, AgentClass)` is the list of its `n` agents, as before.
+- A Python-loop call holds agent columns from the first call after agents
+  were added or removed, when the list holds the table's rows in order.
+  Before, the first call after the table's rows changed read each agent's
+  cells through the column descriptors.
+- `docs/from_mesa.rst` maps Mesa's `agent.remove()` to `agent.remove()` and
+  `model.agents_by_type[Wolf]` to `self.agents.of_type(Wolf)`, and describes
+  how both differ from Mesa. The API pages for agents, agent lists, the model
+  and the results describe removal, `of_type` and the result of `add_agents`.
 - `am.AgentList(model, n, AgentClass)` gives each new agent a row in the agent
   table, as `model.add_agents(n, agent_class=AgentClass)` does, and both make
   the same table: `id`, `step` (the step at which the agents were made) and a

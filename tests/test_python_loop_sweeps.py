@@ -15,7 +15,7 @@ import pytest
 
 import ambr as am
 from ambr import _auto_batch, _sweep, base
-from ambr.agent import _Column, _held_columns, _SweepColumn
+from ambr.agent import _Column, _held_columns, _SweepColumn, ensure_column
 from ambr.model import _ColumnWrites
 from ambr.environments import SpaceEnvironment
 
@@ -480,9 +480,9 @@ def test_frame_writes_that_read_no_queue_mid_sweep_match(monkeypatch, held):
         model.space = SpaceEnvironment(model, bounds=[(0, 20), (0, 20)])
 
     compare(monkeypatch, lambda: build(Writer, steps=6, step=saving_the_table, prepare=prepare))
-    # Creating the space resets the model's id-to-row index: the first step
-    # leaves the columns to their descriptors, and its flush rebuilds it.
-    assert held == [["wealth"]] * 5
+    # Creating the space resets the model's id-to-row index. The agents hold
+    # the table's rows in order, so the first step holds the column too.
+    assert held == [["wealth"]] * 6
 
 
 def test_replacing_the_table_in_place_mid_sweep_matches(monkeypatch, held):
@@ -1011,20 +1011,84 @@ class Plain(am.Agent):
 
 
 @pytest.mark.parametrize("written", [0, 2], ids=["no-writes", "every-other-agent"])
-def test_a_column_some_agents_read_from_the_table_waits_for_the_row_index(
+def test_a_column_some_agents_read_from_the_table_is_held_without_a_row_index(
     monkeypatch, held, written
 ):
-    # The new table has no id-to-row index. A column that some agents read
-    # from the table is held once the first step's reads have built it.
+    # The new table has no id-to-row index. The agents hold its rows in
+    # order, so a column that some agents read from the table is held from
+    # the first step: each agent's row is its place in the list.
+    class Reader(am.Agent):
+        def step(self):
+            self.wealth = self.wealth * 0.99 + 0.01
+
     def prepare(model):
         model.agents_df = model.agents_df.with_columns(wealth=pl.col("id") / 40 + 0.25)
+        # The class reads the new column through the table from the start.
+        ensure_column(Reader, "wealth")
         if written:
             for agent in model.agents:
                 if agent.id % written:
                     agent.wealth = 1.0
 
+    compare(monkeypatch, lambda: build(Reader, step=activating("random"), prepare=prepare))
+    assert held == [["wealth"]] * STEPS
+
+
+def test_a_list_in_another_order_waits_for_the_row_index(monkeypatch, held):
+    # The agents do not hold the table's rows in order: a column that they
+    # read from the table is held once the first step's reads built the index.
+    def prepare(model):
+        model.agents_df = model.agents_df.with_columns(wealth=pl.col("id") / 40 + 0.25)
+        ensure_column(Plain, "wealth")
+        model.agents.agents.reverse()
+
     compare(monkeypatch, lambda: build(Plain, step=activating("random"), prepare=prepare))
     assert held == [["wealth"]] * (STEPS - 1)
+
+
+def test_sweeps_hold_their_columns_after_a_removal(monkeypatch, held):
+    # The table loses a row between two sweeps. The agents still hold its
+    # rows in order, so the next sweep holds the column without the index.
+    def step(model):
+        model.agents.step()
+        model.agents.by_id(10 * model.calls).remove()
+        model.seen.append(model.agents_df.height)
+
+    frame, _attrs, seen = compare(monkeypatch, lambda: build(Wealth, step=step))
+    assert held == [["wealth"]] * STEPS
+    assert seen == [N - 1, N - 2, N - 3]
+    assert frame["id"].to_list() == [i for i in range(N) if i not in (10, 20, 30)]
+
+
+def test_a_removal_that_the_table_has_not_dropped_yet_matches(monkeypatch, held):
+    # The row of the removed agent is still in the table when the next sweep
+    # starts: nothing read the table in between.
+    def step(model):
+        model.agents.step()
+        model.agents.by_id(10 * model.calls).remove()
+
+    frame, _attrs, _seen = compare(monkeypatch, lambda: build(Wealth, step=step))
+    assert held == [["wealth"]] * STEPS
+    assert frame.height == N - STEPS
+
+
+def test_removals_mid_sweep_match(monkeypatch, held):
+    class Dying(Wealth):
+        def step(self):
+            super().step()
+            self.model.seen.append(self.id)
+            if self.id == 20 + self.model.calls:
+                agents = self.model.agents
+                agents.by_id(60 + self.model.calls).remove()    # its turn has not come
+                agents.by_id(5 + self.model.calls).remove()     # called already
+                self.remove()
+
+    frame, _attrs, seen = compare(monkeypatch, lambda: build(Dying))
+    gone = {61, 6, 21, 62, 7, 22, 63, 8, 23}
+    assert frame["id"].to_list() == [i for i in range(N) if i not in gone]
+    # Each sweep calls every agent it still has once.
+    assert len(seen) == (N - 1) + (N - 4) + (N - 7)
+    assert held == [["wealth"]] * STEPS
 
 
 class Nesting(am.Agent):

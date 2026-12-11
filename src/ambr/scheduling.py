@@ -26,7 +26,7 @@ from typing import Any, Iterable, List, Optional
 import numpy as np
 
 from . import _sweep
-from .base import end_active_sweep
+from .base import Calls, SkippedAgent, end_active_sweep, running_calls
 
 ACTIVATION_MODES = ("sequential", "random", "simultaneous")
 
@@ -130,6 +130,20 @@ def activate(
 
     if override is not None:
         ordered = _replay_order(ordered, model, override)
+    # An agent removed during the calls (Agent.remove) is replaced in
+    # ``ordered`` by a stand-in, which the loops below pass over.
+    calls = Calls(ordered)
+    running_calls.append(calls)
+    try:
+        _activate_ordered(agents, ordered, mode, method, model, mon, entry_rng)
+    finally:
+        running_calls.remove(calls)
+
+
+def _activate_ordered(
+    agents: Any, ordered: List[Any], mode: str, method: str, model: Any, mon: Any, entry_rng: Any
+) -> None:
+    """Call ``method`` on the agents of ``ordered``, in that order (see :func:`activate`)."""
     if mon is not None and mon.active:
         if entry_rng is None:
             mon.begin_sweep(agents, method, single_phase=mode != "simultaneous")
@@ -145,6 +159,8 @@ def activate(
         return
 
     def call(agent: Any, name: str) -> None:
+        if type(agent) is SkippedAgent:
+            return
         aid = getattr(agent, "id", None)
         replaying = mon is not None and mon._in_replay
         traced = mon is not None and mon.active and aid is not None
@@ -193,6 +209,8 @@ def _call_each(model: Any, ordered: List[Any], name: str) -> None:
     sweep = _sweep.begin(model, name, len(ordered))
     try:
         for agent in ordered:
+            if type(agent) is SkippedAgent:
+                continue
             fn = getattr(agent, name, None)
             if callable(fn):
                 fn()

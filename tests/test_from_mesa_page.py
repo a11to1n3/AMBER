@@ -227,6 +227,7 @@ def test_every_amber_call_in_the_table_runs(literal):
         "agent": model.agents[0] if len(model.agents) else None,
         "MoneyAgent": _Wolf,
         "MoneyModel": _World,
+        "Wolf": _Wolf,
         "n": 2,
         "parameters": {"n": [6, 6, 8, 8], "seed": [1, 2, 1, 2], "steps": 2},
     }
@@ -427,32 +428,84 @@ def test_one_list_holds_every_kind_of_agent():
     model.run()
     assert len(model.agents) == 5
     assert [type(agent) for agent in model.agents] == [_WolfKind] * 2 + [_SheepKind] * 3
-    # add_agents returns the list of all agents, not the new ones.
-    assert len(lists["wolves"]) == 5 and len(lists["sheep"]) == 5
-    wolves = model.agents.where(model.agents.kind == "wolf")
+    # add_agents returns the agents it made.
+    assert [type(agent) for agent in lists["wolves"]] == [_WolfKind] * 2
+    assert [type(agent) for agent in lists["sheep"]] == [_SheepKind] * 3
+    wolves = model.agents.of_type(_WolfKind)
     assert len(wolves) == 2 and {type(agent) for agent in wolves} == {_WolfKind}
+    # The agents of a subclass are among them.
+    assert len(model.agents.of_type(_Kind)) == 5
+    # Both hold the agents that existed when they were made.
+    model.add_agents(1, agent_class=_WolfKind)
+    assert len(wolves) == 2 and len(lists["wolves"]) == 2
+    assert len(model.agents.of_type(_WolfKind)) == 3
 
 
-def test_a_removed_agent_keeps_its_row():
+def test_mesa_keeps_each_agent_under_its_own_class_in_one_growing_set():
+    mesa = _mesa()
+
+    class Wolf(mesa.Agent):
+        pass
+
+    class Dog(Wolf):
+        pass
+
+    model = mesa.Model(rng=1)
+    Wolf.create_agents(model, 2)
+    wolves = model.agents_by_type[Wolf]
+    Dog.create_agents(model, 1)
+    assert len(model.agents_by_type[Wolf]) == 2 and len(model.agents_by_type[Dog]) == 1
+    Wolf.create_agents(model, 1)
+    assert len(wolves) == 3
+
+
+def test_a_removed_agent_leaves_the_table():
+    called = []
+
+    class Marked(_SheepKind):
+        def step(self):
+            super().step()
+            called.append((self.model.t, self.id))
+            if self.model.t == 0 and self.id == 1:
+                # A later agent, an earlier one, and none loses its turn.
+                self.model.agents.by_id(2).remove()
+                self.model.agents.by_id(0).remove()
+
     class Pasture(am.Model):
         def setup(self):
-            self.add_agents(4, agent_class=_SheepKind)
+            self.add_agents(5, agent_class=Marked)
 
         def step(self):
             self.agents.step()
-            if self.t == 0:
-                self.agents.remove(self.agents[1])
 
     model = Pasture({"steps": 3, "seed": 0})
+    model._ensure_setup()
+    removed = model.agents.by_id(2)
     results = model.run()
-    assert len(model.agents) == 3 and sorted(agent.id for agent in model.agents) == [0, 2, 3]
-    # Column reads leave the removed agent out.
+    assert [agent.id for agent in model.agents] == [1, 3, 4]
+    assert [agent_id for t, agent_id in called if t == 0] == [0, 1, 3, 4]
+    assert [agent_id for t, agent_id in called if t == 2] == [1, 3, 4]
+    # Column reads and the results leave the removed agents out.
     assert model.agents.energy.to_list() == [0, 0, 0]
-    # Its row stays, with the values it had when it was removed.
-    final = results.agents.sort("id")
-    assert final["id"].to_list() == [0, 1, 2, 3]
-    assert final["energy"].to_list() == [0, 2, 0, 0]
-    assert final["calls"].to_list() == [3, 1, 3, 3]
+    assert results.agents["id"].to_list() == [1, 3, 4]
+    assert results.agents["calls"].to_list() == [3, 3, 3]
+    # The object keeps its id and the values it had.
+    assert removed.id == 2 and removed.energy == 3 and removed.calls == 0
+    # No later agent gets a removed agent's id.
+    assert model.add_agents(1, agent_class=Marked).id.to_list() == [5]
+    # A loop that removes agents runs over a copy of the list.
+    for agent in list(model.agents):
+        agent.remove()
+    assert len(model.agents) == 0 and model.agents_df.height == 0
+
+
+def test_mesa_remove_takes_the_agent_out_of_the_model():
+    mesa = _mesa()
+    model = mesa.Model(rng=1)
+    mesa.Agent.create_agents(model, 3)
+    agent = next(iter(model.agents))
+    agent.remove()
+    assert len(model.agents) == 2 and agent not in model.agents
 
 
 def test_random_order_draws_from_the_numpy_generator():
@@ -552,8 +605,7 @@ def test_amber_lacks_what_the_page_says_it_lacks():
     # When one of these arrives, the page's list of what AMBER lacks changes.
     for name in ("HexGrid", "VoronoiGrid", "PropertyLayer", "SolaraViz"):
         assert not hasattr(am, name), name
-    for name in ("schedule_event", "agents_by_type"):
-        assert not hasattr(am.Model, name), name
+    assert not hasattr(am.Model, "schedule_event")
 
 
 def test_amber_has_what_the_page_says_it_has():
@@ -573,7 +625,7 @@ def test_mesa_has_what_the_page_says_it_has():
     space = importlib.import_module("mesa.discrete_space")
     for name in ("HexGrid", "VoronoiGrid", "PropertyLayer"):
         assert hasattr(space, name), name
-    assert hasattr(mesa.Model, "schedule_event") and hasattr(mesa.Model, "agents_by_type")
+    assert hasattr(mesa.Model, "schedule_event")
 
 
 # --- Timings --------------------------------------------------------------------

@@ -131,10 +131,9 @@ In the right column, ``self`` is the model unless the entry names an agent.
    * - ``agent.unique_id``
      - ``agent.id``
    * - ``agent.remove()``
-     - ``self.agents.remove(agent)``; see :ref:`from-mesa-differences`
+     - ``agent.remove()``; see :ref:`from-mesa-differences`
    * - ``model.agents_by_type[Wolf]``
-     - ``self.agents.where(self.agents.kind == "wolf")`` on a column that the
-       agents set; see :ref:`from-mesa-differences`
+     - ``self.agents.of_type(Wolf)``; see :ref:`from-mesa-differences`
    * - ``self.agents.do("step")``
      - ``self.agents.step()``
    * - ``self.agents.shuffle_do("step")``
@@ -196,16 +195,22 @@ agent.
 ``model.time`` is 1.0 while the first step runs.
 
 **One list holds every kind of agent.** ``self.agents`` contains the agents
-of all classes, and ``add_agents`` returns that whole list. To address one
-kind, let each class set a column in its ``setup``, such as
-``self.kind = "wolf"``, and select with
-``self.agents.where(self.agents.kind == "wolf")``.
+of all classes, and ``self.agents.of_type(Wolf)`` lists those of one class.
+The agents of a subclass of ``Wolf`` are among them; Mesa's
+``agents_by_type`` keeps each agent under its own class only.
+``self.add_agents(n, agent_class=Wolf)`` returns the agents it made. Both
+results hold the agents that exist when they are made, so a step asks
+``of_type`` again to reach the wolves born since; Mesa's
+``agents_by_type[Wolf]`` is one set that grows.
 
-**A removed agent keeps its row.** ``self.agents.remove(agent)`` takes the
-agent out of ``self.agents``, so no later step calls it and column reads such
-as ``self.agents.wealth`` leave it out. Its row stays in the table, and
-``results.agents`` lists the agent with the values it had when it was
-removed.
+**A removed agent leaves the table.** ``agent.remove()`` takes the agent out
+of ``self.agents`` and its row out of the agent table: no later step calls
+it, ``self.agents.wealth`` leaves it out, and ``results.agents`` holds the
+agents alive when the run ends. A running ``self.agents.step()`` does not
+call the agent if its turn had not come, and no other agent loses its turn.
+The object keeps its ``id`` and the values it had, and no later agent gets
+its id. A ``for`` loop that removes agents iterates a copy of the list,
+``for agent in list(self.agents):``, as a loop over a Python list does.
 
 **Random order uses the NumPy generator.**
 ``self.activate_agents(mode="random")`` draws the order from ``self.rng``, and
@@ -358,8 +363,7 @@ Mesa has, and AMBER lacks:
 * hexagonal and Voronoi grids and property layers on a grid
   (``HexGrid``, ``VoronoiGrid``, ``PropertyLayer``);
 * events scheduled at arbitrary times (``model.schedule_event``); an AMBER
-  model advances in steps of equal length;
-* an agent set per agent class (``model.agents_by_type``).
+  model advances in steps of equal length.
 
 AMBER has, and Mesa lacks:
 

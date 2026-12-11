@@ -42,12 +42,12 @@ import numpy as np
 import time
 from datetime import timedelta
 from .base import (
-    AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, kept_out_writes, raw_dict,
-    settle_bindings, take_sweep_rewrites,
+    AttrDict, BaseAgent, BaseModel, Calls, SkippedAgent, binding_debts, end_active_sweep,
+    instance_dict, kept_out_writes, raw_dict, running_calls, settle_bindings, take_sweep_rewrites,
 )
 from .population import Population
 from ._deprecation import warn_deprecated
-from ._id_index import resolve_positions
+from ._id_index import resolve_position, resolve_positions
 from ._dtypes import written_series
 from .gpu import DeviceRNG, _is_cupy_array, to_host
 from .contract import (
@@ -73,10 +73,36 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import Agent as _Agent, ensure_columns, note_instance_change, queue_agent_write
+from .agent import (
+    REMOVED, Agent as _Agent, _read_container_cell as read_container_cell, ensure_column,
+    ensure_columns, note_id_change, note_instance_change, queue_agent_write,
+)
 
 if TYPE_CHECKING:
     from .agent import Agent
+
+
+class _AgentLists:
+    """The agent lists made for a model, held weakly.
+
+    ``Agent.remove`` takes the agent out of each one. A list that nothing
+    else refers to leaves the set. A pickle or a deep copy of the model
+    holds the lists that are alive then.
+    """
+
+    __slots__ = ("_lists",)
+
+    def __init__(self, lists: Iterable[Any] = ()) -> None:
+        self._lists = weakref.WeakSet(lists)
+
+    def add(self, agents: Any) -> None:
+        self._lists.add(agents)
+
+    def __iter__(self) -> Any:
+        return iter(tuple(self._lists))
+
+    def __reduce__(self) -> Any:
+        return (_AgentLists, (list(self._lists),))
 
 
 class _RngSnapshot(NamedTuple):
@@ -546,6 +572,17 @@ class Model(BaseModel):
         # Monotonic counter bumped whenever the id column changes. Views use
         # it to invalidate cached id→row-position lookups.
         self._id_version: int = 0
+        # The agent lists made for this model. ``Agent.remove`` takes the
+        # agent out of each list that holds it.
+        self._agent_lists = _AgentLists()
+        # Ids of removed agents whose rows the next flush drops, and the ids
+        # of all agents removed so far, in order: a view drops from its ids
+        # those removed after it was made.
+        self._pending_removals: Dict[Any, None] = {}
+        self._removed_ids: List[Any] = []
+        # While an activation replay runs: the agents it removed, with the
+        # instance attributes each had before.
+        self._replay_undo: Optional[List[Tuple[Any, Dict[str, Any]]]] = None
 
         # Snapshot-view contract monitor (see contract.py). Mode 'off' adds
         # zero per-write overhead.
@@ -827,6 +864,8 @@ class Model(BaseModel):
         end_active_sweep()
         sync_agent_writes(self)
         self._pending_writes = {}
+        # The new table holds the rows the caller gives it.
+        self._pending_removals = {}
         self._set_frame(value)
         self._bump_id_version()
         self._contract.record_frame_replacement()
@@ -872,6 +911,11 @@ class Model(BaseModel):
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
         end_active_sweep()
+        removals = self.__dict__.get("_pending_removals")
+        if removals:
+            # The rows of removed agents leave the table after every queued
+            # write has reached it, so that the queue names no missing row.
+            columns = None
         # The writes sweeps kept out of the queue for these columns (see
         # ambr.base): after this flush, they no longer matter.
         records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
@@ -884,6 +928,8 @@ class Model(BaseModel):
             name: pending[name] for name in columns if name in pending
         }
         if not selected:
+            if removals:
+                self._drop_removed_rows()
             return
         if execution is not None and execution.tracked_agents:
             for name in selected.keys() & execution.dirty_columns:
@@ -900,6 +946,128 @@ class Model(BaseModel):
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
+        if removals:
+            self._drop_removed_rows()
+
+    def _drop_removed_rows(self) -> None:
+        """Take the rows of the agents removed since the last flush out of the agent table."""
+        removed = self._pending_removals
+        self._pending_removals = {}
+        execution = self.__dict__.get("_execution")
+        on_gpu = execution is not None and execution.config.device == "gpu"
+        if on_gpu:
+            # The device holds the newest values of the columns it changed.
+            sync_all_device_columns(self, dirty_only=True)
+            sync_device_memories(self)
+        frame = self.population.data
+        if frame.is_empty() or "id" not in frame.columns:
+            return
+        gone = frame["id"].is_in(list(removed))
+        if not gone.any():
+            return
+        self.population.replace_frame(frame.filter(~gone))
+        self._bump_id_version()
+        if on_gpu:
+            frame = self.population.data
+            if execution.tracked_agents:
+                refresh_tracked_device_columns(self)
+            else:
+                # Without agent objects, the columns that the device holds
+                # are uploaded again from the shorter table.
+                execution.ids_are_arange = bool(
+                    np.array_equal(frame["id"].to_numpy(), np.arange(frame.height))
+                )
+                refresh_tracked_device_columns(self, frame.columns)
+
+    def _remove_agent(self, agent: Any) -> bool:
+        """:meth:`ambr.Agent.remove`: take ``agent`` out of this model.
+
+        Returns False, and changes nothing, when no agent list of the model
+        holds ``agent``. Otherwise the agent leaves every list that holds
+        it and every sweep that is running, its id is queued for
+        :meth:`_drop_removed_rows`, and the instance keeps the values of its
+        row (see :meth:`_keep_row_values`).
+        """
+        attrs = raw_dict(agent)
+        if REMOVED in attrs:
+            return False
+        agent_id = attrs["id"] if "id" in attrs else getattr(agent, "id", None)
+        lists = [
+            agents for agents in self.__dict__.get("_agent_lists") or ()
+            if agents._agents_by_id.get(agent_id) is agent
+        ]
+        if not lists:
+            return False
+        end_active_sweep()
+        undo = self.__dict__.get("_replay_undo")
+        if undo is not None:
+            undo.append((agent, dict(attrs)))
+        self._keep_row_values(agent, attrs, agent_id)
+        for agents in lists:
+            agents._forget(agent, agent_id)
+        for calls in tuple(running_calls):
+            calls.drop(agent)
+        self._pending_removals[agent_id] = None
+        self._removed_ids.append(agent_id)
+        population = self.population
+        if type(agent_id) is int and agent_id >= population.__dict__.get("_id_floor", 0):
+            # No later agent gets this id.
+            population._id_floor = agent_id + 1
+        attrs.pop("id", None)
+        attrs[REMOVED] = agent_id
+        note_id_change()
+        return True
+
+    def _keep_row_values(self, agent: Any, attrs: Dict[str, Any], agent_id: Any) -> None:
+        """Store on a leaving agent's instance the values its row holds.
+
+        A queued write of the agent counts as the row's value. A name that
+        the class defines itself, such as a method or a property, and a
+        callable that the instance holds under a name stay as they are. The
+        ``step`` column, the step in which the row was added, is the
+        table's own: ``add_agent`` writes it for an agent that comes back.
+        """
+        if binding_debts:
+            settle_bindings()
+        execution = self.__dict__.get("_execution")
+        if execution is not None and execution.config.device == "gpu":
+            sync_all_device_columns(self, dirty_only=True)
+            sync_device_memories(self)
+        frame = self.population.data
+        pending = self._pending_writes
+        columns = set(frame.columns)
+        cls = type(agent)
+        position: Optional[int] = None
+        for name in dict.fromkeys((*frame.columns, *pending)):
+            # None for ``id``, ``model`` and ``p``, for a private name and for
+            # a name that the class defines itself.
+            if type(name) is not str or name == "step" or ensure_column(cls, name) is None:
+                continue
+            held = attrs.get(name)
+            if held is not None and callable(held):
+                continue
+            writes = pending.get(name)
+            if writes is not None and agent_id in writes:
+                attrs[name] = writes[agent_id]
+                continue
+            if name not in columns:
+                continue
+            if position is None:
+                try:
+                    position = resolve_position(self, frame, agent_id)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    position = -1
+            if position < 0:
+                continue
+            value = frame.item(position, name)
+            if isinstance(value, (pl.Series, dict)):
+                column = frame[name]
+                if column.dtype.base_type() in (pl.List, pl.Array, pl.Struct):
+                    # The instance's own list or dict while the cell equals it.
+                    read_container_cell(attrs, name, column, position, value)
+                    continue
+            attrs[name] = value
+        attrs.pop("_ambr_container_cells", None)
 
     def _apply_pending_writes(self, pending, rewrites=None) -> None:
         """Write ``pending`` (column -> {agent id: value}) into the agent table.
@@ -1150,8 +1318,13 @@ class Model(BaseModel):
         if active:
             mon.begin_stage(stage)
         ordered = list(self.agents)
+        # An agent removed before its turn is not yielded.
+        calls = Calls(ordered)
+        running_calls.append(calls)
         try:
             for agent in ordered:
+                if type(agent) is SkippedAgent:
+                    continue
                 aid = getattr(agent, "id", None)
                 if active and aid is not None:
                     mon.begin_activation(aid)
@@ -1161,6 +1334,7 @@ class Model(BaseModel):
                     if active and aid is not None:
                         mon.end_activation()
         finally:
+            running_calls.remove(calls)
             self._flush_pending_writes()
             if active:
                 mon.end_stage(model=self)
@@ -1479,6 +1653,13 @@ class Model(BaseModel):
 
         original_post = self._agents_frame().clone()
         saved_attrs = self._snapshot_agent_attrs()
+        # What a removal in the swapped run changes besides the roster.
+        forward_lists = [
+            (agents, tuple(agents._agent_objects), dict(agents._agents_by_id))
+            for agents in self._agent_lists if agents is not forward_roster[0]
+        ]
+        forward_id_floor = self.population._id_floor
+        undo: List[Tuple[Any, Dict[str, Any]]] = []
         forward_step_data = self._current_step_data
         try:
             recorded = copy.deepcopy(forward_step_data)
@@ -1525,6 +1706,8 @@ class Model(BaseModel):
             else:
                 self._set_frame(pre.clone())
                 self._pending_writes = {}
+                self._pending_removals = {}
+                self._replay_undo = undo
                 self._refresh_agent_cache(pre)
                 self._activation_override_order = swapped
                 self._begin_step_data()
@@ -1571,12 +1754,27 @@ class Model(BaseModel):
             elif not post_globals_ok:
                 witness = None
                 reason = "the forward global random states could not be restored"
-            root, objects, bindings, agent_type = forward_roster
+            root, objects, bindings, agent_type, removed = forward_roster
             self.agents = root
             root._agent_objects[:] = objects
             root._agents_by_id.clear()
             root._agents_by_id.update(bindings)
             root.agent_type = agent_type
+            # Agents that the swapped run removed are agents of the model again.
+            self._replay_undo = None
+            for agent, attrs in reversed(undo):
+                live = raw_dict(agent)
+                live.clear()
+                live.update(attrs)
+            for agents, listed, tracked in forward_lists:
+                current = agents._agent_objects
+                if len(current) != len(listed) or any(map(operator.is_not, current, listed)):
+                    current[:] = listed
+                    agents._agents_by_id.clear()
+                    agents._agents_by_id.update(tracked)
+            del self._removed_ids[removed:]
+            self._pending_removals = {}
+            self.population._id_floor = forward_id_floor
             self._set_frame(original_post.clone())
             self._bump_id_version()
             self._pending_writes = {}
@@ -1901,14 +2099,16 @@ class Model(BaseModel):
         root = self.agents
         if type(root) is not AgentList:
             return None
-        return root, tuple(root._agent_objects), dict(root._agents_by_id), root.agent_type
+        return (root, tuple(root._agent_objects), dict(root._agents_by_id), root.agent_type,
+                len(self._removed_ids))
 
     def _replay_roster_matches(self, snapshot) -> bool:
         if snapshot is None:
             return False
-        root, objects, bindings, agent_type = snapshot
+        root, objects, bindings, agent_type, removed = snapshot
         return (
             self.agents is root
+            and len(self._removed_ids) == removed
             and root.agent_type is agent_type
             and len(root._agent_objects) == len(objects)
             and all(a is b for a, b in zip(root._agent_objects, objects))
@@ -1934,6 +2134,7 @@ class Model(BaseModel):
     _REPLAY_FRAMEWORK_PRIVATE = frozenset({
         "_activation",
         "_activation_override_order",
+        "_agent_lists",
         "_agent_vars",
         "_ambr_handed_out_frame_id",
         "_ambr_read_cache",
@@ -1956,6 +2157,7 @@ class Model(BaseModel):
         "_last_progress_time",
         "_memories",
         "_model_data",
+        "_pending_removals",
         "_pending_writes",
         "_pre_step_globals",
         "_pre_step_rng",
@@ -1963,6 +2165,8 @@ class Model(BaseModel):
         "_pre_step_state",
         "_pre_step_world",
         "_pre_step_world_reason",
+        "_removed_ids",
+        "_replay_undo",
         "_setup_done",
         "_show_progress",
         "_start_time",
@@ -2662,6 +2866,8 @@ class Model(BaseModel):
         attributes, and slots, so a restore puts them back and a comparison
         sees them.
         """
+        from .sequences import _SubView as view_types
+
         nodes: Dict[int, Any] = {}
         anchors = self._replay_anchors()
         # Locals, not attribute lookups: this runs for every private value of
@@ -2938,8 +3144,15 @@ class Model(BaseModel):
                     else:
                         note(value, "attributes")
                         nodes[oid] = ("object", value, ((), True))
+                        # A view of agents names its agent class, which is
+                        # kept by identity, as the agents are.
+                        typed = ("dict", "agent_type") if isinstance(value, view_types) else None
                         nodes[oid] = ("object", value, (
-                            tuple((key, capture_child(item)) for key, item in items), True
+                            tuple(
+                                (key, ("anchor", item) if key == typed and isinstance(item, type)
+                                 else capture_child(item))
+                                for key, item in items
+                            ), True
                         ))
             return ("node", oid)
 
@@ -4212,6 +4425,13 @@ class Model(BaseModel):
     # --- Agent Management Delegates ---
     def add_agent(self, agent: Agent):
         """Add a single agent. Prefer :meth:`add_agents` for bulk creation."""
+        attrs = raw_dict(agent)
+        if REMOVED in attrs:
+            # An agent removed earlier is an agent of the model again.
+            attrs["id"] = attrs.pop(REMOVED)
+            note_id_change()
+        if self._pending_removals:
+            self._flush_pending_writes()
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             sync_all_device_columns(self, dirty_only=True)
@@ -4250,6 +4470,17 @@ class Model(BaseModel):
         must have length ``n``. Pass ``agent_class=`` to also spin up Python
         instances so ``AgentList.call`` and per-agent iteration work.
 
+        Returns a view of the ``n`` new agents, of the type that
+        ``self.agents.where(...)`` returns: its columns can be read and
+        written, and with ``agent_class`` it can be iterated and its agents'
+        methods called::
+
+            wolves = self.add_agents(5, agent_class=Wolf)
+            wolves.energy = 10
+
+        The view lists the agents made by this call; ``self.agents`` lists
+        every agent of the model.
+
         A NumPy array or Polars Series keeps its type. An existing column
         keeps its type when the new values convert to it exactly, and
         otherwise takes the first type that holds the old and the new values
@@ -4280,11 +4511,7 @@ class Model(BaseModel):
             sync_all_device_columns(self, dirty_only=True)
         sync_device_memories(self)
 
-        start_id = (
-            self.population.data['id'].max() + 1
-            if not self.population.data.is_empty() and 'id' in self.population.data.columns
-            else 0
-        )
+        start_id = self.population._next_id()
 
         # If an agent_class is given, create Python instances first so
         # setup() can write extra columns via record(), then merge those
@@ -4378,16 +4605,31 @@ class Model(BaseModel):
             # Read every column the new agents have through the agent table.
             ensure_columns(agent_class, self.population.data.columns)
             refresh_tracked_device_columns(self)
-            return self.agents
+            return self._created(listed, start_id, n, agent_class)
 
         self.population.batch_add_agents(n, step=self.t, **columns)
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
+        return self._created(into, start_id, n, agent_class)
 
-        if not isinstance(self.agents, AgentList):
-            return self.agents  # type: ignore[return-value]
-        return self.agents
+    def _created(self, agents: Any, start_id: int, n: int, agent_class: Optional[Type]) -> Any:
+        """A view of the ``n`` agents with ids from ``start_id`` on, in the list ``agents``.
+
+        ``agents`` is None for ``self.agents``. A model whose ``agents`` is
+        not an :class:`~ambr.AgentList` gets that object back.
+        """
+        from .sequences import AgentList, FilteredAgentList
+
+        if agents is None:
+            agents = self.agents
+        if not isinstance(agents, AgentList):
+            return agents
+        ids = pl.int_range(start_id, start_id + n, dtype=pl.Int64, eager=True).alias("id")
+        view = FilteredAgentList(self, ids, parent=agents)
+        if agent_class is not None:
+            object.__setattr__(view, "agent_type", agent_class)
+        return view
 
     def get_agent_data(self, agent_id: Any) -> pl.DataFrame:
         """Return a 1-row DataFrame with the current state of ``agent_id``.

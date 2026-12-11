@@ -1192,6 +1192,11 @@ def try_batch(agents, method_name: str) -> int:
     When the sweep stays in the Python loop, record why in the model's
     ``results.info["auto_batch"]["fallbacks"]``.
     """
+    model = getattr(agents, "__dict__", {}).get("model")
+    if getattr(model, "__dict__", {}).get("_pending_removals"):
+        # The rows of removed agents leave the table before it is compared
+        # with the list (Agent.remove).
+        model._flush_pending_writes()
     count, reason = _batch(agents, method_name)
     if reason is not None:
         note_unbatched(agents, method_name, reason)
@@ -1200,8 +1205,13 @@ def try_batch(agents, method_name: str) -> int:
 
 def _batch(agents, method_name):
     """Return the number of calls replaced, or 0 and the reason for the Python loop."""
-    from .sequences import AgentList, _SubView
+    from .sequences import AgentList, FilteredAgentList, _SubView
 
+    if type(agents) is FilteredAgentList and agents._whole_list():
+        # A view of every agent of its list, in the list's order, such as the
+        # one ``add_agents`` returns for a model's first agents: the call is
+        # the same as the call on the list.
+        agents = agents._parent
     if type(agents) is not AgentList:
         if isinstance(agents, _SubView):
             return 0, _SELECTION

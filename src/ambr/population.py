@@ -56,6 +56,11 @@ class Population:
         # queue, until the next flush (see ambr.base).
         self._sweep_rewrites: List[Any] = []
 
+        # One more than the highest id of an agent removed from the table
+        # (``Agent.remove``): new agents get ids from here on, so that no id
+        # names two agents.
+        self._id_floor = 0
+
     def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
         """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
 
@@ -95,6 +100,15 @@ class Population:
     @property
     def size(self) -> int:
         return len(self._data)
+
+    def _next_id(self) -> int:
+        """The id of the next new agent: above every id in the table and every removed agent's id."""
+        data = self._data
+        floor = self.__dict__.get("_id_floor", 0)
+        if data.is_empty() or "id" not in data.columns:
+            return floor
+        highest = data["id"].max()
+        return floor if highest is None else max(highest + 1, floor)
 
     def _align_and_concat(self, new_df: pl.DataFrame) -> pl.DataFrame:
         """``self._data`` with the rows of ``new_df`` appended, without changing either.
@@ -185,7 +199,7 @@ class Population:
 
     def batch_add_agents(self, count: int, step: int = 0, **attributes):
         """Adds multiple agents efficiently."""
-        start_id = self._data['id'].max() + 1 if not self._data.is_empty() else 0
+        start_id = self._next_id()
         ids = range(start_id, start_id + count)
 
         new_data = {
