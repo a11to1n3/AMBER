@@ -2,6 +2,7 @@ import operator
 from typing import Type, Dict, Any, List, Optional
 import numpy as np
 import polars as pl
+from .base import declared_default
 from .model import Model
 from ._deprecation import warn_deprecated
 
@@ -202,9 +203,10 @@ class Experiment:
 
     **Repeated runs.** ``iterations=k`` runs every parameter combination
     ``k`` times, and the ``model`` and ``agents`` frames number the runs in
-    the ``iteration`` column. When the combination holds a ``seed``, the
-    ``k`` runs differ from each other and are the same every time the
-    experiment runs:
+    the ``iteration`` column. When the combination holds a ``seed``, or
+    gives none and the model class declares a default ``seed`` in
+    ``params``, the ``k`` runs differ from each other and are the same every
+    time the experiment runs:
 
     * iteration 0 runs with the given seed, so it equals a single run of the
       model with that seed;
@@ -217,8 +219,8 @@ class Experiment:
     holds the given seed. A single model run with a ``run_seed`` as its
     ``seed`` repeats that run.
 
-    A combination without a ``seed`` (or with ``seed=None``) runs every
-    iteration from fresh entropy: the runs differ, and no run can be
+    A combination without a ``seed`` of a class that declares none, or with
+    ``seed=None``, runs every iteration from fresh entropy: the runs differ, and no run can be
     repeated. With ``iterations=1`` the run uses the given seed, and the
     frames have no ``iteration`` or ``run_seed`` column.
     """
@@ -273,10 +275,18 @@ class Experiment:
         self.record = record
 
     def _run_seeds(self, params: Dict[str, Any]) -> Optional[List[int]]:
-        """Seeds of the iterations of one combination, or None if none are derived."""
-        if self.iterations <= 1 or params.get('seed') is None:
+        """Seeds of the iterations of one combination, or None if none are derived.
+
+        The seed of iteration 0 is the combination's seed or, when it gives
+        none, the default seed that the model class declares in ``params``.
+        """
+        if 'seed' in params:
+            seed = params['seed']
+        else:
+            seed = declared_default(self.model_type, 'seed')
+        if self.iterations <= 1 or seed is None:
             return None
-        return iteration_seeds(params['seed'], self.iterations)
+        return iteration_seeds(seed, self.iterations)
 
     def run(self) -> Dict[str, Any]:
         """Run the experiment.

@@ -237,8 +237,9 @@
   are equal. Before, these runs were unseeded while `model.p` and
   `results.info` reported the declared seed, and only GPU device draws used
   it. `compare_modes` also uses the declared seed when its parameters give
-  none. A class with no declared seed, or a given `"seed": None`, still runs
-  unseeded.
+  none, and `Experiment(..., iterations=k)` and `objective_function` derive
+  the seeds of repeated runs from it as from a given seed. A class with no
+  declared seed, or a given `"seed": None`, still runs unseeded.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

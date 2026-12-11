@@ -86,3 +86,26 @@ def test_a_declared_default_is_coerced_like_a_given_seed():
 def test_compare_modes_runs_with_the_declared_default():
     report = am.compare_modes(Seeded, {"n": 4, "show_progress": False}, steps=2)
     assert report.seed == 0
+
+
+def test_repeated_runs_of_an_experiment_start_from_the_declared_default():
+    sample = am.Sample({"n": 4}, n=1)
+    first = am.Experiment(Seeded, sample, iterations=3).run()
+    second = am.Experiment(Seeded, sample, iterations=3).run()
+    seeds = am.iteration_seeds(0, 3)
+    assert first["info"]["run_seeds"] == [seeds]
+    frame = first["model"]
+    runs = [frame.filter(frame["iteration"] == i).select("random", "rng", "nprandom", "keyed")
+            .to_dicts() for i in range(3)]
+    assert runs[0] == draws(Seeded, n=4)[2]
+    assert runs[1] == draws(Seeded, n=4, seed=seeds[1])[2]
+    assert runs[0] != runs[1] != runs[2] != runs[0]
+    assert frame["run_seed"].unique(maintain_order=True).to_list() == seeds
+    assert second["model"].equals(frame)
+
+
+def test_an_averaged_objective_runs_from_the_declared_default():
+    seeds = am.iteration_seeds(0, 3)
+    expected = sum(draws(Seeded, n=4, seed=seed)[2][-1]["random"] for seed in seeds) / 3
+    value = am.objective_function(Seeded, {"n": 4}, "random", iterations=3)
+    assert value == pytest.approx(expected, rel=0, abs=1e-15)

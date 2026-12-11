@@ -11,6 +11,7 @@ import numpy as np
 import itertools
 import traceback as _traceback_mod
 from .model import Model
+from .base import declared_default
 from .experiment import iteration_seeds
 
 # SMAC is an optional dependency. Probe a real import path (not just the
@@ -545,11 +546,12 @@ def objective_function(model_class: Type[Model], parameters: Dict[str, Any],
         parameters: Parameters to pass to model
         metric: Name of metric to optimize (must be present, non-empty, finite)
         iterations: Number of runs to average over (must be ``>= 1``). When
-            ``parameters`` holds a ``seed``, run 0 uses it and run ``i >= 1``
-            uses ``iteration_seeds(seed, iterations)[i]``
+            ``parameters`` holds a ``seed``, or holds none and the model
+            class declares a default ``seed`` in ``params``, run 0 uses it
+            and run ``i >= 1`` uses ``iteration_seeds(seed, iterations)[i]``
             (:func:`~ambr.iteration_seeds`), as :class:`~ambr.Experiment`
             does, so the average is over different runs and is the same on
-            every call. Without a ``seed`` every run draws fresh entropy.
+            every call. Without either every run draws fresh entropy.
         minimize: Whether to minimize (True) or maximize (False). Sorting of
             search results uses this flag; the returned value is always the
             raw metric average (not negated).
@@ -566,7 +568,10 @@ def objective_function(model_class: Type[Model], parameters: Dict[str, Any],
         raise ValueError(f"iterations must be >= 1, got {iterations!r}")
 
     total = 0.0
-    seed = parameters.get('seed')
+    if 'seed' in parameters:
+        seed = parameters['seed']
+    else:
+        seed = declared_default(model_class, 'seed')
     run_seeds = (
         iteration_seeds(seed, iterations)
         if seed is not None and iterations > 1
