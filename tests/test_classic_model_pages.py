@@ -130,9 +130,9 @@ def test_the_life_page_states_what_its_runs_give():
         "are alive at the start (seeds 0 to 99)."
     ) in words
     assert (
-        f'With ``"density": 0.9`` no cell is alive after '
+        f'With ``"density": 0.9`` no cell is left in '
         f"{alive_after_100_steps(0.9).count(0)} of the 100 runs, and with "
-        f'``"density": 0.05`` at most {max(alive_after_100_steps(0.05))} are alive.'
+        f'``"density": 0.05`` at most {max(alive_after_100_steps(0.05))} are.'
     ) in words
 
 

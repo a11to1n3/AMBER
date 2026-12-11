@@ -86,8 +86,8 @@ four cells.
 
 **Change the density.** On the default grid, 205 to 539 cells are alive
 after 100 steps when 30% are alive at the start (seeds 0 to 99). With
-``"density": 0.9`` no cell is alive after 98 of the 100 runs, and with
-``"density": 0.05`` at most 136 are alive.
+``"density": 0.9`` no cell is left in 98 of the 100 runs, and with
+``"density": 0.05`` at most 136 are.
 
 **Change the rule.** In the variant called HighLife a dead cell with six live
 neighbours becomes alive as well. Replace the last line of
