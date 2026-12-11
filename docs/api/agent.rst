@@ -154,8 +154,8 @@ that no list of the model holds. ``model.add_agent(agent)`` gives a removed
 agent a row again.
 
 ``model.agents.remove(agent)`` does the same as ``agent.remove()``.
-``remove(agent)`` on any other list, and ``pop()``, ``clear()`` and ``del``
-on every list, only shorten that list. A ``for agent in model.agents:`` loop
+``remove(agent)`` on any other list, and ``pop()`` and ``clear()`` on every
+list, only shorten that list. A ``for agent in model.agents:`` loop
 that removes agents runs over ``list(model.agents)``, as with a Python list.
 
 Method calls that AMBER batches stay batched after a removal. With

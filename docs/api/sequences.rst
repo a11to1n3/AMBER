@@ -201,7 +201,7 @@ the id of an agent was assigned.
 ``agent.remove()`` does (:meth:`ambr.Agent.remove`): the agent leaves every
 list of the model and the agent table. On a list that is not
 ``model.agents``, ``remove(agent)`` shortens that list only, and so do
-``pop()``, ``clear()`` and ``del`` on every list.
+``pop()`` and ``clear()`` on every list. Agent lists do not take ``del``.
 
 While a method call on a list's agents runs, such as ``agents.step()``, an
 agent taken out of the list before its turn is not called and no other agent

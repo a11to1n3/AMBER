@@ -18,8 +18,8 @@
   took the agent out of the list only: the agent's row stayed in the agent
   table, `results.agents` listed it with the values it had, a grid kept its
   cell occupied, and later method calls were no longer batched. `remove` on
-  a list that is not `model.agents`, and `pop`, `clear` and `del` on every
-  list, shorten the list only, as before.
+  a list that is not `model.agents`, and `pop` and `clear` on every list,
+  shorten the list only, as before.
 - While a method call on a list's agents runs, an agent taken out of the
   list before its turn is not called and no other agent loses its turn, and
   an agent put into the list is called after the others in the same call,
