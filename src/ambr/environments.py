@@ -986,6 +986,15 @@ class GridEnvironment(Environment):
             or not _queues_plainly(model, state)
         ):
             return None
+        noted = population._waiting_writes
+        known = noted[1] if noted is not None and noted[0] is pending else ()
+        for name in pending:
+            if name not in known and name != _GRID_POSITION and name not in population._data.columns:
+                # The table takes a new column now, as with a call that reads
+                # the table: agents without a value of it read as None.
+                model._flush_pending_writes()
+                pending = state["_pending_writes"]
+                break
         try:
             dimensions = tuple(self.dimensions)
             occupancy = _INDEXES.get(self)
