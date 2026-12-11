@@ -54,7 +54,7 @@ def test_empty_cells_in_radius_and_neighbors_radius_alias():
 
 
 def test_schelling_vectorized_example_smoke():
-    """Canonical grid Schelling example (docs/environments_schelling.rst)."""
+    """The Schelling example of docs/environments_schelling.rst runs."""
     import importlib.util
     from pathlib import Path
 
@@ -76,7 +76,7 @@ def test_schelling_vectorized_example_smoke():
     ).run()
     assert res["info"]["steps"] == 4
     assert "happy_frac" in res.model.columns
-    assert "grid_position" in res.agents.columns
+    assert {"x", "y", "group", "happy"} <= set(res.agents.columns)
 
 
 def test_segregation_model_smoke_runs():

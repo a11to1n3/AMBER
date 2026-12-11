@@ -13,6 +13,7 @@ NVIDIA GPU.**
 [Documentation](https://ambr.readthedocs.io/) ·
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
 [Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
+[Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)

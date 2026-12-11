@@ -40,6 +40,48 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Tests check that the script's list of pictures, the picture files and the
   page agree, that the page lists every file in ``examples/``, and that the
   script draws every picture.
+* The example models that the gallery shows are rewritten so that their
+  agents are rows of the agent table and their positions are plain columns.
+
+  * ``examples/schelling_vectorized.py`` runs a step of Schelling's model as
+    column operations, with no code that runs once per household.
+    ``examples/segregation_model.py`` is the same model with a method per
+    household. Before, both looked up positions and neighbours with calls
+    that read the whole agent table for every household.
+  * ``examples/virus_spread_simulation.py`` keeps its people in the agent
+    table (``x``, ``y``, ``status``, ``infection_time``) and runs a step as
+    column operations. Before, the people were Python objects in a dictionary
+    and the table was rebuilt from them at every step. A person infected at a
+    step now starts to infect others at the next step.
+  * ``examples/flocking_tensor.py``: a boid is steered by the boids within
+    ``radius`` of it, and its speed stays between ``vmin`` and ``vmax``.
+    Before, every boid steered toward the centre and the mean velocity of all
+    boids, and the boids collapsed into one cluster.
+  * The notebooks for the forest fire, flocking and button network models
+    install AMBER in their first code cell, and the gallery links to them on
+    Colab.
+
+* ``docs/environments_schelling.rst`` explains the two Schelling examples and
+  states that the occupancy helpers of ``GridEnvironment`` read the whole
+  ``grid_position`` column on each call.
+* ``docs/from_mesa.rst`` ("Coming from Mesa") is a page for readers who know
+  Mesa 3. It shows the wealth exchange of Mesa's tutorial in Mesa and in
+  AMBER, where the agent's ``step()`` is the same text and both programs
+  print the same result for the same seed. It lists the AMBER call for each
+  Mesa call, describes what works differently (the step counter, one list
+  for all agent classes, removed agents, random order, parameter sweeps),
+  reports timings of both frameworks, and lists what each framework has that
+  the other lacks. The README, the quickstart and the docs index link to it.
+  Tests run the page's code, evaluate every call in its table and compare its
+  timings with the benchmark records.
+* ``benchmarks/run_schelling_examples.py`` times a step of the Schelling
+  example that ships with Mesa 3 and of AMBER's two Schelling examples. On an
+  Apple M2 Pro with Mesa 3.5.4, a step with 8,000 households takes 12 ms in
+  Mesa's example, 0.68 ms in ``examples/schelling_vectorized.py`` and 46 ms in
+  ``examples/segregation_model.py``. With 80 households Mesa's example is the
+  fastest of the three. Results: ``benchmarks/results/schelling_examples.json``.
+* ``docs/from_agentpy.rst`` no longer says that Mesa has schedulers, which
+  Mesa 3 does not have.
 * Python 3.14 is supported: the CI test matrix and the release wheel tests
   run on it on Linux, macOS and Windows. Coverage runs of the test suite
   measure with the trace function on every Python version

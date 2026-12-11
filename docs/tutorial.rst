@@ -88,8 +88,8 @@ Now let's enhance our model with a grid environment where agents can only intera
            # Same donor-pays-$1 idiom as Part 1 — the grid only affects
            # *who* the recipients are, not the vectorized shape of the
            # update. Here we keep the transfer global for simplicity; see
-           # ``examples/segregation_model.py`` for a neighbourhood-scoped
-           # variant built on ``GridEnvironment.get_neighbors``.
+           # ``examples/schelling_vectorized.py`` for a model whose rule
+           # depends on the neighbours on the grid.
            donors = self.agents.where(self.agents.wealth > 0)
            donors.wealth -= 1
            ids = self.agents.ids.to_numpy()
