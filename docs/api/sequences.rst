@@ -206,7 +206,8 @@ list of the model and the agent table. On a list that is not
 While a method call on a list's agents runs, such as ``agents.step()``, an
 agent taken out of the list before its turn is not called and no other agent
 loses its turn; an agent put into the list, for example by
-``model.add_agents``, is called after the others in the same call.
+``model.add_agents``, is called after the others in the same call, unless the
+call reached it before it was taken out of the list.
 ``model.activate_agents(...)`` and ``model.stage_agents(...)`` call the
 agents that the model has when they start, without those removed before
 their turn.

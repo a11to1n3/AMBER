@@ -597,6 +597,76 @@ def test_an_agent_born_after_a_removal_joins_the_running_call():
     assert [a.id for a in model.agents] == [0, 2, 3, 5]
 
 
+def _to_back(agent):
+    agent.model.queue.remove(agent)
+    agent.model.queue.append(agent)
+
+
+def _to_front(agent):
+    agent.model.queue.remove(agent)
+    agent.model.queue.insert(0, agent)
+
+
+def _out_and_back(agent):
+    agent.remove()
+    agent.model.add_agent(agent)
+
+
+def _last_to_back_then_self(agent):
+    if agent.id == 0:
+        _to_back(agent.model.queue.by_id(2))
+    _to_back(agent)
+
+
+@pytest.mark.parametrize(
+    "move, calls, order",
+    [
+        (_to_back, [0, 1, 2, 3], [0, 1, 2, 3]),
+        (_to_front, [0, 1, 2, 3], [3, 2, 1, 0]),
+        (_out_and_back, [0, 1, 2, 3], [0, 1, 2, 3]),
+        # Agent 2 moves behind agent 3 before its turn.
+        (_last_to_back_then_self, [0, 1, 3, 2], [0, 1, 3, 2]),
+    ],
+    ids=["back", "front", "removed and added", "another agent first"],
+)
+def test_an_agent_put_back_during_a_method_call_is_called_once(move, calls, order):
+    class Customer(am.Agent):
+        def setup(self):
+            self.served = 0
+
+        def serve(self):
+            self.served += 1
+            assert self.served < 3, "the call reaches the agent again and again"
+            CALLED.append((0, self.id))
+            move(self)
+
+    CALLED.clear()
+    model = am.Model(_params())
+    model.add_agents(4, agent_class=Customer)
+    model.queue = model.agents if move is _out_and_back else am.AgentList(model, list(model.agents))
+    model.queue.serve()
+    assert _steps(0) == calls
+    assert [a.id for a in model.queue] == order
+    CALLED.clear()
+    model.queue.call("serve")
+    assert len(_steps(0)) == 4
+
+
+@pytest.mark.parametrize("name", ["calls", "index", "turns", "skip"])
+def test_a_removed_agent_is_passed_over_for_a_method_of_any_name(name):
+    def method(self):
+        CALLED.append((0, self.id))
+        if self.id == 0:
+            self.model.agents.by_id(2).remove()
+
+    caller = type("Caller", (am.Agent,), {"setup": lambda self: None, name: method})
+    CALLED.clear()
+    model = am.Model(_params())
+    model.add_agents(4, agent_class=caller)
+    getattr(model.agents.where(model.agents.id >= 0), name)()
+    assert _steps(0) == [0, 1, 3]
+
+
 def test_an_agent_is_found_among_agents_that_compare_equal():
     class Twin(am.Agent):
         def setup(self):

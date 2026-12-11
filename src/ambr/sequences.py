@@ -727,13 +727,14 @@ class _BaseView:
         # the list during the sweep is replaced there by a stand-in: it is
         # not called if its turn had not come, and no other agent loses its
         # turn. An agent appended to the list during a sweep of the list
-        # itself is called after the others.
+        # itself is called after the others, unless its turn came before it
+        # was taken out of the list.
         root = self._root()
         calls = Calls(
             list(ordered), getattr(root, "__dict__", {}).get("_agent_objects"),
             grows=self is root and not monitor._in_replay,
         )
-        ordered = calls.agents
+        ordered = calls.start()
         running_calls.append(calls)
         results = []
         try:

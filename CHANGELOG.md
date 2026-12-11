@@ -22,7 +22,9 @@
   list, shorten the list only, as before.
 - While a method call on a list's agents runs, an agent taken out of the
   list before its turn is not called and no other agent loses its turn, and
-  an agent put into the list is called after the others in the same call.
+  an agent put into the list is called after the others in the same call,
+  unless the call reached it before it was taken out of the list: an agent
+  that moves itself to the end of the list is called once.
   Before, taking an agent out of `model.agents` during `agents.step()` made
   the next agent lose its turn. `sort` and `reverse` on the list during the
   call set the order of the next call.
