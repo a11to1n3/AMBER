@@ -21,6 +21,9 @@ NOTEBOOKS = (
     EXAMPLES / "forest_fire_simulation.ipynb",
     EXAMPLES / "gpu_quickstart.ipynb",
 )
+# tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
+# smaller than the 10,000,000 agents it times.
+EXECUTED = tuple(path for path in NOTEBOOKS if path.name != "gpu_quickstart.ipynb")
 _CONCAT_MARKERS = (
     "pl.concat([self.agents_df",
     "self.agents_df = pl.concat",
@@ -51,7 +54,7 @@ def test_example_notebooks_exist_and_avoid_agents_df_concat(path: Path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", EXECUTED, ids=lambda p: p.name)
 def test_example_notebooks_execute(path: Path):
     if os.environ.get("AMBER_EXECUTE_NOTEBOOKS") != "1":
         pytest.skip("Set AMBER_EXECUTE_NOTEBOOKS=1 to execute example notebooks")
