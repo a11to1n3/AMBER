@@ -1,6 +1,6 @@
 # ambr viewer player
 
-Source of the browser player that `ambr.view` embeds in its HTML. The
+Source of the browser player that `ambr.animate` embeds in its HTML. The
 package ships the built bundle `src/ambr/_viewer/player.js`; rebuild it
 after changing `main.js`:
 

@@ -225,7 +225,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   raise ``TypeError``, and CuPy 14.1 accepts them. Colab's GPU runtime had
   CuPy 14.0.1 on 8 December 2026, so the notebook keeps its coins in a
   Float64 column.
-* ``am.view(model, steps=...)`` runs a model and records its agents after
+* ``am.animate(model, steps=...)`` runs a model and records its agents after
   setup and after every step for a browser player drawn with three.js. In
   Jupyter the returned ``Recording`` shows as the player (play, pause, single
   steps, frame slider, zoom and pan, 3D rotation, and the agent under the
@@ -236,7 +236,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   any step. Missing color values are drawn in gray. ``edges=`` draws a network
   as it is at every frame, with agents at their nodes, ``cells=`` draws a 2D
   layer under the agents, over the model's grid or space, and a chart follows
-  the model reporters. ``view`` takes a model that has not run yet and needs no
+  the model reporters. ``animate`` takes a model that has not run yet and needs no
   extra Python packages. See :doc:`viewer`.
 * A model class that declares a default ``seed`` in ``params``, such as
   ``"seed": (int, 0)``, is seeded with it when the caller gives no seed:

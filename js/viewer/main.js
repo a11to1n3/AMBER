@@ -1,4 +1,4 @@
-// Browser player for recordings made by ``ambr.view``.
+// Browser player for recordings made by ``ambr.animate``.
 //
 // ``mount(element, data)`` renders one recording: agents as points (circles,
 // squares or shaded spheres), an optional cell layer, optional network edges,

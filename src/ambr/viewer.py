@@ -1,6 +1,6 @@
 """Interactive viewer for model runs, drawn with three.js in the browser.
 
-:func:`view` runs a model, records the agents after setup and after every
+:func:`animate` runs a model, records the agents after setup and after every
 step, and returns a :class:`Recording`. In Jupyter (JupyterLab, Notebook,
 VS Code, Colab) a recording displays as a player with play, pause, step and
 a frame slider. :meth:`Recording.save` writes the same player as one HTML
@@ -14,7 +14,7 @@ a chart under the scene follows the model reporters over time.
 
 Example::
 
-    rec = am.view(ForestFire(params), steps=60, color="condition",
+    rec = am.animate(ForestFire(params), steps=60, color="condition",
                   palette={0: "forestgreen", 1: "orange", 2: "dimgray"})
     rec                      # shows the player in a notebook
     rec.save("forest.html")  # one self-contained file
@@ -43,7 +43,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-__all__ = ["view", "Recording"]
+__all__ = ["animate", "Recording"]
 
 #: Okabe–Ito colors (distinguishable with common color-vision deficiencies),
 #: followed by four further qualitative colors.
@@ -193,7 +193,7 @@ class Recording:
 ColorSpec = Union[None, str, Callable[[Any], Sequence[Any]]]
 
 
-def view(
+def animate(
     model: Any,
     steps: Optional[int] = None,
     *,
@@ -230,7 +230,7 @@ def view(
     The model runs through :meth:`~ambr.Model.run` with ``steps`` and
     ``run_kwargs`` (``mode=``, ``device=``, ``auto_batch=``, ``contract=``).
     One frame is recorded after setup and one after every ``every``-th step,
-    plus the last step. ``view`` runs the model itself, so it takes a model
+    plus the last step. ``animate`` runs the model itself, so it takes a model
     that has not run yet; one that has run part of the way goes on from there.
 
     Args:
@@ -306,7 +306,7 @@ def view(
     if model.t > 0 and model.t >= recorder.target:
         raise RuntimeError(
             f"this model has already run to t={model.t}, so a run to t={recorder.target} takes no "
-            "step. view() runs the model itself: give it a new model.")
+            "step. animate() runs the model itself: give it a new model.")
     _refuse_private_gpu_loop(model, run_kwargs)
     model._step_observers.append(recorder)
     try:
@@ -400,7 +400,7 @@ class _Recorder:
         t = int(model.t)
         if self.frames and t % self.every and t < self.target:
             return
-        # Models usually create their environments in setup(), after view() starts.
+        # Models usually create their environments in setup(), after animate() starts.
         self.envs = _environments(model)
         frame = model.agents_df
         ids = frame["id"].to_numpy() if "id" in frame.columns else np.arange(frame.height)
@@ -431,14 +431,14 @@ class _Recorder:
             pos = np.column_stack([np.asarray(frame[c].to_numpy(), dtype=float) for c in names])
             return pos, np.isfinite(pos).all(axis=1)
         if self.z:
-            raise KeyError(f"view(z={self.z!r}) needs columns {names}; available: {cols}")
+            raise KeyError(f"animate(z={self.z!r}) needs columns {names}; available: {cols}")
         if "grid" in self.envs and "grid_position" in cols:
             shape = self.envs["grid"].dimensions
             if len(shape) != 2:
                 raise ValueError(
-                    f"view() places agents on 2D grids only, and this GridEnvironment has "
+                    f"animate() places agents on 2D grids only, and this GridEnvironment has "
                     f"{len(shape)} dimensions {tuple(shape)}. Give the agents x and y columns "
-                    "(and z, with view(z='z')) to draw them.")
+                    "(and z, with animate(z='z')) to draw them.")
             self.source = "grid"
             return _tuple_positions(frame["grid_position"].to_list(), 2)
         if "space" in self.envs and "space_position" in cols:
@@ -485,7 +485,7 @@ class _Recorder:
         if spec is True:
             env = self.envs.get("network")
             if env is None:
-                raise ValueError("view(edges=True) needs a NetworkEnvironment on the model")
+                raise ValueError("animate(edges=True) needs a NetworkEnvironment on the model")
             source: Any = env.graph
         elif callable(spec) and not isinstance(spec, nx.Graph):
             source = spec(model)

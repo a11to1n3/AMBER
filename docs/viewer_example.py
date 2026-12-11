@@ -35,7 +35,7 @@ class ForestFire(am.Model):
         self.record_model("burned", int((condition == BURNED).sum()))
 
 
-recording = am.view(
+recording = am.animate(
     ForestFire({"seed": 1}),
     steps=80,
     color="condition",

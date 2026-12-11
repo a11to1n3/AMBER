@@ -1,4 +1,4 @@
-"""Tests for ambr.view: recording, encoding and the HTML player."""
+"""Tests for ambr.animate: recording, encoding and the HTML player."""
 
 import base64
 import html
@@ -18,7 +18,7 @@ import pytest
 
 import ambr as am
 from ambr.environments import Position
-from ambr.viewer import Recording, view
+from ambr.viewer import Recording, animate
 
 DTYPES = {"u8": np.uint8, "u16": np.uint16, "u32": np.uint32, "i32": np.int32, "f32": np.float32}
 
@@ -105,7 +105,7 @@ class OnNetwork(am.Model):
 
 
 def test_frames_cover_setup_and_every_step():
-    rec = view(Walkers({"seed": 1}), steps=3)
+    rec = animate(Walkers({"seed": 1}), steps=3)
     doc = rec.document
     assert isinstance(rec, Recording)
     assert [f["t"] for f in doc["frames"]] == [0, 1, 2, 3]
@@ -120,10 +120,10 @@ def test_frames_cover_setup_and_every_step():
 
 
 def test_every_keeps_the_last_step():
-    rec = view(Walkers({"seed": 1}), steps=5, every=2)
+    rec = animate(Walkers({"seed": 1}), steps=5, every=2)
     assert [f["t"] for f in rec.document["frames"]] == [0, 2, 4, 5]
     with pytest.raises(ValueError, match="every"):
-        view(Walkers({"seed": 1}), steps=1, every=0)
+        animate(Walkers({"seed": 1}), steps=1, every=0)
 
 
 def test_a_model_that_has_run_is_not_viewed():
@@ -131,42 +131,42 @@ def test_a_model_that_has_run_is_not_viewed():
     model.run(steps=5)
     for steps in (5, 3):
         with pytest.raises(RuntimeError, match="already run to t=5"):
-            view(model, steps=steps)
+            animate(model, steps=steps)
     assert model._step_observers == []
     # A model that has run part of the way goes on, from the state it is in.
-    assert [f["t"] for f in view(model, steps=9, every=4).document["frames"]] == [5, 8, 9]
+    assert [f["t"] for f in animate(model, steps=9, every=4).document["frames"]] == [5, 8, 9]
 
 
 def test_unchanged_arrays_are_stored_once():
-    doc = view(Walkers({"seed": 1}), steps=3, color="kind").document
+    doc = animate(Walkers({"seed": 1}), steps=3, color="kind").document
     assert len({f["col"] for f in doc["frames"]}) == 1
     assert len({f["pos"] for f in doc["frames"]}) == 4
     assert len({f["ids"] for f in doc["frames"]}) == 1
 
 
 def test_small_integer_columns_are_categorical():
-    doc = view(Walkers({"seed": 1}), steps=1, color="kind").document
+    doc = animate(Walkers({"seed": 1}), steps=1, color="kind").document
     assert doc["color"]["kind"] == "categorical"
     assert doc["color"]["labels"] == ["0", "1", "2"]
     assert decode(doc, doc["frames"][0]["col"]).tolist() == [0, 1, 2, 0, 1, 2]
 
 
 def test_palette_and_labels_name_categories():
-    doc = view(Walkers({"seed": 1}), steps=1, color="kind",
+    doc = animate(Walkers({"seed": 1}), steps=1, color="kind",
                palette={2: "red", 0: "#00ff00"}, labels={0: "zero"}).document
     spec = doc["color"]
     assert spec["labels"] == ["zero", "1", "2"]
     assert spec["colors"][0] == "#00ff00" and spec["colors"][2] == "red"
     assert spec["colors"][1] not in ("red", "#00ff00")
-    listed = view(Walkers({"seed": 1}), steps=1, color="kind", palette=["red", "tan"]).document
+    listed = animate(Walkers({"seed": 1}), steps=1, color="kind", palette=["red", "tan"]).document
     assert listed["color"]["colors"] == ["red", "tan", "red"]
 
 
 def test_booleans_and_strings_are_categorical():
-    doc = view(Walkers({"seed": 1}), steps=1, color="flag").document
+    doc = animate(Walkers({"seed": 1}), steps=1, color="flag").document
     assert doc["color"]["labels"] == ["False", "True"]
     assert decode(doc, doc["frames"][0]["col"]).tolist() == [1, 0, 1, 0, 1, 0]
-    doc = view(Walkers({"seed": 1}), steps=1,
+    doc = animate(Walkers({"seed": 1}), steps=1,
                color=lambda df: np.where(df["kind"].to_numpy() == 0, "a", "b")).document
     assert doc["color"]["labels"] == ["a", "b"] and doc["color"]["name"] is None
 
@@ -186,7 +186,7 @@ class Valued(am.Model):
 
 def colored(values, **options):
     """The legend, color names and colors per agent of a run colored by ``values``."""
-    rec = view(Valued({"seed": 1, "v": values}), steps=2, color="v", **options)
+    rec = animate(Valued({"seed": 1, "v": values}), steps=2, color="v", **options)
     doc = rec.document
     col = decode(doc, doc["frames"][-1]["col"]).tolist()
     return rec, doc["color"], col
@@ -259,13 +259,13 @@ def test_integers_with_nulls_stay_integers():
             values = [None if i == 7 else i for i in range(30)]
             self.agents_df = self.agents_df.with_columns(v=pl.Series(values))
 
-    doc = view(Many({"seed": 1}), steps=1, color="v").document
+    doc = animate(Many({"seed": 1}), steps=1, color="v").document
     assert doc["color"]["kind"] == "continuous"  # more than 10 values
     assert (doc["color"]["vmin"], doc["color"]["vmax"]) == (0.0, 29.0)
 
 
 def test_missing_cells_are_gray():
-    rec = view(Valued({"seed": 1, "v": [1] * 4}), steps=1,
+    rec = animate(Valued({"seed": 1, "v": [1] * 4}), steps=1,
                cells=lambda m: np.array([[0.0, np.nan], [1.0, 2.0]]))
     cells = rec.document["cells"]["color"]
     assert cells["missing"] == "#BDBDBD" and cells["vmax"] == 2.0
@@ -273,21 +273,21 @@ def test_missing_cells_are_gray():
 
 
 def test_float_columns_use_a_color_map():
-    doc = view(Walkers({"seed": 1}), steps=1, color="w").document
+    doc = animate(Walkers({"seed": 1}), steps=1, color="w").document
     spec = doc["color"]
     assert spec["kind"] == "continuous" and len(spec["lut"]) == 256
     assert (spec["vmin"], spec["vmax"]) == (0.0, 1.0)
     assert decode(doc, doc["frames"][0]["col"]).tolist() == [0, 51, 102, 153, 204, 255]
-    clipped = view(Walkers({"seed": 1}), steps=1, color="kind", cmap="magma", vmin=1,
+    clipped = animate(Walkers({"seed": 1}), steps=1, color="kind", cmap="magma", vmin=1,
                    vmax=2).document
     assert clipped["color"]["kind"] == "continuous"
     assert decode(clipped, clipped["frames"][0]["col"]).tolist() == [0, 0, 255, 0, 0, 255]
     with pytest.raises(ValueError, match="unknown color map"):
-        view(Walkers({"seed": 1}), steps=1, color="w", cmap="jet")
+        animate(Walkers({"seed": 1}), steps=1, color="w", cmap="jet")
 
 
 def test_a_css_color_paints_every_agent():
-    doc = view(Walkers({"seed": 1}), steps=1, color="tomato").document
+    doc = animate(Walkers({"seed": 1}), steps=1, color="tomato").document
     assert doc["color"] == {"kind": "constant", "name": None, "colors": ["tomato"]}
     assert "col" not in doc["frames"][0]
 
@@ -303,24 +303,24 @@ NOT_COLORS = ["welth", "k", "C0", "tab:blue", "transparent", "", "#ff000080", "#
 @pytest.mark.parametrize("color", NOT_COLORS, ids=repr)
 def test_a_color_is_a_column_or_a_color_the_player_draws(color):
     with pytest.raises(ValueError, match="neither an agent column nor a color") as raised:
-        view(Walkers({"seed": 1}), steps=1, color=color)
+        animate(Walkers({"seed": 1}), steps=1, color=color)
     assert "'kind', 'w', 'flag'" in str(raised.value)  # it names the columns
     for option in ({"palette": {0: color}}, {"palette": ["red", color]},
                    {"cells_palette": [color]}, {"background": color}):
         with pytest.raises(ValueError, match="which is not a color"):
-            view(Walkers({"seed": 1}), steps=1, color="kind", **option)
+            animate(Walkers({"seed": 1}), steps=1, color="kind", **option)
 
 
 def test_the_player_draws_the_colors_that_are_accepted():
     n = len(COLORS)
-    rec = view(Walkers({"seed": 1, "n": n}), steps=1, color=lambda df: df["id"].to_numpy(),
+    rec = animate(Walkers({"seed": 1, "n": n}), steps=1, color=lambda df: df["id"].to_numpy(),
                palette=list(COLORS))
     played = play(rec)
     assert played["errors"] == []  # the player warns about a color it does not know
     assert np.reshape(played["states"][0]["colors"], (n, 3)).tolist() == [
         list(c) for c in COLORS.values()]
     for color in COLORS:
-        view(Walkers({"seed": 1}), steps=1, color=color, background=color)
+        animate(Walkers({"seed": 1}), steps=1, color=color, background=color)
 
 
 def test_color_names_are_those_of_the_player():
@@ -332,23 +332,23 @@ def test_color_names_are_those_of_the_player():
 
 
 def test_size_column_scales_points():
-    doc = view(Walkers({"seed": 1}), steps=1, size="w").document
+    doc = animate(Walkers({"seed": 1}), steps=1, size="w").document
     spec = doc["size"]
     assert spec["name"] == "w" and spec["min"] < spec["base"] < spec["max"]
     assert decode(doc, doc["frames"][0]["size"]).tolist() == [0, 51, 102, 153, 204, 255]
-    assert view(Walkers({"seed": 1}), steps=1, size=0.25).document["size"]["base"] == 0.25
+    assert animate(Walkers({"seed": 1}), steps=1, size=0.25).document["size"]["base"] == 0.25
 
 
 def test_integer_coordinates_form_a_lattice():
-    doc = view(Lattice({"seed": 1}), steps=1).document
+    doc = animate(Lattice({"seed": 1}), steps=1).document
     assert doc["grid"] == [8, 4] and doc["shape"] == "square" and doc["offset"] == 0.5
     assert doc["bounds"] == [[0.0, 8.0], [0.0, 4.0]]
-    free = view(Lattice({"seed": 1}), steps=1, grid=False).document
+    free = animate(Lattice({"seed": 1}), steps=1, grid=False).document
     assert free["grid"] is None and free["shape"] == "circle"
 
 
 def test_grid_environment_positions_and_unplaced_agents():
-    rec = view(OnGrid({"seed": 1}), steps=2, color="kind")
+    rec = animate(OnGrid({"seed": 1}), steps=2, color="kind")
     doc = rec.document
     assert doc["grid"] == [5, 4] and doc["shape"] == "square"
     frame = doc["frames"][-1]
@@ -366,18 +366,18 @@ def test_only_two_dimensional_grids_place_agents(size, cell):
             self.env.add_agent_from_id(0, cell)
 
     with pytest.raises(ValueError, match=f"2D grids only.*{len(size)} dimensions"):
-        view(Lattice({"seed": 1}), steps=1)
+        animate(Lattice({"seed": 1}), steps=1)
 
     class Drawn(Lattice):
         def setup(self):
             super().setup()
             self.agents.set(x=[1.0], y=[2.0], z=[3.0])
 
-    assert view(Drawn({"seed": 1}), steps=1, z="z").document["dims"] == 3
+    assert animate(Drawn({"seed": 1}), steps=1, z="z").document["dims"] == 3
 
 
 def test_space_environment_in_three_dimensions():
-    doc = view(InSpace({"seed": 1}), steps=1).document
+    doc = animate(InSpace({"seed": 1}), steps=1).document
     assert doc["dims"] == 3 and doc["shape"] == "sphere"
     assert doc["bounds"] == [[0.0, 10.0], [0.0, 20.0], [-5.0, 5.0]]
     np.testing.assert_allclose(positions(doc, doc["frames"][0]),
@@ -389,10 +389,10 @@ def test_z_column_gives_a_3d_view():
         def setup(self):
             self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], z=[0.0, 2.0])
 
-    doc = view(Cube({"seed": 1}), steps=1, z="z", shape="circle").document
+    doc = animate(Cube({"seed": 1}), steps=1, z="z", shape="circle").document
     assert doc["dims"] == 3 and doc["shape"] == "circle"
     with pytest.raises(KeyError, match="needs columns"):
-        view(Cube({"seed": 1}), steps=1, z="height")
+        animate(Cube({"seed": 1}), steps=1, z="height")
 
 
 class Arrivals(am.Model):
@@ -413,7 +413,7 @@ class Arrivals(am.Model):
     {"cells": lambda m: np.zeros((2, 2))},
 ], ids=lambda o: "-".join(o) or "plain")
 def test_agents_that_appear_after_setup(options):
-    doc = view(Arrivals({"seed": 1}), steps=3, **options).document
+    doc = animate(Arrivals({"seed": 1}), steps=3, **options).document
     assert [f["n"] for f in doc["frames"]] == [0, 0, 2, 4]
     assert [len(decode(doc, f["pos"])) for f in doc["frames"]] == [0, 0, 4, 8]
     np.testing.assert_allclose(positions(doc, doc["frames"][3]),
@@ -441,7 +441,7 @@ def test_agents_placed_after_setup():
             self.env.set_position([self.t], [[float(self.t), 1.0]])
 
     for model in (OnGridLater, InSpaceLater):
-        doc = view(model({"seed": 1}), steps=2).document
+        doc = animate(model({"seed": 1}), steps=2).document
         assert [f["n"] for f in doc["frames"]] == [0, 1, 2]
         assert doc["bounds"] == [[0.0, 5.0], [0.0, 4.0]]
 
@@ -454,7 +454,7 @@ def test_a_model_without_agents():
         def step(self):
             pass
 
-    doc = view(Empty({"seed": 1}), steps=2, color="kind").document
+    doc = animate(Empty({"seed": 1}), steps=2, color="kind").document
     assert [f["n"] for f in doc["frames"]] == [0, 0, 0]
 
     class Unplaced(am.Model):
@@ -466,12 +466,12 @@ def test_a_model_without_agents():
             pass
 
     with pytest.warns(UserWarning, match="no agent had a position"):
-        doc = view(Unplaced({"seed": 1}), steps=1).document
+        doc = animate(Unplaced({"seed": 1}), steps=1).document
     assert doc["dims"] == 3 and [f["n"] for f in doc["frames"]] == [0, 0]
 
 
 def test_network_edges_follow_the_graph_and_node_ids():
-    rec = view(OnNetwork({"seed": 1}), steps=1, edges=True, layout="circle", color="value")
+    rec = animate(OnNetwork({"seed": 1}), steps=1, edges=True, layout="circle", color="value")
     doc = rec.document
     first, last = doc["frames"]
     assert doc["edges"] is True
@@ -500,7 +500,7 @@ class Travellers(am.Model):
 
 def test_agents_move_along_the_network():
     line = {node: (float(node), 0.0) for node in range(4)}
-    rec = view(Travellers({"seed": 1}), steps=3, edges=True, layout=line, color="value")
+    rec = animate(Travellers({"seed": 1}), steps=3, edges=True, layout=line, color="value")
     doc = rec.document
     for f in doc["frames"]:
         assert decode(doc, f["ids"]).tolist() == [0, 1, 2]  # agent 3 has no node
@@ -520,7 +520,7 @@ def test_agents_move_along_the_network():
 
 
 def test_agents_that_share_a_node_share_its_links():
-    rec = view(Travellers({"seed": 1, "at": "x, y"}), steps=2, edges=True)
+    rec = animate(Travellers({"seed": 1, "at": "x, y"}), steps=2, edges=True)
     doc = rec.document
     assert doc["nodes"] is None and all(f["n"] == 4 for f in doc["frames"])
     drawn = [decode(doc, f["edges"]).reshape(-1, 2).tolist() for f in doc["frames"]]
@@ -536,12 +536,12 @@ def test_nodes_may_have_any_name():
         def step(self):
             self.graph.add_edge("Ulm", "Kiel")
 
-    rec = view(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph)
+    rec = animate(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph)
     doc = rec.document
     assert doc["nodes"]["n"] == 4
     assert [len(decode(doc, f["edges"])) // 2 for f in doc["frames"]] == [2, 3]
     with pytest.raises(ValueError, match="layout has no position for .*Kiel"):
-        view(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph,
+        animate(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph,
              layout={"Ulm": (0, 0), "Bonn": (1, 0), (0, 1): (2, 0)})
 
     class Unnamed(am.Model):
@@ -553,7 +553,7 @@ def test_nodes_may_have_any_name():
 
     for graph in (nx.grid_2d_graph(2, 2), nx.Graph([("a", "b")])):
         with pytest.raises(ValueError, match="node_id column"):
-            view(Unnamed({"seed": 1}), steps=1, edges=graph)
+            animate(Unnamed({"seed": 1}), steps=1, edges=graph)
 
 
 def test_edges_from_a_function_of_the_model():
@@ -561,7 +561,7 @@ def test_edges_from_a_function_of_the_model():
         ids = model.agents_df["id"].to_list()
         return [(a, b) for a, b in zip(ids, ids[1:] + ids[:1])] + [(0, 99)]
 
-    rec = view(Walkers({"seed": 1, "n": 5}), steps=1, edges=ring)
+    rec = animate(Walkers({"seed": 1, "n": 5}), steps=1, edges=ring)
     pairs = decode(rec.document, rec.document["frames"][0]["edges"]).reshape(-1, 2)
     assert pairs.tolist() == [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]]  # 99 is not an agent
 
@@ -573,11 +573,11 @@ def test_a_larger_network_is_laid_out_without_scipy(monkeypatch):
             self.graph = nx.path_graph(600)
 
     monkeypatch.setitem(sys.modules, "scipy", None)  # "import scipy" fails
-    doc = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
+    doc = animate(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
     placed = positions(doc, doc["frames"][0])
     np.testing.assert_allclose(np.hypot(placed[:, 0], placed[:, 1]), 1.0, atol=1e-2)  # a circle
     with pytest.raises(ImportError, match="needs SciPy .* layout='circle'"):
-        view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="spring")
+        animate(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="spring")
 
 
 def test_layout_places_agents_without_coordinates():
@@ -587,15 +587,15 @@ def test_layout_places_agents_without_coordinates():
             self.graph = nx.star_graph(4)
 
     placed = {i: (float(i), float(i % 2)) for i in range(5)}
-    doc = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout=placed).document
+    doc = animate(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout=placed).document
     np.testing.assert_allclose(positions(doc, doc["frames"][0])[:, 0], np.arange(5),
                                atol=1e-3)
-    spring = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
+    spring = animate(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
     assert spring["frames"][0]["n"] == 5
     with pytest.raises(ValueError, match="unknown layout"):
-        view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="kamada")
+        animate(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="kamada")
     with pytest.raises(KeyError, match="cannot place agents"):
-        view(Bare({"seed": 1}), steps=1)
+        animate(Bare({"seed": 1}), steps=1)
 
 
 def test_cell_layer_is_indexed_x_then_y():
@@ -606,14 +606,14 @@ def test_cell_layer_is_indexed_x_then_y():
         def setup(self):
             self.add_agents(1, x=[0], y=[0])
 
-    doc = view(Field({"seed": 1}), steps=1, cells=cells,
+    doc = animate(Field({"seed": 1}), steps=1, cells=cells,
                cells_palette=["red", "tan", "blue"]).document
     assert doc["grid"] == [3, 4]
     assert doc["cells"]["width"] == 3 and doc["cells"]["height"] == 4
     assert doc["cells"]["color"]["colors"] == ["red", "tan", "blue"]
     assert decode(doc, doc["frames"][0]["cells"]).tolist() == (np.arange(12) % 3).tolist()
     with pytest.raises(ValueError, match="does not match the grid"):
-        view(Field({"seed": 1}), steps=1, cells=cells, grid=(4, 4))
+        animate(Field({"seed": 1}), steps=1, cells=cells, grid=(4, 4))
 
 
 class Placed(am.Model):
@@ -657,7 +657,7 @@ def test_cells_are_drawn_under_the_agents_without_moving_them(params, area, opti
         at = at + 0.5
     cells = {"cells": lambda m: np.arange(12).reshape(3, 4)}
     for extra in ({}, cells):
-        rec = view(Placed(params), steps=1, **options, **extra)
+        rec = animate(Placed(params), steps=1, **options, **extra)
         doc = rec.document
         np.testing.assert_allclose(positions(doc, doc["frames"][0]) + doc["offset"], at,
                                    atol=1e-3)
@@ -676,21 +676,21 @@ def test_cells_need_a_2d_view():
             self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], z=[0.0, 2.0])
 
     with pytest.raises(ValueError, match="this view is 3D"):
-        view(Cube({"seed": 1}), steps=1, z="z", cells=lambda m: np.zeros((2, 2)))
+        animate(Cube({"seed": 1}), steps=1, z="z", cells=lambda m: np.zeros((2, 2)))
 
 
 def test_chart_lists_numeric_model_reporters():
-    rec = view(Walkers({"seed": 1}), steps=3)
+    rec = animate(Walkers({"seed": 1}), steps=3)
     chart = rec.document["chart"]
     assert chart["names"] == ["mean_x"] and chart["t"] == [1, 2, 3]
     assert chart["values"][0] == pytest.approx([3.5, 4.5, 5.5])
-    assert view(Walkers({"seed": 1}), steps=1, chart=False).document["chart"] is None
+    assert animate(Walkers({"seed": 1}), steps=1, chart=False).document["chart"] is None
     with pytest.raises(KeyError, match="not in the model table"):
-        view(Walkers({"seed": 1}), steps=1, chart=["missing"])
+        animate(Walkers({"seed": 1}), steps=1, chart=["missing"])
 
 
 def test_html_embeds_the_player_and_escapes_the_data():
-    rec = view(Walkers({"seed": 1}), steps=1, title="</script><b>x</b>")
+    rec = animate(Walkers({"seed": 1}), steps=1, title="</script><b>x</b>")
     page = rec.html()
     assert page.count("</script>") == 3
     assert "AmberViewer.mount" in page and "var AmberViewer=" in page
@@ -704,7 +704,7 @@ def test_html_embeds_the_player_and_escapes_the_data():
 
 
 def test_the_player_draws_what_was_recorded():
-    rec = view(Walkers({"seed": 1}), steps=2, color="kind", palette=["#ff0000", "lime", "blue"])
+    rec = animate(Walkers({"seed": 1}), steps=2, color="kind", palette=["#ff0000", "lime", "blue"])
     played = play(rec, ["show", 2])
     assert played["errors"] == [] and len(played["states"]) == 2
     for state, shift in zip(played["states"], (0, 2)):
@@ -723,7 +723,7 @@ def test_hovering_names_agents_outside_the_area_of_the_first_frame():
         def step(self):
             self.agents.set(x=[-80.5, 0.2, 90.5], y=[70.5, 0.2, -60.5])
 
-    rec = view(Spreading({"seed": 1}), steps=1, color="kind")
+    rec = animate(Spreading({"seed": 1}), steps=1, color="kind")
     played = play(rec, ["hover", 0.1, 0.1], ["show", 1], ["hover", -80.5, 70.5],
                   ["hover", 90.5, -60.5], ["hover", 50.0, 50.0])
     assert played["errors"] == []
@@ -733,7 +733,7 @@ def test_hovering_names_agents_outside_the_area_of_the_first_frame():
 
 
 def test_the_page_says_when_the_player_cannot_draw():
-    rec = view(Walkers({"seed": 1}), steps=1)
+    rec = animate(Walkers({"seed": 1}), steps=1)
     played = play(rec, webgl=False)
     assert "needs a browser with WebGL 2" in played["text"] and "Loading" not in played["text"]
     played = play(rec)
@@ -746,7 +746,7 @@ def test_text_from_the_model_cannot_change_the_page(text):
         def setup(self):
             self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], kind=[text, "plain"])
 
-    rec = view(Named({"seed": 1}), steps=1, color="kind", title=text)
+    rec = animate(Named({"seed": 1}), steps=1, color="kind", title=text)
     page = rec.html()
     start = page.index('type="application/json">') + len('type="application/json">')
     data = page[start:page.index("</script>", start)]
@@ -757,25 +757,25 @@ def test_text_from_the_model_cannot_change_the_page(text):
 
 
 def test_save_writes_one_file(tmp_path):
-    rec = view(Walkers({"seed": 1}), steps=1)
+    rec = animate(Walkers({"seed": 1}), steps=1)
     out = rec.save(tmp_path / "walk.html")
     assert out.read_text(encoding="utf-8") == rec.html()
 
 
 def test_options_are_checked():
     with pytest.raises(ValueError, match="theme must be"):
-        view(Walkers({"seed": 1}), steps=1, theme="blue")
-    assert view(Walkers({"seed": 1}), steps=1, theme="dark").document["theme"] == "dark"
+        animate(Walkers({"seed": 1}), steps=1, theme="blue")
+    assert animate(Walkers({"seed": 1}), steps=1, theme="dark").document["theme"] == "dark"
     with pytest.raises(ValueError, match="shape must be"):
-        view(Walkers({"seed": 1}), steps=1, shape="star")
+        animate(Walkers({"seed": 1}), steps=1, shape="star")
     with pytest.raises(ValueError, match="bounds needs 2"):
-        view(Walkers({"seed": 1}), steps=1, bounds=[(0, 1)])
+        animate(Walkers({"seed": 1}), steps=1, bounds=[(0, 1)])
     with pytest.raises(ValueError, match="returned 2 values"):
-        view(Walkers({"seed": 1}), steps=1, color=lambda df: [1, 2])
+        animate(Walkers({"seed": 1}), steps=1, color=lambda df: [1, 2])
 
 
 def test_explicit_bounds_clip_positions():
-    doc = view(Walkers({"seed": 1}), steps=1, bounds=[(0, 2), (0, 2)]).document
+    doc = animate(Walkers({"seed": 1}), steps=1, bounds=[(0, 2), (0, 2)]).document
     assert doc["bounds"] == [[0.0, 2.0], [0.0, 2.0]]
     assert positions(doc, doc["frames"][0])[:, 0].max() == pytest.approx(2.0)
 
@@ -787,7 +787,7 @@ def test_observer_is_removed_after_a_failed_run():
 
     model = Broken({"seed": 1})
     with pytest.raises(ZeroDivisionError):
-        view(model, steps=1)
+        animate(model, steps=1)
     assert model._step_observers == []
 
 
@@ -795,14 +795,14 @@ def test_an_approved_gpu_loop_cannot_be_viewed(monkeypatch):
     model = Walkers({"seed": 1})
     monkeypatch.setattr(model, "_fast_path_is_eligible", lambda *a: True)
     with pytest.raises(RuntimeError, match="optimised GPU loop"):
-        view(model, steps=1)
+        animate(model, steps=1)
     assert model._step_observers == []
 
 
-def test_view_loads_lazily_and_ships_its_player():
+def test_animate_loads_lazily_and_ships_its_player():
     code = ("import sys, ambr; assert 'ambr.viewer' not in sys.modules; "
-            "assert ambr.view.__module__ == 'ambr.viewer'; "
-            "assert 'view' in dir(ambr) and 'Recording' in dir(ambr)")
+            "assert ambr.animate.__module__ == 'ambr.viewer'; "
+            "assert 'animate' in dir(ambr) and 'Recording' in dir(ambr)")
     subprocess.run([sys.executable, "-c", code], check=True)
     player = resources.files("ambr").joinpath("_viewer/player.js")
     assert player.is_file()

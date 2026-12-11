@@ -1,7 +1,7 @@
 Watching a run in the browser
 =============================
 
-:func:`ambr.view` runs a model, records its agents after setup and after each
+:func:`ambr.animate` runs a model, records its agents after setup and after each
 step, and returns a :class:`~ambr.viewer.Recording`. In a Jupyter notebook the
 recording shows as a player with play, pause, single steps and a frame slider.
 :meth:`Recording.save <ambr.viewer.Recording.save>` writes the same player to
@@ -26,7 +26,7 @@ Display it in a notebook cell or save it:
    recording.save("forest_fire.html")
    recording.results["model"]         # the run's results, as from model.run()
 
-``view`` runs the model itself: give it a model that has not run yet. It
+``animate`` runs the model itself: give it a model that has not run yet. It
 passes ``steps`` and any further keyword arguments (``mode=``, ``device=``,
 ``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`.
 
@@ -55,10 +55,10 @@ one value per agent, or a color for every agent (a CSS color name,
 
 .. code-block:: python
 
-   am.view(model, color="wealth", cmap="viridis", vmin=0, vmax=50)
-   am.view(model, color="state", palette={"S": "#0072B2", "I": "#D55E00", "R": "gray"})
-   am.view(model, color=lambda df: df["wealth"].to_numpy() > 10, labels={True: "rich"})
-   am.view(model, color="tomato", size=0.5, shape="sphere")
+   am.animate(model, color="wealth", cmap="viridis", vmin=0, vmax=50)
+   am.animate(model, color="state", palette={"S": "#0072B2", "I": "#D55E00", "R": "gray"})
+   am.animate(model, color=lambda df: df["wealth"].to_numpy() > 10, labels={True: "rich"})
+   am.animate(model, color="tomato", size=0.5, shape="sphere")
 
 Booleans, strings and integer columns with at most 10 values are drawn as
 categories, with a legend. Other numbers are drawn on a color map
@@ -93,7 +93,7 @@ with or without an agent.
 
 .. code-block:: python
 
-   am.view(model, edges=lambda m: m.graph, color="cluster_size")
+   am.animate(model, edges=lambda m: m.graph, color="cluster_size")
 
 ``cells`` draws a 2D array indexed ``[x, y]`` under the agents, for example a
 resource layer. It takes a function of the model, read at every recorded
@@ -103,7 +103,7 @@ without any of these, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``:
 
 .. code-block:: python
 
-   am.view(model, cells=lambda m: m.sugar, cells_cmap="cividis")
+   am.animate(model, cells=lambda m: m.sugar, cells_cmap="cividis")
 
 Chart
 -----
@@ -131,10 +131,10 @@ with zlib; an array equal to the previous frame's is stored once. Positions
 are kept to 1/65,535 of the drawn area and color values to 1/255 of
 ``[vmin, vmax]``. The forest fire above (2,178 trees, 81 frames) takes 0.61 MB
 in all; 20,000 agents moving in 3D over 60 steps take 10 MB. ``every=k`` records
-every ``k``-th step (and the last), and ``view`` warns when a recording
+every ``k``-th step (and the last), and ``animate`` warns when a recording
 holds more than 100 MB of agent data.
 
 A model that approves an optimised GPU loop
 (:meth:`~ambr.Model.approve_fast_path`) runs that loop without exposing
-per-step state, so ``view`` raises an error for it. The general GPU path and
+per-step state, so ``animate`` raises an error for it. The general GPU path and
 CPU runs can be viewed.
