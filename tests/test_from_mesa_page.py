@@ -564,8 +564,10 @@ def test_amber_has_what_the_page_says_it_has():
     assert "auto_batch" in inspect.signature(am.Model.run).parameters
     assert callable(am.SMACOptimizer) and callable(am.smac_batch_calibrate)
     for page in ("going_faster", "api/contract", "api/optimization", "environments_schelling",
-                 "quickstart"):
+                 "quickstart", "comparison"):
         assert f":doc:`{page}`" in PAGE and (ROOT / "docs" / f"{page}.rst").is_file()
+    # The comparison page has the mesa-frames example that the page refers to.
+    assert "\nmesa-frames\n-----------\n" in (ROOT / "docs/comparison.rst").read_text(encoding="utf-8")
 
 
 def test_mesa_has_what_the_page_says_it_has():

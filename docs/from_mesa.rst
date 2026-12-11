@@ -253,9 +253,11 @@ agent.
 A step as column operations
 ---------------------------
 
-A model can also state its step for all agents at once, which Mesa has no
-counterpart for. This version of the exchange takes a coin from every agent
-that has one and adds the coins to recipients drawn in one call:
+A model can also state its step for all agents at once. The ``mesa`` package
+has no counterpart for this; mesa-frames, the Mesa project's column-based
+companion, does (:doc:`comparison`). This version of the exchange takes a
+coin from every agent that has one and adds the coins to recipients drawn in
+one call:
 
 .. code-block:: python
 
@@ -364,11 +366,12 @@ Mesa has, and AMBER lacks:
   model advances in steps of equal length;
 * an agent set per agent class (``model.agents_by_type``).
 
-AMBER has, and Mesa lacks:
+AMBER has, and the ``mesa`` package lacks:
 
-* steps as column operations, on CPU or with ``model.gpu().run()`` on an
-  NVIDIA GPU (:doc:`going_faster`);
-* automatic batching of rules on an agent's own fields;
+* steps as column operations (:doc:`going_faster`), which mesa-frames adds to
+  Mesa (:doc:`comparison`);
+* runs on an NVIDIA GPU with ``model.gpu().run()``;
+* automatic batching of rules on an agent's own numbers and Booleans;
 * a check of whether a step depends on the order in which agents act:
   ``model.run(contract="check")`` (:doc:`api/contract`);
 * calibration of a model's parameters against data with SMAC
