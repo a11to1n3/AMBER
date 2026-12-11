@@ -73,7 +73,9 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import Agent as _Agent, ensure_columns, note_instance_change, queue_agent_write
+from .agent import (
+    Agent as _Agent, _Column, ensure_columns, note_instance_change, queue_agent_write,
+)
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -2451,6 +2453,10 @@ class Model(BaseModel):
         ``object``) with an ordinary metaclass, so its whole state is its
         ``__dict__`` and slots. Reads them through the built-in descriptors
         only, so no user code runs. None for any other object.
+
+        An agent class's column descriptor (``ambr.agent._Column``) counts as
+        plain: ``property`` is its base only for the state that a Python-loop
+        sweep gives it, and outside a sweep it keeps nothing in the property.
         """
         kind = type(value)
         if kind is types.SimpleNamespace:
@@ -2461,6 +2467,8 @@ class Model(BaseModel):
         if mro[-1] is not object:
             return None
         for klass in mro[:-1]:
+            if klass is property and kind is _Column:
+                continue
             if not Model._is_python_class(klass, cache):
                 return None
         instance_dict = None

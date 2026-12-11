@@ -855,6 +855,121 @@ def test_the_column_descriptors_return_after_each_sweep(monkeypatch, held):
     assert base._active_sweep is None and not _held_columns
 
 
+def namespaces(cls):
+    """Each attribute of ``cls`` and of its bases, as the class dicts hold them."""
+    return [(klass, name, value) for klass in cls.__mro__ for name, value in vars(klass).items()]
+
+
+def same_objects(first, second):
+    return len(first) == len(second) and all(
+        a[0] is b[0] and a[1] == b[1] and a[2] is b[2] for a, b in zip(first, second)
+    )
+
+
+def test_a_sweep_writes_no_attribute_of_the_agent_class(monkeypatch, held):
+    # CPython gives a class 1,000 type version tags, and each replacement of
+    # a class attribute costs one. A class left without one loses the
+    # interpreter's attribute and method caches for the rest of the process,
+    # so more sweeps than that must leave the class dicts as they are.
+    steps = 520
+    during = []
+    kinds = []
+
+    class Watched(Wealth):
+        def step(self):
+            super().step()
+            if self.id == 0:
+                during.append(namespaces(Watched))
+                kinds.append(type(inspect.getattr_static(Watched, "wealth")))
+
+    build(Watched, steps=1)
+    before = namespaces(Watched)
+    # The descriptor is in the dict of Watched or, once another test has run
+    # Wealth agents, of Wealth.
+    column = inspect.getattr_static(Watched, "wealth")
+    assert type(column) is _Column
+    del during[:], kinds[:], held[:]
+
+    build(Watched, steps=steps)
+    assert held == [["wealth"]] * steps
+    # The sweeps held the column through this descriptor ...
+    assert kinds == [_SweepColumn] * steps
+    # ... which stayed the class attribute, like every other one.
+    assert all(same_objects(before, seen) for seen in during)
+    assert same_objects(before, namespaces(Watched))
+    assert inspect.getattr_static(Watched, "wealth") is column and type(column) is _Column
+    assert column.fget is None and column.fset is None and column.fdel is None
+    assert base._active_sweep is None and not _held_columns
+
+
+def test_a_descriptor_that_two_classes_share_is_held_once(monkeypatch, held):
+    class First(am.Agent):
+        def setup(self):
+            self.wealth = 0.25 + self.id / 40
+
+        def step(self):
+            self.wealth = self.wealth * 2
+            if self.id in (10, N + 10):
+                # The descriptor's setter: the instance value, which a swept
+                # agent does not read.
+                object.__setattr__(self, "wealth", 7.0)
+            self.model.seen.append(self.wealth)
+
+    build(First, steps=1)
+    # A class made from another's namespace holds the same descriptor.
+    Second = type("Second", (am.Agent,), dict(vars(First)))
+    column = vars(First)["wealth"]
+    assert vars(Second)["wealth"] is column
+
+    class Model(am.Model):
+        def setup(self):
+            self.seen = []
+            self.add_agents(N, agent_class=First)
+            self.add_agents(N, agent_class=Second)
+
+        def step(self):
+            self.agents.step()
+
+    def run():
+        model = Model({"n": 2 * N, "steps": STEPS, "seed": 3, "show_progress": False})
+        model.run()
+        return model
+
+    del held[:]
+    compare(monkeypatch, run)
+    assert held == [["wealth"]] * STEPS
+    assert vars(First)["wealth"] is column and vars(Second)["wealth"] is column
+    assert type(column) is _Column and column.fget is None
+
+
+def test_a_descriptor_copied_under_another_name_is_not_held(monkeypatch, held):
+    # Such a descriptor reads the column it was made for, so the values of
+    # the column it is copied under are not what its reads return.
+    class Source(am.Agent):
+        def setup(self):
+            self.wealth = 1.0
+
+        def step(self):
+            pass
+
+    build(Source, steps=1)
+
+    class Renamed(am.Agent):
+        money = vars(Source)["wealth"]
+
+        def setup(self):
+            self.wealth = 1.0
+            self.money = 5.0
+
+        def step(self):
+            self.money = self.money + 1
+            self.model.seen.append(self.money)
+
+    compare(monkeypatch, lambda: build(Renamed))
+    assert held == []
+    assert type(vars(Renamed)["money"]) is _Column
+
+
 # --- populations and models a sweep covers in part or not at all --------------
 
 

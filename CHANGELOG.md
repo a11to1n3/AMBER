@@ -154,10 +154,9 @@
   calls on models that override `_queue_write`, on agent classes that define
   `__eq__` or `__hash__` or share a column descriptor with one, and on a
   column while an agent holds a callable under its name. While a call holds
-  a column, `AgentClass.<column>` returns the property that stands in for
-  the column descriptor instead of raising `AttributeError`, and reads of
-  the column do not see in-place edits of an agent frame handed out before
-  the call.
+  a column, `AgentClass.<column>` returns the column descriptor instead of
+  raising `AttributeError`, and reads of the column do not see in-place
+  edits of an agent frame handed out before the call.
 - `activate_agents()` and `ambr.activate()` hold columns as
   `agents.<method>()` does, for each phase they call (`step`, and then
   `advance` in simultaneous mode), unless a contract monitor watches the run.
@@ -169,6 +168,17 @@
   Random activation of a rule that updates one field of 100,000 agents runs
   20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 `shuffle_do`: 1.0 s), and
   sequential activation in 1.2 s instead of 3.7 s (Mesa `do`: 0.37 s).
+- A Python-loop call that holds columns writes no attribute of the agent
+  classes. Each class keeps one descriptor object per column, and the call
+  switches that object to its holding state and back. CPython 3.13 and 3.14
+  give a class at most 1,000 type version tags, one for each time the class
+  is looked up after one of its attributes was replaced, and a class with
+  none left runs without the interpreter's attribute and method caches. On
+  an Apple M2 Pro with Python 3.13.14, 1,500 Python-loop steps
+  (`run(auto_batch=False)`) of the Boltzmann wealth exchange of
+  `benchmarks/run_mesa_style.py` with 10,000 agents take a median of 7.4 ms
+  per step in steps 1–500 and 7.5 ms in steps 501–1,500; its own-field rule
+  takes 4.3 ms and 4.4 ms.
 - `Agent.__init__` writes `model`, `id` and `p` into the instance dict when
   the agent class defines none of these names and does not override
   `__setattr__`, with the same effects as writing them through
