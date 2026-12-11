@@ -1,4 +1,4 @@
-.PHONY: help install test test-fast test-slow test-coverage clean lint format type-check pre-commit-install pre-commit-run gallery docs package check-dist release-check
+.PHONY: help install test test-fast test-slow test-coverage clean lint format type-check pre-commit-install pre-commit-run gallery pattern docs package check-dist release-check
 
 help:  ## Show this help message
 	@echo "Available commands:"
@@ -65,6 +65,9 @@ pre-commit-run:  ## Run pre-commit on all files
 
 gallery:  ## Render the pictures of the examples page and the README
 	python docs/make_gallery.py
+
+pattern:  ## Draw the pattern that goes with the logo
+	python docs/make_pattern.py
 
 docs:  ## Build Sphinx HTML docs (warnings are errors)
 	python -m sphinx -W --keep-going -b html docs docs/_build/html

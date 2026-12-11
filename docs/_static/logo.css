@@ -1,8 +1,8 @@
 /* The bars that hold the logo or the project's name, in the logo's brown. */
 
 .wy-side-nav-search > a img.logo {
-    width: 210px;
-    padding: 6px 0;
+    width: 140px;
+    padding: 0;
 }
 
 .wy-side-nav-search input[type=text] {
