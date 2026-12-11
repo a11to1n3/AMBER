@@ -9,6 +9,7 @@ and that the script can draw every picture from the examples.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -81,6 +82,20 @@ def test_the_page_lists_every_example_and_only_files_that_exist():
     on_disk = {path.name for path in EXAMPLES.iterdir() if path.suffix in {".py", ".ipynb"}}
     on_page = set(re.findall(r"examples/([\w.]+\.(?:py|ipynb))", PAGE))
     assert on_page == on_disk
+
+
+def test_every_notebook_installs_amber_first_and_opens_in_colab():
+    notebooks = sorted(EXAMPLES.glob("*.ipynb"))
+    assert notebooks
+    for path in notebooks:
+        cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+        code = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
+        assert code[0].strip() == "%pip install -q ambr", path.name
+        link = (
+            "https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/"
+            f"examples/{path.name}"
+        )
+        assert link in PAGE, path.name
 
 
 def test_the_grid_links_to_sections_of_the_page():

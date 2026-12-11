@@ -99,7 +99,7 @@ RUNS = {
     },
     "virus_spread": {
         "full": {
-            "n": 300, "steps": 120, "seed": 2, "world_size": 100,
+            "n": 300, "steps": 120, "seed": 1, "world_size": 100,
             "infection_radius": 6.0, "transmission_rate": 0.2,
             "recovery_time": 14, "movement_speed": 2.0, "initial_infected": 5,
         },
@@ -181,14 +181,9 @@ def run_segregation(small: bool) -> List[np.ndarray]:
 
     class Recorded(example.SchellingModel):
         def record(self):
-            agents = self.agents_df
-            group = dict(zip(agents["id"].to_list(), agents["group"].to_list()))
-            places = self.env.df
+            x, y, group = self.agents.numpy("x", "y", "group")
             grid = np.full((side, side), -1, dtype=np.int8)
-            for agent_id, (x, y) in zip(
-                places["id"].to_list(), places["grid_position"].to_list()
-            ):
-                grid[y, x] = group[agent_id]
+            grid[y, x] = group
             states.append(grid)
 
         def setup(self):

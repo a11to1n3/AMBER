@@ -1,161 +1,116 @@
 #!/usr/bin/env python3
-"""Schelling segregation on a grid — AMBER smoke demo.
+"""Schelling's model of segregation, with a method that runs per household.
 
-Per-agent happiness / move logic (OOP lane) on ``GridEnvironment``. For a
-vectorized Schelling variant see ``schelling_vectorized.py``. Optional plots
-need matplotlib.
+The model is the one in ``schelling_vectorized.py``: households of
+``n_groups`` groups on a square grid, at most one per cell, and a household
+is happy when at least ``want_similar`` of its neighbours are of its own
+group. Here every household is an object. ``Household.look_around`` and
+``Household.move`` are ordinary Python methods, and the unhappy households
+move one after another, so a household can take the cell that another one
+has just left.
+
+The agent table still has one row per household (``x``, ``y``, ``group``,
+``happy``, ``share_similar``). The model also keeps ``board``, an array with
+the group of the household in every cell, so that a household finds its
+neighbours without a search.
 """
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
-
 import ambr as am
 import numpy as np
 
-
-def _as_tuple(pos) -> Optional[Tuple]:
-    if pos is None:
-        return None
-    return tuple(pos) if isinstance(pos, list) else tuple(pos)
+EMPTY = -1
 
 
-class Person(am.Agent):
-    def setup(self):
-        self.group = int(
-            self.model.rng.integers(0, int(self.model.p.get("n_groups", 2)))
-        )
-        self.happy = False
-        self.share_similar = 0.0
+class Household(am.Agent):
+    def look_around(self):
+        """Work out the share of neighbours of the same group."""
+        # ``board`` has a rim of empty cells, so the cell (x, y) is at
+        # board[y + 1, x + 1] and this is the block of 3 by 3 cells around it.
+        near = self.model.board[self.y:self.y + 3, self.x:self.x + 3]
+        neighbours = int((near != EMPTY).sum()) - 1
+        similar = int((near == self.group).sum()) - 1
+        self.share_similar = similar / neighbours if neighbours else 1.0
+        self.happy = self.share_similar >= self.model.p.want_similar
 
-    def update_happiness(self):
-        env = self.model.env
-        row = self.model.agents_df.filter(
-            self.model.agents_df["id"] == self.id
-        )
-        if row.is_empty() or "grid_position" not in row.columns:
-            self.happy = True
-            self.share_similar = 1.0
+    def move(self):
+        """Move to an empty cell picked at random."""
+        model = self.model
+        if not model.empty:
             return
-        pos = _as_tuple(row["grid_position"].item())
-        if pos is None:
-            self.happy = True
-            self.share_similar = 1.0
-            return
-        neighbors = env.get_neighbors(pos, include_diagonal=True, distance=1)
-        similar = 0
-        total = 0
-        for npos in neighbors:
-            oid = env.get_agent_at_pos(npos)
-            if oid is None:
-                continue
-            total += 1
-            other = self.model.agents.by_id(int(oid))
-            if int(other.group) == int(self.group):
-                similar += 1
-        share = (similar / total) if total else 1.0
-        self.share_similar = float(share)
-        self.happy = share >= float(self.model.p.get("want_similar", 0.3))
-
-    def find_new_home(self):
-        env = self.model.env
-        empty = env.empty_positions()
-        if not empty:
-            return
-        row = self.model.agents_df.filter(
-            self.model.agents_df["id"] == self.id
-        )
-        if row.is_empty() or "grid_position" not in row.columns:
-            return
-        old = _as_tuple(row["grid_position"].item())
-        idx = int(self.model.rng.integers(0, len(empty)))
-        new_pos = empty[idx]
-        if old is not None:
-            env.remove_agent_from_pos(old)
-        env.add_agent_from_id(self.id, new_pos)
+        pick = int(model.rng.integers(len(model.empty)))
+        new_x, new_y = model.empty[pick]
+        model.empty[pick] = (self.x, self.y)
+        model.board[self.y + 1, self.x + 1] = EMPTY
+        model.board[new_y + 1, new_x + 1] = self.group
+        self.x, self.y = new_x, new_y
 
 
 class SegregationModel(am.Model):
+    """Schelling segregation with one method call per household."""
+
+    params = {
+        "size": (int, 20),
+        "density": (float, 0.8),
+        "n_groups": (int, 2),
+        "want_similar": (float, 0.3),
+        "steps": (int, 20),
+        "seed": (int, 0),
+    }
+    model_reporters = {
+        "happy_frac": lambda m: float(m.agents.numpy("happy").mean()),
+        "mean_share_similar": lambda m: float(
+            m.agents.numpy("share_similar").mean()
+        ),
+    }
+
     def setup(self):
-        size = int(self.p.get("size", 20))
-        density = float(self.p.get("density", 0.8))
-        self.env = am.GridEnvironment(self, size=(size, size))
-        n = int(size * size * density)
-        self.agents = am.AgentList(self, n, Person)
-        for agent in self.agents:
-            pos = self.env.get_random_empty_cell()
-            if pos is None:
-                break
-            self.env.add_agent_from_id(agent.id, pos)
-        for agent in self.agents:
-            agent.update_happiness()
+        size = self.p.size
+        n = int(size * size * self.p.density)
+        # Every household gets a different cell; the other cells are empty.
+        cells = self.rng.permutation(size * size)
+        x, y = cells[:n] % size, cells[:n] // size
+        group = self.rng.integers(0, self.p.n_groups, size=n)
+
+        self.add_agents(
+            n,
+            agent_class=Household,
+            x=x,
+            y=y,
+            group=group,
+            happy=False,
+            share_similar=0.0,
+        )
+
+        self.board = np.full((size + 2, size + 2), EMPTY, dtype=np.int64)
+        self.board[y + 1, x + 1] = group
+        self.empty = [(int(c % size), int(c // size)) for c in cells[n:]]
+        self.agents.look_around()
 
     def step(self):
-        unhappy = [a for a in self.agents if not a.happy]
-        order = list(unhappy)
-        self.rng.shuffle(order)
-        for agent in order:
-            agent.find_new_home()
-        for agent in self.agents:
-            agent.update_happiness()
-
-    def update(self):
-        happy = sum(1 for a in self.agents if a.happy)
-        n = max(len(self.agents), 1)
-        mean_share = float(
-            np.mean([float(a.share_similar) for a in self.agents])
-        )
-        self.record_model("happy_frac", happy / n)
-        self.record_model("mean_share_similar", mean_share)
+        unhappy = [agent for agent in self.agents if not agent.happy]
+        self.rng.shuffle(unhappy)
+        for agent in unhappy:
+            agent.move()
+        self.agents.look_around()
 
 
-def _optional_plot(results) -> None:
-    try:
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        print(
-            "Skipping plot — install a NumPy-compatible matplotlib:\n"
-            "  pip install -U 'matplotlib>=3.8'\n"
-            f"Underlying error: {exc!r}"
-        )
-        return
-    agents = results["agents"]
-    if "grid_position" not in agents.columns:
-        print("No grid_position column to plot.")
-        return
-    xs, ys, groups = [], [], []
-    for row in agents.iter_rows(named=True):
-        pos = _as_tuple(row.get("grid_position"))
-        if pos is None:
-            continue
-        xs.append(pos[0])
-        ys.append(pos[1])
-        groups.append(int(row.get("group", 0)))
-    plt.figure(figsize=(5, 5))
-    plt.scatter(xs, ys, c=groups, cmap="coolwarm", s=20)
-    plt.title("Segregation final layout")
-    plt.xlabel("x")
-    plt.ylabel("y")
-    plt.tight_layout()
-    plt.savefig("segregation_final.png", dpi=120)
-    print("Wrote segregation_final.png")
-    plt.close()
-
-
-if __name__ == "__main__":
+def main():
     model = SegregationModel(
         {
-            "size": 15,
+            "size": 30,
             "density": 0.8,
-            "n_groups": 2,
-            "want_similar": 0.3,
+            "want_similar": 0.5,
             "steps": 20,
             "seed": 0,
             "show_progress": False,
         }
     )
     results = model.run()
-    print("Smoke run OK:", results["info"])
-    print("metrics:", results["model"].columns)
-    print(results["model"].tail(5).to_dicts())
-    _optional_plot(results)
+    print(results.model.tail(3).to_dicts())
+    print("final happy_frac:", float(results.model["happy_frac"][-1]))
+
+
+if __name__ == "__main__":
+    main()

@@ -95,6 +95,7 @@ the fire gets depends on ``tree_density``.
 
 - Script: `examples/forest_fire_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.py>`_
 - Notebook: `examples/forest_fire_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`_
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`_)
 - Shows: one agent per tree with the columns ``x``, ``y`` and ``condition``;
   the step reads them with ``agents.numpy()`` and writes the new conditions
   with ``agents.set()``
@@ -115,11 +116,15 @@ random empty cell. No household asks for more than half of its neighbours to
 be like it, yet the two groups end up in separate clusters.
 
 - Script: `examples/schelling_vectorized.py <https://github.com/a11to1n3/AMBER/blob/main/examples/schelling_vectorized.py>`_,
-  explained in :doc:`../environments_schelling`
+  the model as column operations: a step counts the neighbours of all
+  households at once and moves all unhappy households at once
 - Script: `examples/segregation_model.py <https://github.com/a11to1n3/AMBER/blob/main/examples/segregation_model.py>`_,
-  the same model with the neighbourhood share recorded for every household
-- Shows: ``GridEnvironment`` with its occupancy helpers, and
-  ``agents.where(~agents.happy)`` to pick the households that move
+  the same model with a method that runs once per household, and the unhappy
+  households moving one after another
+- Both are explained in :doc:`../environments_schelling`
+- Shows: one agent per household with the columns ``x``, ``y``, ``group``
+  and ``happy``; ``agents.numpy()`` and ``agents.set()`` in the first script,
+  ``add_agents(agent_class=...)`` and agent methods in the second
 
 .. _example-flocking:
 
@@ -138,9 +143,11 @@ too close. No boid leads, yet flocks form and merge.
 
 - Script: `examples/flocking_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.py>`_
 - Notebook: `examples/flocking_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`_
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`_)
 - Script: `examples/flocking_tensor.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_tensor.py>`_,
-  a flocking model that computes all pairs of boids at once with NumPy and
-  runs under ``contract="check"``
+  boids in a world that wraps around at its edges, with the forces between
+  all pairs of boids computed at once with NumPy; it runs under
+  ``contract="check"``
 - Shows: an agent method called for every agent with ``agents.flock()``,
   reading the positions of all agents as arrays inside it
 
@@ -158,14 +165,16 @@ Virus spread
 People move at random in a square. At each step an infected person can
 infect every susceptible person within a fixed distance, each with a fixed
 probability. The number of infected people rises, peaks and falls as fewer
-susceptible people remain.
+susceptible people remain. A step moves all people at once and tests all
+pairs of an infected and a susceptible person at once.
 
 - Script: `examples/virus_spread_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/virus_spread_simulation.py>`_.
   ``python examples/virus_spread_simulation.py --headless`` runs a short
   simulation in the terminal; in a notebook the script also offers sliders
   and live charts, which need ipywidgets and plotly.
-- Shows: agent objects with a state, a callback after every step, and
-  histories kept on the model
+- Shows: one agent per person with the columns ``x``, ``y``, ``status`` and
+  ``infection_time``; a step in column operations with ``agents.numpy()``
+  and ``agents.set()``; a callback after every step
 
 .. _example-button-network:
 
@@ -184,6 +193,7 @@ stays small; around one thread per two buttons it starts to grow quickly.
 
 - Script: `examples/button_network_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.py>`_
 - Notebook: `examples/button_network_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_)
 - Shows: a networkx graph kept next to the agent table, and
   ``agents.set()`` to write the degree and the cluster size of every button
 

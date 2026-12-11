@@ -16,9 +16,12 @@ This is an end-to-end demonstration of two AMBER ideas working together:
   did not violate simultaneous-update semantics.
 
 The Boids rules (Reynolds 1987) are cohesion + alignment + separation on a
-toroidal world. The interaction is computed two equivalent ways -- a vectorized
-tensor form (used by the model) and an explicit double loop (the reference) --
-so the tensor formulation can be checked for correctness.
+toroidal world. A boid's neighbours are the other boids within ``radius`` of
+it: it steers toward their centre, turns toward their mean velocity, and is
+pushed away from each of them, more strongly the closer it is. The interaction
+is computed two equivalent ways -- a vectorized tensor form (used by the model)
+and an explicit double loop (the reference) -- so the tensor formulation can be
+checked for correctness.
 
 Run directly for a demo + micro-benchmark::
 
@@ -37,8 +40,9 @@ def boids_forces_vectorized(x, y, vx, vy, L, r, w_c, w_a, w_s):
     """Steering accelerations for every agent as dense tensor contractions.
 
     Returns ``(ax, ay)``. All inputs are 1-D float arrays of length N; ``L`` is
-    the (square) world size, ``r`` the separation radius, and ``w_*`` the rule
-    weights. Distances use the minimum-image convention on a torus.
+    the (square) world size, ``r`` the radius within which another agent is a
+    neighbour, and ``w_*`` the rule weights. Distances use the minimum-image
+    convention on a torus. An agent with no neighbours gets zero acceleration.
     """
     N = len(x)
     if N < 2:
@@ -51,27 +55,26 @@ def boids_forces_vectorized(x, y, vx, vy, L, r, w_c, w_a, w_s):
     dy = dy - L * np.round(dy / L)
 
     dist2 = dx * dx + dy * dy
-    eye = np.eye(N, dtype=bool)
-    dist2_ns = np.where(eye, np.inf, dist2)  # drop self-pairs
+    # near[i, j]: j is a neighbour of i. The diagonal (self) is excluded.
+    near = (dist2 < (r * r)) & ~np.eye(N, dtype=bool)
+    count = near.sum(axis=1)
+    has = count > 0
+    count = np.maximum(count, 1)
 
-    # Cohesion: steer toward the centroid of the others (mean displacement).
-    # The diagonal (self) term is exactly 0 under the min-image convention, so
-    # summing over all j equals summing over j != i.
-    cohes_x = dx.sum(axis=1) / (N - 1)
-    cohes_y = dy.sum(axis=1) / (N - 1)
+    # Cohesion: steer toward the centre of the neighbours (mean displacement).
+    cohes_x = (dx * near).sum(axis=1) / count
+    cohes_y = (dy * near).sum(axis=1) / count
 
-    # Alignment: steer toward the mean velocity of the others.
-    sum_vx, sum_vy = vx.sum(), vy.sum()
-    align_x = (sum_vx - vx) / (N - 1) - vx
-    align_y = (sum_vy - vy) / (N - 1) - vy
+    # Alignment: steer toward the mean velocity of the neighbours.
+    align_x = np.where(has, (near * vx[None, :]).sum(axis=1) / count - vx, 0.0)
+    align_y = np.where(has, (near * vy[None, :]).sum(axis=1) / count - vy, 0.0)
 
-    # Separation: repel from neighbours within radius r (inverse-square).
-    # Exclude both the self-pair (diagonal) *and* coincident distinct agents
-    # (dist2 == 0): the reciprocal must never be evaluated where dist2 == 0, or
-    # 0 * inf = NaN would poison every agent via the row-sum. This matches the
-    # loop reference's ``0.0 < d2 < r*r`` guard.
-    near = (dist2_ns < (r * r)) & (dist2_ns > 0.0)
-    inv = np.where(near, 1.0 / np.where(near, dist2_ns, 1.0), 0.0)
+    # Separation: repel from every neighbour (inverse-square). Coincident
+    # distinct agents (dist2 == 0) are left out: the reciprocal must never be
+    # evaluated where dist2 == 0, or 0 * inf = NaN would poison every agent
+    # via the row-sum. This matches the loop reference's ``0.0 < d2`` guard.
+    apart = near & (dist2 > 0.0)
+    inv = np.where(apart, 1.0 / np.where(apart, dist2, 1.0), 0.0)
     sep_x = -(dx * inv).sum(axis=1)
     sep_y = -(dy * inv).sum(axis=1)
 
@@ -87,9 +90,9 @@ def boids_forces_loop(x, y, vx, vy, L, r, w_c, w_a, w_s):
     ay = np.zeros(N)
     if N < 2:
         return ax, ay
-    sum_vx, sum_vy = vx.sum(), vy.sum()
     for i in range(N):
-        cx = cy = spx = spy = 0.0
+        count = 0
+        cx = cy = svx = svy = spx = spy = 0.0
         for j in range(N):
             if i == j:
                 continue
@@ -97,18 +100,21 @@ def boids_forces_loop(x, y, vx, vy, L, r, w_c, w_a, w_s):
             ddy = y[j] - y[i]
             ddx -= L * round(ddx / L)
             ddy -= L * round(ddy / L)
+            d2 = ddx * ddx + ddy * ddy
+            if d2 >= r * r:
+                continue
+            count += 1
             cx += ddx
             cy += ddy
-            d2 = ddx * ddx + ddy * ddy
-            if 0.0 < d2 < r * r:
+            svx += vx[j]
+            svy += vy[j]
+            if 0.0 < d2:
                 spx -= ddx / d2
                 spy -= ddy / d2
-        cohes_x = cx / (N - 1)
-        cohes_y = cy / (N - 1)
-        align_x = (sum_vx - vx[i]) / (N - 1) - vx[i]
-        align_y = (sum_vy - vy[i]) / (N - 1) - vy[i]
-        ax[i] = w_c * cohes_x + w_a * align_x + w_s * spx
-        ay[i] = w_c * cohes_y + w_a * align_y + w_s * spy
+        if count == 0:
+            continue
+        ax[i] = w_c * cx / count + w_a * (svx / count - vx[i]) + w_s * spx
+        ay[i] = w_c * cy / count + w_a * (svy / count - vy[i]) + w_s * spy
     return ax, ay
 
 
@@ -123,9 +129,10 @@ class FlockingModel(am.Model):
         "n_agents": (int, 200),
         "width": (float, 100.0),
         "radius": (float, 8.0),
-        "w_cohesion": (float, 0.02),
-        "w_align": (float, 0.05),
-        "w_separation": (float, 1.0),
+        "w_cohesion": (float, 0.03),
+        "w_align": (float, 0.15),
+        "w_separation": (float, 0.3),
+        "vmin": (float, 1.0),
         "vmax": (float, 2.0),
     }
 
@@ -136,6 +143,7 @@ class FlockingModel(am.Model):
         self.w_c = self.p.w_cohesion
         self.w_a = self.p.w_align
         self.w_s = self.p.w_separation
+        self.vmin = self.p.vmin
         self.vmax = self.p.vmax
 
         rng = self.rng
@@ -165,8 +173,13 @@ class FlockingModel(am.Model):
         # Build new arrays (never mutate the read-only borrowed views).
         nvx = vx + ax
         nvy = vy + ay
+        # Keep every speed between vmin and vmax; a boid at rest stays at rest.
         speed = np.sqrt(nvx * nvx + nvy * nvy)
-        scale = np.where(speed > self.vmax, self.vmax / np.maximum(speed, 1e-12), 1.0)
+        scale = np.where(
+            speed > 0.0,
+            np.clip(speed, self.vmin, self.vmax) / np.maximum(speed, 1e-12),
+            1.0,
+        )
         nvx = nvx * scale
         nvy = nvy * scale
         nx = (x + nvx) % self.L
@@ -195,8 +208,10 @@ if __name__ == "__main__":
     for N in (200, 1000):
         mm = FlockingModel({"n_agents": N, "seed": 2, "show_progress": False})
         mm.setup()
-        x, _ = borrow_numeric(mm, "x"); y, _ = borrow_numeric(mm, "y")
-        vx, _ = borrow_numeric(mm, "vx"); vy, _ = borrow_numeric(mm, "vy")
+        x, _ = borrow_numeric(mm, "x")
+        y, _ = borrow_numeric(mm, "y")
+        vx, _ = borrow_numeric(mm, "vx")
+        vy, _ = borrow_numeric(mm, "vy")
         args = (x, y, vx, vy, mm.L, mm.r, mm.w_c, mm.w_a, mm.w_s)
 
         t0 = time.perf_counter()
