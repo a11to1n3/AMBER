@@ -35,9 +35,10 @@ Placing agents
 
 Agents are drawn at their ``x`` and ``y`` columns; pass ``x=``/``y=`` to use
 other columns and ``z=`` for a 3D view. Without such columns, agents are
-placed by the model's :class:`~ambr.GridEnvironment` (``grid_position``) or
-:class:`~ambr.SpaceEnvironment` (``space_position``, 2D or 3D). Agents without
-a position in a frame are left out of that frame.
+placed by the model's two-dimensional :class:`~ambr.GridEnvironment`
+(``grid_position``) or its :class:`~ambr.SpaceEnvironment`
+(``space_position``, 2D or 3D). Agents without a position in a frame are left
+out of that frame.
 
 On a grid, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]`` and agents are drawn
 as squares. Integer ``x``/``y`` columns are drawn as a grid too; pass

@@ -203,6 +203,25 @@ def test_grid_environment_positions_and_unplaced_agents():
     np.testing.assert_allclose(positions(doc, frame), [[0, 0], [4, 3]], atol=1e-3)
 
 
+@pytest.mark.parametrize("size, cell", [((3, 4, 5), (1, 2, 3)), ((7,), (3,))])
+def test_only_two_dimensional_grids_place_agents(size, cell):
+    class Lattice(am.Model):
+        def setup(self):
+            self.env = am.GridEnvironment(self, size=size)
+            self.add_agents(1)
+            self.env.add_agent_from_id(0, cell)
+
+    with pytest.raises(ValueError, match=f"2D grids only.*{len(size)} dimensions"):
+        view(Lattice({"seed": 1}), steps=1)
+
+    class Drawn(Lattice):
+        def setup(self):
+            super().setup()
+            self.agents.set(x=[1.0], y=[2.0], z=[3.0])
+
+    assert view(Drawn({"seed": 1}), steps=1, z="z").document["dims"] == 3
+
+
 def test_space_environment_in_three_dimensions():
     doc = view(InSpace({"seed": 1}), steps=1).document
     assert doc["dims"] == 3 and doc["shape"] == "sphere"

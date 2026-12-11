@@ -365,6 +365,12 @@ class _Recorder:
         if self.z:
             raise KeyError(f"view(z={self.z!r}) needs columns {names}; available: {cols}")
         if "grid" in self.envs and "grid_position" in cols:
+            shape = self.envs["grid"].dimensions
+            if len(shape) != 2:
+                raise ValueError(
+                    f"view() places agents on 2D grids only, and this GridEnvironment has "
+                    f"{len(shape)} dimensions {tuple(shape)}. Give the agents x and y columns "
+                    "(and z, with view(z='z')) to draw them.")
             self.source = "grid"
             return _tuple_positions(frame["grid_position"].to_list(), 2)
         if "space" in self.envs and "space_position" in cols:
