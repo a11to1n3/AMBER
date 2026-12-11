@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `examples/gpu_quickstart.ipynb` runs a wealth model with `model.run()` and
+  with `model.gpu().run()`, compares the two results, plots them, and times
+  both for 100,000, 1,000,000 and 10,000,000 agents. It installs
+  `ambr>=0.8.0` and asks Colab for a T4 GPU; without a GPU it says that none
+  was found and runs the CPU parts. With `compare_modes()` it also checks
+  that a rule with keyed draws leaves the same agent table in a Python loop,
+  in batches on the CPU, and on the GPU. The README, the examples page and
+  the GPU pages of the docs link to it on Colab. Tests run its code cells
+  with smaller populations, without a GPU and, where CuPy finds one, on it.
+- The GPU page of the docs says which CuPy versions cannot run `scatter_add`
+  and `scatter_max` on an Int64 column in a GPU run: CuPy 14.0 and older
+  raise `TypeError`, and CuPy 14.1 accepts them. Colab's GPU runtime had
+  CuPy 14.0.1 on 8 December 2026, so the notebook keeps its coins in a
+  Float64 column.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

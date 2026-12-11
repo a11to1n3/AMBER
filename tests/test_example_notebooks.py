@@ -19,6 +19,7 @@ NOTEBOOKS = (
     EXAMPLES / "button_network_simulation.ipynb",
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
+    EXAMPLES / "gpu_quickstart.ipynb",
 )
 _CONCAT_MARKERS = (
     "pl.concat([self.agents_df",
