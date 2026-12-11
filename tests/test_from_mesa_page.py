@@ -575,7 +575,7 @@ def test_grid_search_returns_one_value_per_combination():
     assert all(isinstance(entry["objective"], float) for entry in found)
 
 
-def test_a_rule_on_own_fields_is_batched_and_the_exchange_is_not(monkeypatch):
+def test_a_rule_on_own_numbers_is_batched_and_other_rules_are_not(monkeypatch):
     # Coverage uses the tracing API that stops batching under a debugger.
     monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
 
@@ -602,6 +602,33 @@ def test_a_rule_on_own_fields_is_batched_and_the_exchange_is_not(monkeypatch):
     report = batched.info["auto_batch"]
     assert report["batches"] == 6 and report["agent_calls"] == 1200 and report["fallbacks"] == []
     assert batched.agents.sort("id")["wealth"].to_list() == looped.agents.sort("id")["wealth"].to_list()
+
+    # A string, a draw from a shared stream and a helper method keep a rule in the loop.
+    def named(self):
+        self.mood = "rich" if self.wealth > 0.5 else "poor"
+
+    def lucky(self):
+        self.wealth = self.wealth + self.random.random()
+
+    def helped(self):
+        self.grow()
+
+    for step in (named, lucky, helped):
+        person = type("Person", (Saver,), {
+            "step": step, "grow": Saver.step,
+            "setup": lambda self: (Saver.setup(self), setattr(self, "mood", "poor")),
+        })
+
+        class Town(am.Model):
+            def setup(self):
+                self.add_agents(self.p.n, agent_class=person)
+
+            def step(self):
+                self.agents.step()
+
+        report = Town(parameters).run().info["auto_batch"]
+        assert report["batches"] == 0 and len(report["fallbacks"]) == 1, step.__name__
+        assert report["fallbacks"][0]["kind"] in ("unsupported_operation", "shared_random")
 
     exchange = _page_classes()["MoneyModel"]({"n": 50, "steps": 4, "seed": 1}).run()
     report = exchange.info["auto_batch"]

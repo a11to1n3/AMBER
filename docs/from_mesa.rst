@@ -247,11 +247,13 @@ four runs:
 parameters as columns. :func:`~ambr.grid_search` evaluates every combination
 of a parameter space and returns one value per combination.
 
-**Rules on an agent's own fields run as column operations.** AMBER applies
-a method that reads and writes only the agent's own fields to all rows at
-once, with the results of the Python loop. :doc:`going_faster` lists the
-operations such a method may use. ``results.info["auto_batch"]`` counts the
-calls that ran this way and lists the methods that did not, with the reason.
+**Rules on an agent's own numbers run as column operations.** AMBER applies
+a method that reads and writes only the agent's own numbers and Booleans to
+all rows at once, with the results of the Python loop. A method that uses a
+string, draws from ``self.random`` or ``self.rng``, or calls a helper method
+runs in the Python loop; :doc:`going_faster` lists the operations that are
+batched. ``results.info["auto_batch"]`` counts the calls that ran this way
+and lists the methods that did not, with the reason.
 ``model.run(auto_batch=False)`` runs every method as one Python call per
 agent.
 
@@ -294,12 +296,12 @@ class in both frameworks, activated in creation order, and checks that both
 end in the same state. Its exchange workload uses the agent class at the top
 of this page.
 
-A rule on the agent's own fields runs 2.7–3.8 times faster in AMBER than in
-Mesa from 10,000 agents up: 0.21 s instead of 0.71 s for 50 steps of 100,000
-agents. AMBER runs that rule as column operations. With 1,000 agents the two
-frameworks take the same time. The exchange, which writes another agent's
-field, runs 3.4–4.2 times slower in AMBER than in Mesa: 5.8 s instead of
-1.4 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
+A numeric rule on the agent's own field runs 2.7–3.8 times faster in AMBER
+than in Mesa from 10,000 agents up: 0.21 s instead of 0.71 s for 50 steps of
+100,000 agents. AMBER runs that rule as column operations. With 1,000 agents
+the two frameworks take the same time. The exchange, which writes another
+agent's field, runs 3.4–4.2 times slower in AMBER than in Mesa: 5.8 s instead
+of 1.4 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
 the protocol.
 
 **Schelling's segregation model.** ``benchmarks/run_schelling_examples.py``
@@ -349,11 +351,12 @@ Mesa's leave out the example's ``DataCollector``.
 
 In short:
 
-* A rule that reads or writes other agents runs as Python calls, and such a
-  call costs more in AMBER than in Mesa: an agent's field is a cell of the
-  table, and reading or writing it costs more than a plain attribute.
-* A rule on the agent's own fields needs no rewriting to run faster than in
-  Mesa from about 10,000 agents.
+* A rule that is not batched, such as one that reads or writes other agents,
+  runs as Python calls, and such a call costs more in AMBER than in Mesa: an
+  agent's field is a cell of the table, and reading or writing it costs more
+  than a plain attribute.
+* A batched rule, on the agent's own numbers and Booleans, needs no rewriting
+  to run faster than in Mesa from about 10,000 agents.
 * A step written as column operations costs a fixed number of array
   operations, whatever the number of agents.
 * In the smallest cases measured, 80 households and 1,000 agents, AMBER is
