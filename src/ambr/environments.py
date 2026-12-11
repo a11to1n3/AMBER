@@ -189,6 +189,8 @@ class _GridWrites(_ColumnWrites):
                     return
             except TypeError:  # an id that cannot be hashed has no queued move
                 return
+        if population._added:
+            population._write_added()  # the moves may be of rows that wait to be appended
         frame = population._data
         moved = self._moved(frame, moves)
         if moved is None:
@@ -405,6 +407,8 @@ class _Occupancy:
         self.free: Optional[bytearray] = None
         self.tree: Optional[List[int]] = None
         self.free_count = 0
+        if population._added:
+            population._write_added()
         frame = population._data
         self.height = frame.height
         self.kinds = self._kinds(frame)
@@ -420,25 +424,38 @@ class _Occupancy:
         schema = frame.schema
         return schema.get("id"), schema.get(_GRID_POSITION)
 
-    def extend(self, frame: pl.DataFrame) -> bool:
-        """Read the rows ``frame`` has after the indexed ones; False when the index must be built again."""
+    def extend(self, frame: pl.DataFrame, added: Any = ()) -> bool:
+        """Read the rows after the indexed ones; False when the index must be built again.
+
+        The rows are those of ``frame`` and then ``added``, the rows that
+        the population holds back until the table is next read
+        (``Population._added``): each has an ``int`` id and fits the
+        table's columns as they are.
+        """
         start = self.height
-        if not self.regular or frame.height < start or self._kinds(frame) != self.kinds:
+        in_table = frame.height
+        height = in_table + len(added)
+        if not self.regular or height < start or self._kinds(frame) != self.kinds:
             return False
         if "id" not in frame.columns:
             return False
-        id_column = frame.get_column("id").slice(start)
-        if not id_column.dtype.is_integer() or id_column.null_count():
-            return False
-        ids = id_column.to_list()
+        ids: list = []
+        if in_table > start:
+            id_column = frame.get_column("id").slice(start)
+            if not id_column.dtype.is_integer() or id_column.null_count():
+                return False
+            ids = id_column.to_list()
+        waiting = added[max(start - in_table, 0):] if added else ()
+        ids.extend([row["id"] for row in waiting])
         rows = self.rows
         if not rows.keys().isdisjoint(ids):
             return False
         rows.update(zip(ids, range(start, start + len(ids))))
-        if len(rows) != frame.height:
+        if len(rows) != height:
             return False
         if self.cells is not None:
-            cells = frame.get_column(_GRID_POSITION).slice(start).to_list()
+            cells = frame.get_column(_GRID_POSITION).slice(start).to_list() if in_table > start else []
+            cells.extend([row.get(_GRID_POSITION) for row in waiting])
             for agent_id, position in zip(ids, cells):
                 if position is None:
                     continue
@@ -453,7 +470,7 @@ class _Occupancy:
                     return False
             # In place: the pending writes compare the table with this list.
             self.cells.extend(cells)
-        self.height = frame.height
+        self.height = height
         return True
 
     def _read(self, frame: pl.DataFrame) -> None:
@@ -518,6 +535,8 @@ class _Occupancy:
         when many agents, an eighth of a large table, have another position:
         each of these costs more here than a row costs in a build.
         """
+        if population._added:
+            population._write_added()
         frame = population._data
         kinds = self._kinds(frame)
         if (
@@ -1048,10 +1067,12 @@ class GridEnvironment(Environment):
         ):
             return self._index(model, state, population, dimensions)
         frame = population._data
-        if frame.height != occupancy.height:
+        added = population._added
+        if frame.height + len(added) != occupancy.height:
             # Agents were added (the counts leave that out), or removed
-            # from the table object itself.
-            if not occupancy.extend(frame):
+            # from the table object itself. The rows that the population
+            # holds back are read from where it holds them.
+            if not occupancy.extend(frame, added):
                 return self._index(model, state, population, dimensions)
         if not occupancy.regular:
             return None
@@ -1059,6 +1080,9 @@ class GridEnvironment(Environment):
         if hand_outs != occupancy.hand_outs:
             # Code outside AMBER got the table object and may have changed
             # its columns in place: compare them once.
+            if added:
+                population._write_added()
+                frame = population._data
             if not occupancy.matches(frame):
                 return self._index(model, state, population, dimensions)
             occupancy.hand_outs = hand_outs

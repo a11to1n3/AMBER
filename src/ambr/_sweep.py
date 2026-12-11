@@ -422,6 +422,8 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     population = state.get("population")
     if type(population) is not Population:
         return None
+    if population._added:
+        population._write_added()
     frame = population._data
     schema = frame.schema
     if not frame.height or "id" not in schema:

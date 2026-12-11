@@ -23,6 +23,14 @@ def _null_column(name: str, dtype, height: int):
 if TYPE_CHECKING:
     pass
 
+# The column type that ``pl.DataFrame`` gives a row's value of each of these
+# Python types: a row of such values lines up with columns of these types as
+# it is (see Population._fits).
+_ROW_TYPES = ((int, pl.Int64), (float, pl.Float64), (str, pl.Utf8), (bool, pl.Boolean))
+_INT64_MIN = -(2 ** 63)
+_INT64_MAX = 2 ** 63 - 1
+_NO_COLUMN = object()
+
 class Population:
     """
     Manages the columnar state of all agents using Polars DataFrames.
@@ -60,6 +68,15 @@ class Population:
         # Change counts of the columns that code keeps an index of (see
         # _change_count). The dict object never changes.
         self._change_counts: Dict[str, int] = {}
+        # Rows that add_agent holds back, in the order they were added: each
+        # lines up with the table's columns as it is (see _fits), and
+        # _write_added appends them together when code next reads the table
+        # or changes it. ``_data`` is the table without them.
+        self._added: List[Dict[str, Any]] = []
+        # (table, the Python type each column takes as it is or None, the
+        # columns that take None) while rows wait, for the table they wait
+        # for, which no other code holds.
+        self._row_types: Any = None
         # Writes of ``held.columns`` that their owner queued and that belong
         # in the table before code reads it from here or changes those
         # columns or the rows directly: ``held.settle(self)`` writes them
@@ -76,13 +93,17 @@ class Population:
         """The state of a copy or a pickle: the table with the held writes in it.
 
         The held writes stay queued in a model, which holds this population
-        and not the copy.
+        and not the copy. The copy has its own list of held rows: a row
+        added to one is not added to the other.
         """
         self._store_waiting()
         held = self._held_writes
         if held is not None:
             held.settle(self)
-        return {**self.__dict__, "_held_writes": None, "_waiting_writes": None}
+        return {
+            **self.__dict__, "_added": list(self._added),
+            "_held_writes": None, "_waiting_writes": None,
+        }
 
     def _store_waiting(self) -> None:
         """Write the agent writes that a call of a grid's helper left waiting into the table.
@@ -107,6 +128,8 @@ class Population:
         apply after the change, as when every agent write is queued.
         """
         end_active_sweep()
+        if self._added:
+            self._write_added()
         names = None if columns is None else set(columns)
         held = self._held_writes
         if held is not None and (names is None or not held.columns.isdisjoint(names)):
@@ -145,6 +168,8 @@ class Population:
     def data(self) -> pl.DataFrame:
         """Read the agent table (single system of record)."""
         self._store_waiting()
+        if self._added:
+            self._write_added()
         held = self._held_writes
         if held is not None:
             held.settle(self)
@@ -187,7 +212,81 @@ class Population:
 
     @property
     def size(self) -> int:
-        return len(self._data)
+        return len(self._data) + len(self._added)
+
+    def _fits(self, row: Dict[str, Any]) -> bool:
+        """Whether ``_align_and_concat`` would append ``row`` to the table as it is.
+
+        It would when the table has rows, has a column for every value of
+        the row, the row has an id, and each value is None for a column of
+        numbers, booleans, strings or nulls, or an ``int`` for an Int64
+        column, a ``float`` for a Float64 column, a ``str`` for a string
+        column or a ``bool`` for a Boolean column: no column changes its
+        type, no column is added, and no warning or error is raised. The
+        columns the row lacks get null.
+        """
+        data = self._data
+        if row["id"] is None:
+            return False
+        known = self._row_types
+        if known is None or known[0] is not data:
+            if not data.height:
+                return False
+            kinds: Dict[str, Any] = {}
+            nullable = set()
+            for name, dtype in data.schema.items():
+                kinds[name] = None
+                for kind, column_type in _ROW_TYPES:
+                    if dtype == column_type:
+                        kinds[name] = kind
+                if dtype.is_numeric() or dtype in (pl.Boolean, pl.Utf8, pl.Null):
+                    nullable.add(name)
+            known = self._row_types = (data, kinds, nullable)
+        _, kinds, nullable = known
+        for name, value in row.items():
+            kind = kinds.get(name, _NO_COLUMN)
+            if value is None:
+                if name not in nullable:
+                    return False
+            elif type(value) is not kind:
+                return False
+            elif kind is int:
+                if not _INT64_MIN <= value <= _INT64_MAX:
+                    return False
+            elif kind is str:
+                try:
+                    value.encode()
+                except UnicodeEncodeError:  # a lone surrogate: Polars raises
+                    return False
+        return True
+
+    def _write_added(self) -> None:
+        """Append the rows that add_agent held back to the table, in one block.
+
+        The block has the table's columns and types: a column that a held
+        row has a value for takes the values (see ``_fits``), and every
+        other column is null, as ``_align_and_concat`` makes it for one row.
+        """
+        rows = self._added
+        if not rows:
+            return
+        data = self._data
+        count = len(rows)
+        values = []
+        nulls = []
+        for name, dtype in data.schema.items():
+            column = [row.get(name) for row in rows]
+            if column.count(None) == count:
+                null = _null_column(name, dtype, count)
+                (values if isinstance(null, pl.Series) else nulls).append(null)
+            else:
+                values.append(pl.Series(name, column, dtype=dtype))
+        block = pl.DataFrame(values)  # ``id`` is always among them
+        if nulls:
+            block = block.with_columns(nulls)
+        self._data = pl.concat([data, block.select(data.columns)], how="vertical")
+        self._added = []
+        self._row_types = None
 
     def _align_and_concat(self, new_df: pl.DataFrame) -> pl.DataFrame:
         """``self._data`` with the rows of ``new_df`` appended, without changing either.
@@ -202,6 +301,8 @@ class Population:
         take the existing column's type, or String with a warning when the
         new values do not convert.
         """
+        if self._added:
+            self._write_added()
         data = self._data
         if data.is_empty():
             return new_df
@@ -270,7 +371,16 @@ class Population:
         return pl.concat([data, new_df], how="vertical")
 
     def add_agent(self, agent_id: int, step: int = 0, **attributes):
-        """Adds a single agent to the population."""
+        """Adds a single agent to the population.
+
+        A row whose values fit the table's columns as they are (an ``int``
+        for an Int64 column, a ``float`` for a Float64 column, a ``str`` for
+        a string column, a ``bool`` for a Boolean column, None for a column
+        of numbers, booleans or strings) is held back and appended together
+        with the other held rows when the table is next read or changed;
+        ``data`` and ``size`` include it at once. Any other row, and the
+        first row of an empty table, is appended in this call.
+        """
         waiting = self._waiting_writes
         if waiting is not None and any(
             agent_id in writes and agent_id not in writes.fresh for writes in waiting[1].values()
@@ -290,6 +400,20 @@ class Population:
             if col not in row:
                 row[col] = None
 
+        if type(self) is Population and self._fits(row):
+            # The row is appended when code next reads or changes the table,
+            # together with the rows added until then: appending each one
+            # at once costs a pass over the table's chunks per agent. A
+            # subclass, whose methods may read ``_data``, appends at once.
+            if not self._added:
+                # As when a new table takes the old one's place: code that
+                # holds the old table object does not hold the model's
+                # table, and cannot change the column types that _fits read.
+                self._data = self._data.clone()
+                self._row_types = (self._data,) + self._row_types[1:]
+            self._added.append(row)
+            return
+        self._row_types = None
         new_row = pl.DataFrame([row])
         self._data = self._align_and_concat(new_row)
 
@@ -308,6 +432,8 @@ class Population:
         if held is not None and not held.columns.isdisjoint(attributes):
             # The new values are aligned with the values of the column.
             held.settle(self)
+        if self._added:
+            self._write_added()
         start_id = self._data['id'].max() + 1 if not self._data.is_empty() else 0
         ids = range(start_id, start_id + count)
 

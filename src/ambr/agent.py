@@ -236,10 +236,16 @@ def _read(agent: Any, attrs: Dict[str, Any], name: str, column: Optional["_Colum
             if execution is not None and execution.tracked_agents and name in execution.dirty_columns:
                 sync_device_column_to_frame(model, name)
             population = model_attrs["population"]
-            # The table as it is: this agent has no pending write of the
-            # column, and a read through ``Population.data`` would first
-            # write the positions a grid queued (see Population._held_writes).
-            frame = population._data if type(population) is Population else population.data
+            if type(population) is Population:
+                # The table with every added row, and otherwise as it is:
+                # this agent has no pending write of the column, and a read
+                # through ``Population.data`` would also write the positions
+                # a grid queued (see Population._held_writes).
+                if population._added:
+                    population._write_added()
+                frame = population._data
+            else:
+                frame = population.data
             cache = model_attrs.get("_ambr_read_cache")
             if cache is None or cache.frame is not frame:
                 cache = _FrameReadCache(
