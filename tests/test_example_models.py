@@ -57,6 +57,44 @@ def _shares_one_by_one(x, y, group, size):
     return np.array(shares)
 
 
+# -- Both versions of Schelling's model ---------------------------------------
+
+def _schelling(name, size, n, **parameters):
+    """The model class of ``name``, and parameters for ``n`` households."""
+    if name == "schelling_vectorized":
+        return _example(name).SchellingModel, {"grid_size": size, "n": n, **parameters}
+    density = n / size ** 2
+    return _example(name).SegregationModel, {"size": size, "density": density, **parameters}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["schelling_vectorized", "segregation_model"])
+def test_schelling_households_start_in_random_cells_with_random_groups(name):
+    count = np.zeros((2, 16))
+    for seed in range(80):
+        model_class, parameters = _schelling(name, 4, 8, steps=1, seed=seed)
+        _, rows = _recorded(model_class, parameters, ("x", "y", "group"))
+        x, y, group = rows[0]
+        count[group, 4 * y + x] += 1
+    # A cell holds a household of a given group in 20 of the 80 runs on average.
+    assert count.min() > 5 and count.max() < 38, count
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["schelling_vectorized", "segregation_model"])
+def test_a_schelling_household_moves_to_any_empty_cell(name):
+    # One household that is never happy, on a grid of 2 by 2 cells.
+    model_class, parameters = _schelling(name, 2, 1, want_similar=2.0, steps=240, seed=0)
+    _, rows = _recorded(model_class, parameters, ("x", "y"))
+    cells = [int(2 * y[0] + x[0]) for x, y in rows]
+    moves = np.zeros((4, 4))
+    np.add.at(moves, (cells[:-1], cells[1:]), 1)
+    assert np.all(moves.diagonal() == 0)
+    # Each of the other 12 moves happens 20 times on average.
+    moves = moves[~np.eye(4, dtype=bool)]
+    assert moves.min() > 5 and moves.max() < 38, moves
+
+
 # -- Schelling's model as column operations -----------------------------------
 
 @pytest.mark.unit
@@ -190,6 +228,29 @@ def test_segregation_keeps_its_board_and_its_table_the_same(n_groups):
 
 
 @pytest.mark.unit
+def test_segregation_moves_the_households_in_a_random_order(monkeypatch):
+    segregation = _example("segregation_model")
+    order = []
+
+    class Logged(segregation.Household):
+        def move(self):
+            order.append(self.id)
+            super().move()
+
+    monkeypatch.setattr(segregation, "Household", Logged)
+    # Eight households that are never happy, so all of them move at every step.
+    model_class, parameters = _schelling(
+        "segregation_model", 4, 8, want_similar=2.0, steps=160, seed=0
+    )
+    _recorded(model_class, parameters, ("x",))
+    steps = np.array(order).reshape(160, 8)
+    assert np.all(np.sort(steps, axis=1) == np.arange(8))
+    # A household is the first to move in 20 steps on average.
+    first = np.bincount(steps[:, 0], minlength=8)
+    assert first.min() > 5 and first.max() < 38, first
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("name", ["schelling_vectorized.py", "segregation_model.py"])
 def test_the_schelling_examples_do_not_search_the_table_for_every_household(name):
     """Each of these calls reads the whole agent table, so a step would take
@@ -272,6 +333,24 @@ def test_boids_end_up_heading_the_same_way_without_falling_into_one_point():
     for _, _, vx, vy in rows[1:]:
         speed = np.hypot(vx, vy)
         assert speed.min() >= 1.0 - 1e-9 and speed.max() <= 2.0 + 1e-9
+
+
+@pytest.mark.unit
+def test_a_boid_that_leaves_at_one_edge_comes_back_at_the_opposite_edge():
+    flocking = _example("flocking_tensor")
+    width = 20.0
+    _, rows = _recorded(
+        flocking.FlockingModel,
+        {"n_agents": 20, "width": width, "radius": 4.0, "steps": 60, "seed": 0},
+        ("x", "y", "vx", "vy"),
+    )
+    crossed = [0, 0]
+    for before, after in zip(rows, rows[1:]):
+        for axis in (0, 1):
+            moved = before[axis] + after[axis + 2]
+            np.testing.assert_allclose(after[axis], moved % width, atol=1e-9)
+            crossed[axis] += int(((moved < 0.0) | (moved >= width)).sum())
+    assert min(crossed) > 0
 
 
 # -- Virus spread -------------------------------------------------------------
@@ -366,3 +445,39 @@ def test_virus_people_are_rows_of_the_agent_table():
     assert fresh.step_history == []
     fresh.run_step()
     assert fresh.step_history == [0, 1] and fresh.agents_df.height == 120
+
+
+@pytest.mark.unit
+def test_virus_people_move_the_same_way_in_every_direction():
+    virus = _example("virus_spread_simulation")
+    _, rows = _recorded(
+        virus.VirusSpreadModel,
+        {"n": 2000, "steps": 1, "seed": 0, "world_size": 1000, "movement_speed": 2.0,
+         "initial_infected": 1000, "transmission_rate": 0.0, "recovery_time": 9, "fps": 0},
+        ("x", "y", "status"),
+    )
+    (x0, y0, status, *_), (x1, y1, *_) = rows
+    # People next to an edge of the square cannot move past it.
+    inside = np.all([x0 > 2.0, x0 < 998.0, y0 > 2.0, y0 < 998.0], axis=0)
+    for state, reach in ((virus.SUSCEPTIBLE, 2.0), (virus.INFECTED, 1.0)):
+        who = inside & (status == state)
+        for moved in (x1 - x0, y1 - y0):
+            share = moved[who] / reach
+            assert -1.0 - 1e-9 <= share.min() < -0.95 and 0.95 < share.max() <= 1.0 + 1e-9
+            assert abs(share.mean()) < 0.08
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("carriers", [1, 3])
+def test_every_infected_person_in_reach_passes_the_virus_with_the_given_probability(carriers):
+    virus = _example("virus_spread_simulation")
+    rate, n = 0.3, 3000
+    # Everyone is within reach of everyone else.
+    _, rows = _recorded(
+        virus.VirusSpreadModel,
+        {"n": n + carriers, "steps": 1, "seed": 0, "world_size": 1, "infection_radius": 10.0,
+         "initial_infected": carriers, "transmission_rate": rate, "recovery_time": 9, "fps": 0},
+        ("status",),
+    )
+    caught = int((rows[1][0] == virus.INFECTED).sum()) - carriers
+    assert abs(caught / n - (1 - (1 - rate) ** carriers)) < 0.04
