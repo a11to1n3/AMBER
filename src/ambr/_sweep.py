@@ -89,7 +89,7 @@ _KEPT_TYPES: Tuple[Tuple[Any, FrozenSet[type]], ...] = (
     (pl.Int64, frozenset({int, np.int64, type(None)})),
     (pl.Float64, frozenset({float, int, np.float64, type(None)})),
     (pl.Boolean, frozenset({bool, np.bool_, type(None)})),
-    # pl.Utf8 is pl.String's name in Polars 0.20, the lowest version supported.
+    # pl.Utf8 is an alias of pl.String in every supported Polars version.
     (pl.Utf8, frozenset({str, type(None)})),
 )
 

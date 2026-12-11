@@ -51,7 +51,7 @@ _GENERIC = _Reason(
 )
 _DRAWS = "A method that uses self.draw()"
 
-_SHARED_STREAMS = frozenset({"random", "rng", "nprandom"})
+_SHARED_STREAMS = frozenset({"random", "rng", "nprandom", "random_agent"})
 _SCATTERS = frozenset({"scatter_add", "scatter_max"})
 _ATTR_LOADS = frozenset({"LOAD_ATTR", "LOAD_METHOD"})
 _PAIR_LOADS = frozenset({"LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW"})

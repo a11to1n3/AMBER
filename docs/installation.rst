@@ -4,15 +4,18 @@ Installation
 Requirements
 ------------
 
-AMBER is officially tested and supported on Python 3.10–3.13
-(``requires-python = ">=3.10"``). 3.14+ may install but is not a
-declared support target until the release wheel matrix covers it.
+AMBER is officially tested and supported on Python 3.10–3.14
+(``requires-python = ">=3.10"``). Later versions may install but are not
+declared support targets until the release wheel matrix covers them.
 
 Core dependencies:
 
-* **polars** >= 0.20.0 - High-performance DataFrame library
+* **polars** >= 1.18.0 - High-performance DataFrame library
 * **numpy** >= 1.21.0 - Numerical computing
-* **networkx** >= 2.5 - Graph and network analysis
+* **networkx** >= 2.6 - Graph and network analysis
+
+These are the oldest versions on which the full test suite passes; CI runs
+it on Polars 1.18.0, NumPy 1.21.6 and networkx 2.6 with Python 3.10.
 
 Optional plotting (``ambr[viz]``) pulls in **matplotlib** >= 3.3.0.
 CI and documentation builds should set ``MPLBACKEND=Agg`` when a
@@ -87,6 +90,9 @@ AMBER extras (install what you need):
    # Plot helpers (matplotlib; import ambr never pulls it until plot_* is used)
    pip install 'ambr[viz]'
 
+   # Results as pandas DataFrames (pandas + pyarrow)
+   pip install 'ambr[pandas]'
+
    # Interactive example notebooks
    pip install 'ambr[examples]'
 
@@ -96,6 +102,10 @@ AMBER extras (install what you need):
 For a prebuilt CuPy wheel, install AMBER with the distribution that matches
 your CUDA environment. Use ``python -m pip install ambr cupy-cuda13x`` for
 CUDA 13 or ``python -m pip install ambr cupy-cuda12x`` for CUDA 12.
+
+Results are Polars DataFrames. ``results.model.to_pandas()`` and
+``results.agents.to_pandas()`` convert them to pandas, which needs pandas
+1.3.5 and pyarrow 7.0.0 or later; ``ambr[pandas]`` installs both.
 
 Other useful packages:
 

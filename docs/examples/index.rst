@@ -1,21 +1,196 @@
 Examples
 ========
 
-This section describes the comprehensive examples demonstrating various features and use cases of AMBER. All examples are available as Python scripts in the ``examples/`` directory for direct execution.
+.. meta::
+   :description: Example agent-based models for AMBER ABM, with a picture of each: wealth exchange, forest fire, Schelling segregation, flocking, virus spread and a button network.
 
-Getting Started Examples
--------------------------
+Each model on this page is a script or a notebook in the
+`examples folder <https://github.com/a11to1n3/AMBER/tree/main/examples>`_ of
+the repository. The pictures are drawn from runs of these models;
+:ref:`gallery-pictures` says how.
 
-**Wealth transfer (quickstart / README)**
-   Canonical dual-lane wealth model lives in the package README and
-   :doc:`../quickstart` (OOP + vectorized view API). Copy those samples
-   rather than a separate ``wealth_transfer.py`` script.
+.. container:: gallery
 
-**Schelling (vectorized grid)**
-   Canonical occupancy helpers + view-API Schelling (see
-   :doc:`../environments_schelling`).
+   .. figure:: images/wealth.png
+      :alt: A line chart of the share of coins owned by the richest tenth, and a histogram of coins per agent
+      :target: #example-wealth
 
-   - Script: ``examples/schelling_vectorized.py``
+      Wealth model
+
+   .. figure:: images/forest_fire.gif
+      :alt: A fire spreading from the left edge through a grid of trees
+      :target: #example-forest-fire
+
+      Forest fire
+
+   .. figure:: images/segregation.gif
+      :alt: Households of two groups on a grid sorting into clusters
+      :target: #example-segregation
+
+      Segregation
+
+   .. figure:: images/flocking.gif
+      :alt: Boids scattered in a square gathering into flocks
+      :target: #example-flocking
+
+      Flocking
+
+   .. figure:: images/virus_spread.gif
+      :alt: Moving people changing from susceptible to infected to recovered, with a chart of the three counts
+      :target: #example-virus-spread
+
+      Virus spread
+
+   .. figure:: images/button_network.png
+      :alt: A line chart of the share of buttons in the largest cluster, and a drawing of the network
+      :target: #example-button-network
+
+      Button network
+
+To run a script, clone the repository and install AMBER with matplotlib:
+
+.. code-block:: bash
+
+   git clone https://github.com/a11to1n3/AMBER.git
+   cd AMBER
+   pip install "ambr[viz]"
+   python examples/forest_fire_simulation.py
+
+.. _example-wealth:
+
+Wealth model
+------------
+
+.. image:: images/wealth.png
+   :alt: A line chart of the share of coins owned by the richest tenth, and a histogram of coins per agent
+   :width: 640
+
+1,000 agents and 200 steps, as in the quickstart.
+
+Every agent starts with 10 coins and, at each step, gives one coin to a
+random agent. Everyone starts equal, yet most agents end up with few coins
+and a few agents with many. :doc:`../quickstart` builds this model step by
+step, first with a rule for one agent and then with column operations for
+100,000 agents.
+
+- Notebook: `examples/quickstart.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_)
+- Shows: ``am.Agent`` rules, ``agents.random_agent()``, ``record_model()``,
+  and ``step_vectorized()`` with ``agents.at[ids].scatter_add()``
+
+.. _example-forest-fire:
+
+Forest fire
+-----------
+
+.. image:: images/forest_fire.gif
+   :alt: A fire spreading from the left edge through a grid of trees
+   :width: 408
+
+A grid of 64 by 64 cells, 62% of them with a tree.
+
+The trees on the left edge are set on fire. At each step a burning tree sets
+fire to the trees in the four cells next to it and then is burned. How far
+the fire gets depends on ``tree_density``.
+
+- Script: `examples/forest_fire_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.py>`_
+- Notebook: `examples/forest_fire_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`_
+- Shows: one agent per tree with the columns ``x``, ``y`` and ``condition``;
+  the step reads them with ``agents.numpy()`` and writes the new conditions
+  with ``agents.set()``
+
+.. _example-segregation:
+
+Segregation
+-----------
+
+.. image:: images/segregation.gif
+   :alt: Households of two groups on a grid sorting into clusters
+   :width: 408
+
+820 households on a grid of 32 by 32 cells; a household moves when fewer than 50% of its neighbours are of its group.
+
+This is Schelling's model of segregation. A household that moves goes to a
+random empty cell. No household asks for more than half of its neighbours to
+be like it, yet the two groups end up in separate clusters.
+
+- Script: `examples/schelling_vectorized.py <https://github.com/a11to1n3/AMBER/blob/main/examples/schelling_vectorized.py>`_,
+  explained in :doc:`../environments_schelling`
+- Script: `examples/segregation_model.py <https://github.com/a11to1n3/AMBER/blob/main/examples/segregation_model.py>`_,
+  the same model with the neighbourhood share recorded for every household
+- Shows: ``GridEnvironment`` with its occupancy helpers, and
+  ``agents.where(~agents.happy)`` to pick the households that move
+
+.. _example-flocking:
+
+Flocking
+--------
+
+.. image:: images/flocking.gif
+   :alt: Boids scattered in a square gathering into flocks
+   :width: 344
+
+200 boids and 105 steps in a square world; near an edge a boid steers back in.
+
+These are Reynolds' boids. Each boid steers toward the centre of the boids
+near it, turns to their average heading, and moves away from boids that are
+too close. No boid leads, yet flocks form and merge.
+
+- Script: `examples/flocking_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.py>`_
+- Notebook: `examples/flocking_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`_
+- Script: `examples/flocking_tensor.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_tensor.py>`_,
+  a flocking model that computes all pairs of boids at once with NumPy and
+  runs under ``contract="check"``
+- Shows: an agent method called for every agent with ``agents.flock()``,
+  reading the positions of all agents as arrays inside it
+
+.. _example-virus-spread:
+
+Virus spread
+------------
+
+.. image:: images/virus_spread.gif
+   :alt: Moving people changing from susceptible to infected to recovered, with a chart of the three counts
+   :width: 720
+
+300 people, 5 of them infected at the start; an infected person recovers after 14 steps.
+
+People move at random in a square. At each step an infected person can
+infect every susceptible person within a fixed distance, each with a fixed
+probability. The number of infected people rises, peaks and falls as fewer
+susceptible people remain.
+
+- Script: `examples/virus_spread_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/virus_spread_simulation.py>`_.
+  ``python examples/virus_spread_simulation.py --headless`` runs a short
+  simulation in the terminal; in a notebook the script also offers sliders
+  and live charts, which need ipywidgets and plotly.
+- Shows: agent objects with a state, a callback after every step, and
+  histories kept on the model
+
+.. _example-button-network:
+
+Button network
+--------------
+
+.. image:: images/button_network.png
+   :alt: A line chart of the share of buttons in the largest cluster, and a drawing of the network
+   :width: 640
+
+300 buttons and 400 threads, each thread between two random buttons.
+
+This is Kauffman's buttons and threads. At each step a thread ties two
+random buttons together. For a long time the largest cluster of tied buttons
+stays small; around one thread per two buttons it starts to grow quickly.
+
+- Script: `examples/button_network_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.py>`_
+- Notebook: `examples/button_network_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_
+- Shows: a networkx graph kept next to the agent table, and
+  ``agents.set()`` to write the degree and the cluster size of every button
+
+GPU and calibration scripts
+---------------------------
+
+These scripts print their results and have no picture here.
 
 **GPU quickstart**
    Native placement (``model.gpu().run()`` when NVIDIA+CuPy is available)
@@ -24,40 +199,6 @@ Getting Started Examples
 
    - Script: ``examples/gpu_quickstart.py``
    - Host verification: ``python scripts/run_gpu_claims.py --quick``
-
-**Segregation Model**
-   Schelling-style segregation with optional plotting.
-
-   - Script: ``examples/segregation_model.py``
-
-Advanced Examples
------------------
-
-**Virus Spread Simulation**
-   Epidemiological model simulating disease spread through a population.
-
-   - Script: ``examples/virus_spread_simulation.py``
-
-**Forest Fire Model**
-   Cellular automaton model of wildfire spread.
-
-   - Script: ``examples/forest_fire_simulation.py``
-   - Notebook: ``examples/forest_fire_simulation.ipynb`` (regenerated from the script)
-
-**Flocking Simulation**
-   Boids-style flocking (see also ``examples/flocking_tensor.py``).
-
-   - Script: ``examples/flocking_simulation.py``
-   - Notebook: ``examples/flocking_simulation.ipynb`` (regenerated from the script)
-
-**Button Network Simulation**
-   Network percolation (Kauffman buttons + threads).
-
-   - Script: ``examples/button_network_simulation.py``
-   - Notebook: ``examples/button_network_simulation.ipynb`` (regenerated from the script)
-
-Parameter Optimization & Calibration
--------------------------------------
 
 **Ensemble / SMAC smoke**
    GPU/CPU ensemble always; SMAC path skipped honestly without
@@ -82,23 +223,7 @@ Parameter Optimization & Calibration
 
    - Script: ``examples/smac_calibration_advanced.py``
 
-Running the Examples
---------------------
-
-**Python Scripts**
-
-All listed scripts live under ``examples/``:
-
-.. code-block:: bash
-
-   cd examples
-   python gpu_quickstart.py
-   python schelling_vectorized.py
-   python smac_batch_sir_smoke.py
-
-**Requirements**
-
-Some examples may require additional dependencies:
+Some of these scripts need an extra:
 
 .. code-block:: bash
 
@@ -108,34 +233,19 @@ Some examples may require additional dependencies:
    pip install 'ambr[advanced,viz]'      # SMAC examples with matplotlib plots
    pip install 'ambr[viz,examples]'      # notebooks / interactive extras
 
-**Example Structure**
+.. _gallery-pictures:
 
-Each Python script is self-contained and includes:
+How the pictures are made
+-------------------------
 
-- Model definition and setup
-- Simulation execution
-- Data analysis and visualization
-- Clear comments explaining the logic
+``docs/make_gallery.py`` imports each example, records the state of its
+model after every step, and draws the recorded states with matplotlib. It
+writes the pictures of this page and the animation on the home page:
 
-Learning Path
--------------
+.. code-block:: bash
 
-We recommend following this sequence for learning AMBER:
+   pip install "ambr[viz]"
+   python docs/make_gallery.py                # all pictures
+   python docs/make_gallery.py forest_fire    # one of them
 
-1. **Start with Wealth Transfer** - Learn basic model structure and agent interactions
-2. **Try Segregation Model** - Understand spatial environments and agent movement
-3. **Explore Virus Spread** - See how to model state changes and interventions
-4. **Advanced Models** - Forest fire, flocking, and network models for complex behaviors
-5. **Interactive Examples** - Learn about real-time visualization and user interaction
-6. **Parameter Optimization** - Automate parameter tuning with SMAC calibration
-
-Each example builds on concepts from previous ones while introducing new features and techniques.
-
-Source Code
------------
-
-All example source code can be found in the project repository under the ``examples/`` directory. The examples are designed to be:
-
-- **Educational** - Clear, well-commented code that teaches AMBER concepts
-- **Runnable** - Complete scripts that work out of the box
-- **Extensible** - Easy to modify and build upon for your own projects
+The parameters of each run are in ``RUNS`` at the top of the script.

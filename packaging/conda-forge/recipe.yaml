@@ -23,9 +23,9 @@ requirements:
     - wheel
   run:
     - python >=${{ python_min }}
-    - polars >=0.20.0
+    - polars >=1.18.0
     - numpy >=1.21.0
-    - networkx >=2.5
+    - networkx >=2.6
 
 tests:
   - python:

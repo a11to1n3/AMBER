@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ambr"
 version = "0.8.0"
-description = "AMBER ABM: Agent-based Modeling with Blazingly Efficient Records"
+description = "AMBER ABM: agent-based modeling in Python on Polars columns, with optional GPU execution"
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.10"
 license = "BSD-3-Clause"
@@ -15,9 +15,12 @@ authors = [
 ]
 keywords = [
     "agent-based modeling",
+    "agent-based simulation",
     "ABM",
     "simulation",
+    "complex systems",
     "polars",
+    "gpu",
     "multi-agent systems",
     "scientific computing"
 ]
@@ -29,14 +32,18 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Artificial Intelligence"
 ]
 dependencies = [
-    "polars>=0.20.0",
+    # The oldest versions on which the full test suite passes; CI checks them.
+    # Polars 1.18 is the first that builds Python ints beyond Int64.
+    "polars>=1.18.0",
     # 1.21 is the first NumPy line with Python 3.10 wheels (matches requires-python).
     "numpy>=1.21.0",
-    "networkx>=2.5",
+    # networkx 2.6 is the first that imports with NumPy 2.
+    "networkx>=2.6",
 ]
 
 [project.optional-dependencies]
@@ -44,7 +51,8 @@ dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.10.0",
-    "coverage>=7.0.0",
+    # 7.9 is the first with the ``core`` setting used in [tool.coverage.run].
+    "coverage>=7.9.0",
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
     "myst-parser>=0.18.0",
@@ -80,6 +88,12 @@ gpu = [
 viz = [
     "matplotlib>=3.3.0",
 ]
+# Results as pandas DataFrames: Polars' ``to_pandas()`` needs pyarrow.
+# The oldest versions on which CI's minimum-dependency job converts results.
+pandas = [
+    "pandas>=1.3.5",
+    "pyarrow>=7.0.0",
+]
 docs = [
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
@@ -98,6 +112,7 @@ examples = [
 
 [project.urls]
 Homepage = "https://github.com/a11to1n3/AMBER"
+Documentation = "https://ambr.readthedocs.io/"
 Repository = "https://github.com/a11to1n3/AMBER"
 Issues = "https://github.com/a11to1n3/AMBER/issues"
 Changelog = "https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md"
@@ -110,6 +125,11 @@ include-package-data = true
 where = ["src"]
 
 [tool.coverage.run]
+# Measure with the trace function on every Python version. From Python 3.14
+# coverage would use sys.monitoring, and AMBER runs agent calls in the Python
+# loop while a monitoring tool is registered, so the tests of batching, which
+# switch off only the trace-function check, would not batch.
+core = "ctrace"
 # The CuPy GPU backend and the batched-ensemble runner require CUDA hardware,
 # which CI runners do not have. They fall back to NumPy at import time but their
 # device kernels can only be exercised on a GPU, so exclude them from the

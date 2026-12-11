@@ -1242,6 +1242,8 @@ def _run_off_and_check(model_class, observe, params):
 @pytest.mark.parametrize("where", ["model", "agent private"])
 @pytest.mark.parametrize("name", list(_HELD_VALUES))
 def test_a_held_value_keeps_the_witness_and_check_matches_off(name, where):
+    if name == "numpy ufunc attribute" and not hasattr(np.maximum, "__dict__"):
+        pytest.skip("NumPy ufuncs take attributes from NumPy 2.2")
     make, use, observe = _HELD_VALUES[name]
     model_class, held = _held_value_model(make, use, where)
     plain_result, plain_seen, result, checked_seen = _run_off_and_check(
@@ -1526,7 +1528,7 @@ _STILL_SKIPPED = {
         lambda: pl.col("x").is_in(list(range(10_000))), None, str, _EXPRESSION_NAMES,
     ),
     "expression with an Object literal": (
-        lambda: pl.lit(_Box([]), dtype=pl.Object),
+        lambda: pl.lit(_Box([]), dtype=pl.Object, allow_object=True),
         lambda value, agent_id: pl.select(value).item().item.append(agent_id),
         lambda value: pl.select(value).item().item,
         _EXPRESSION_NAMES,

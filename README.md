@@ -5,14 +5,14 @@ methods; run them as a Python loop, as batched column operations, or on an
 NVIDIA GPU.**
 
 [![PyPI](https://img.shields.io/pypi/v/ambr.svg)](https://pypi.org/project/ambr/)
-[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%20to%203.13-blue.svg)](https://pypi.org/project/ambr/)
+[![Python 3.10–3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](https://pypi.org/project/ambr/)
 [![CI](https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml/badge.svg)](https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/a11to1n3/AMBER/graph/badge.svg)](https://codecov.io/gh/a11to1n3/AMBER)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3_Clause-blue.svg)](https://github.com/a11to1n3/AMBER/blob/main/LICENSE)
 
 [Documentation](https://ambr.readthedocs.io/) ·
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
-[Examples](https://github.com/a11to1n3/AMBER/tree/main/examples) ·
+[Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
@@ -24,16 +24,22 @@ operations on CPU, or on an NVIDIA GPU through CuPy. AMBER batches supported
 agent rules automatically and can check whether a step depends on the order
 in which agents act. It is unrelated to the Amber molecular dynamics package.
 
+[![A forest fire spreading, two groups of households sorting into clusters, and boids forming flocks](https://raw.githubusercontent.com/a11to1n3/AMBER/main/docs/examples/images/models.gif)](https://ambr.readthedocs.io/en/latest/examples/index.html)
+
+Three of the [example models](https://ambr.readthedocs.io/en/latest/examples/index.html), each drawn from the states
+that AMBER recorded.
+
 ## Install
 
 ```bash
 pip install ambr
 ```
 
-Python 3.10 to 3.13. Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
+Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
+(pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba),
-`ambr[viz]` (matplotlib), and `ambr[advanced]` (SMAC calibration with a
-RandomForest surrogate).
+`ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames), and
+`ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 To watch a run, `am.view(model, steps=50, color="wealth")` plays it in
 Jupyter, and `.save("run.html")` writes the player to one file (three.js, no
@@ -42,32 +48,73 @@ extra packages; see the
 
 ## Example
 
+Every agent starts with 10 coins. At each step, every agent that has a coin
+gives one to a random agent. You can run it in the browser, without
+installing anything:
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb)
+
 ```python
 import ambr as am
+import numpy as np
 
-class Person(am.Agent):
+class WealthAgent(am.Agent):
     def setup(self):
-        self.age = 0
-        self.active = self.id % 2 == 0
+        self.wealth = 10
 
     def step(self):
-        if self.active:
-            self.age += 1
+        # Give one coin to a random agent.
+        if self.wealth > 0:
+            recipient = self.model.agents.random_agent()
+            recipient.wealth += 1
+            self.wealth -= 1
 
-class Population(am.Model):
+class WealthModel(am.Model):
     def setup(self):
-        self.add_agents(self.p.n, agent_class=Person)
+        self.add_agents(self.p.n, agent_class=WealthAgent)
 
     def step(self):
         self.agents.step()
 
-results = Population({"n": 1_000, "steps": 3}).run()
-print(results.info["auto_batch"])  # {'enabled': True, 'batches': 3, 'agent_calls': 3000, 'fallbacks': []}
+    def update(self):
+        wealth = np.sort(self.agents.wealth.to_numpy())
+        richest = wealth[-(len(wealth) // 10):]
+        self.record_model("richest_share", richest.sum() / wealth.sum())
+
+results = WealthModel({"n": 1_000, "steps": 200, "seed": 42}).run()
+share = results.model["richest_share"]
+print(f"The richest 10% own {share[0]:.0%} of the coins after step 1, {share[-1]:.0%} after step {len(share)}")
 ```
 
-AMBER recognized the rule and replaced 3,000 Python calls with three column
-updates. The model declaration stays the same; the run call chooses how it
-executes:
+```text
+The richest 10% own 12% of the coins after step 1, 28% after step 200
+```
+
+Everyone starts equal and every recipient is picked at random, yet inequality
+grows.
+
+### Run it faster
+
+The model above runs `step()` for one agent at a time. To run many agents,
+add a `step_vectorized()` method that moves all the coins at once:
+
+```python
+class ColumnWealthModel(WealthModel):
+    def step_vectorized(self):
+        donors = self.agents.where(self.agents.wealth > 0)
+        donors.wealth -= 1
+        recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
+        self.agents.at[recipients].scatter_add(wealth=1)
+```
+
+`run()` uses `step_vectorized()` when a model has one. With 100,000 agents and
+200 steps, `ColumnWealthModel` takes about a second on an Apple M2 Pro, and
+`WealthModel` about half a minute. All agents now give at the same time
+instead of one after another, so the results differ slightly.
+
+A rule that only changes the agent's own fields needs no second version: AMBER
+[batches it automatically](https://ambr.readthedocs.io/en/latest/going_faster.html).
+
+The run call chooses how a model executes:
 
 | Run call | Execution |
 | --- | --- |

@@ -23,6 +23,28 @@ except Exception:  # pragma: no cover - scipy is an optional accelerator
 
 _KDTREE_MIN_AGENTS = 2000  # below this, vectorized numpy brute force is faster
 
+
+def _object_values(df: pl.DataFrame, column: str) -> list:
+    """Values of an Object column as a list; all ``None`` when the column is missing."""
+    if column in df.columns:
+        return df[column].to_list()
+    return [None] * df.height
+
+
+def _with_object_values(df: pl.DataFrame, column: str, updates: dict) -> pl.DataFrame:
+    """Return ``df`` with ``column`` set to ``updates[agent_id]`` for those agents.
+
+    The column holds Python objects (position tuples or ``None``) and is
+    rebuilt from a list, which every supported Polars version accepts:
+    Polars 0.20 cannot build ``pl.lit(None, dtype=pl.Object)``. A missing
+    column is created, so an environment set up before its agents were added
+    still records positions.
+    """
+    ids = df['id'].to_list()
+    current = _object_values(df, column)
+    values = [updates[i] if i in updates else v for i, v in zip(ids, current)]
+    return df.with_columns(pl.Series(column, values, dtype=pl.Object))
+
 @dataclass
 class Position:
     """Represents a position in any topology."""
@@ -366,12 +388,7 @@ class GridEnvironment(Environment):
         self._ensure_grid_position_column()
         if self.df.is_empty() or agent_id not in self.df['id'].to_list():
             raise KeyError(f"agent {agent_id} not in model population")
-        self.df = self.df.with_columns(
-            pl.when(pl.col('id') == agent_id)
-            .then(pl.lit(pos, dtype=pl.Object))
-            .otherwise(pl.col('grid_position'))
-            .alias('grid_position')
-        )
+        self.df = _with_object_values(self.df, 'grid_position', {int(agent_id): pos})
 
     def add_agent(self, agent, pos) -> None:
         """Place an :class:`~ambr.agent.Agent` (or raw id) at ``pos``."""
@@ -384,13 +401,7 @@ class GridEnvironment(Environment):
         agent_id = self.get_agent_at_pos(pos)
         if agent_id is None:
             return None
-        self._ensure_grid_position_column()
-        self.df = self.df.with_columns(
-            pl.when(pl.col('id') == agent_id)
-            .then(pl.lit(None, dtype=pl.Object))
-            .otherwise(pl.col('grid_position'))
-            .alias('grid_position')
-        )
+        self.df = _with_object_values(self.df, 'grid_position', {int(agent_id): None})
         return agent_id
 
     def get_empty_cells_in_radius(self, pos, radius: int) -> List[Tuple]:
@@ -424,14 +435,8 @@ class GridEnvironment(Environment):
 
         # Update agent position
         if hasattr(self, 'df') and not self.df.is_empty():
-            # Ensure tuple is treated as object
-            coords_val = tuple(coords)
-            self.df = self.df.with_columns([
-                pl.when(pl.col('id') == agent_id)
-                .then(pl.lit(coords_val, dtype=pl.Object))
-                .otherwise(pl.col('grid_position'))
-                .alias('grid_position')
-            ])
+            self.df = _with_object_values(self.df, 'grid_position',
+                                          {int(agent_id): tuple(coords)})
 
 class SpaceEnvironment(Environment):
     """N-dimensional continuous space environment."""
@@ -457,7 +462,7 @@ class SpaceEnvironment(Environment):
             self.df = model.agents_df
             if 'space_position' not in self.df.columns:
                 self.df = self.df.with_columns(
-                    pl.lit(None, dtype=pl.Object).alias('space_position')
+                    pl.Series('space_position', [None] * self.df.height, dtype=pl.Object)
                 )
             if 'space_distance' not in self.df.columns:
                 self.df = self.df.with_columns(
@@ -471,14 +476,24 @@ class SpaceEnvironment(Environment):
         the tuple-valued ``space_position`` column is unpacked into a contiguous
         matrix for vectorized distance queries.
         """
-        if not hasattr(self, 'df') or self.df.is_empty():
+        df = self.df if hasattr(self, 'df') else pl.DataFrame()
+        # Skip unplaced agents in Python: on an Object column, Polars 0.20's
+        # is_not_null() reports None values as present.
+        placed = [(i, p) for i, p in zip(df['id'].to_list(), _object_values(df, 'space_position'))
+                  if p is not None] if not df.is_empty() else []
+        if not placed:
             return np.empty(0, dtype=np.int64), np.empty((0, self.dimensions))
-        sub = self.df.filter(pl.col('space_position').is_not_null())
-        if sub.is_empty():
-            return np.empty(0, dtype=np.int64), np.empty((0, self.dimensions))
-        ids = sub['id'].to_numpy()
-        pos = np.asarray(sub['space_position'].to_list(), dtype=np.float64)
+        ids = np.asarray([i for i, _ in placed], dtype=np.int64)
+        pos = np.asarray([p for _, p in placed], dtype=np.float64)
         return ids, pos
+
+    def _position_of(self, agent_id):
+        """The agent's position, or ``None`` when it is unknown or unplaced."""
+        df = self.df
+        if df.is_empty() or 'space_position' not in df.columns:
+            return None
+        rows = df.filter(pl.col('id') == agent_id)
+        return None if rows.is_empty() else rows['space_position'].item()
 
     def _distances_to(self, query, pos):
         """Vectorized Euclidean distances from ``query`` (d,) to ``pos`` (M, d).
@@ -507,10 +522,7 @@ class SpaceEnvironment(Environment):
         if isinstance(pos_or_agent_id, (list, tuple)):
             query = pos_or_agent_id
         else:
-            match = self.df.filter(pl.col('id') == pos_or_agent_id)
-            if match.is_empty():
-                return []
-            query = match['space_position'].item()
+            query = self._position_of(pos_or_agent_id)
             if query is None:
                 return []
 
@@ -539,9 +551,7 @@ class SpaceEnvironment(Environment):
         agent_ids = np.asarray(agent_ids).ravel()
         mapping = {int(i): tuple(float(c) for c in row)
                    for i, row in zip(agent_ids, coords)}
-        new = [mapping.get(int(i), p) for i, p in
-               zip(self.df['id'].to_list(), self.df['space_position'].to_list())]
-        self.df = self.df.with_columns(pl.Series('space_position', new, dtype=pl.Object))
+        self.df = _with_object_values(self.df, 'space_position', mapping)
 
     def get_distance(self, pos1_or_agent1, pos2_or_agent2) -> float:
         """Calculate Euclidean distance between two positions or agents."""
@@ -551,18 +561,8 @@ class SpaceEnvironment(Environment):
             return self._calculate_distance(pos1, pos2)
         else:
             # Agent IDs
-            if self.df.is_empty():
-                return float('inf')
-
-            pos1_rows = self.df.filter(pl.col('id') == pos1_or_agent1)
-            pos2_rows = self.df.filter(pl.col('id') == pos2_or_agent2)
-
-            if pos1_rows.is_empty() or pos2_rows.is_empty():
-                return float('inf')
-
-            pos1 = pos1_rows['space_position'].item()
-            pos2 = pos2_rows['space_position'].item()
-
+            pos1 = self._position_of(pos1_or_agent1)
+            pos2 = self._position_of(pos2_or_agent2)
             if pos1 is None or pos2 is None:
                 return float('inf')
 
@@ -810,7 +810,10 @@ class NetworkEnvironment(Environment):
 
         # Update agent position
         if hasattr(self, 'df') and not self.df.is_empty():
-            self.df = self.df.with_columns([
+            df = self.df
+            if 'node_id' not in df.columns:  # environment created before its agents
+                df = df.with_columns(pl.lit(None, dtype=pl.Int64).alias('node_id'))
+            self.df = df.with_columns([
                 pl.when(pl.col('id') == agent_id)
                 .then(pl.lit(new_position.coordinates[0]))
                 .otherwise(pl.col('node_id'))

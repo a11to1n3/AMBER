@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 NOTEBOOKS = (
+    EXAMPLES / "quickstart.ipynb",
     EXAMPLES / "button_network_simulation.ipynb",
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
@@ -62,6 +63,11 @@ def test_example_notebooks_execute(path: Path):
             continue
         src = cell.get("source", "")
         text = "".join(src) if isinstance(src, list) else str(src)
+        # IPython commands such as ``%pip install`` are not Python.
+        text = "".join(
+            line for line in text.splitlines(keepends=True)
+            if not line.lstrip().startswith(("%", "!"))
+        )
         if not text.strip():
             continue
         try:

@@ -12,6 +12,64 @@
   links read at every frame, `cells=` draws a 2D layer under the agents, and
   a chart follows the model reporters. It needs no extra Python packages.
   See `docs/viewer.rst`.
+- The README and the docs home page show three example models running: a
+  forest fire, Schelling segregation and flocking. The examples page of the
+  docs is a gallery with a picture of each model (wealth, forest fire,
+  segregation, flocking, virus spread, button network), what the model
+  does, which parts of AMBER it uses, and links to its script and notebook.
+- `docs/make_gallery.py` (`make gallery`) draws the pictures by running the
+  example scripts and recording the state of each model after every step.
+  Tests check that the script's list of pictures, the picture files and the
+  page agree, that the page lists every file in `examples/`, and that the
+  script draws every picture.
+- Python 3.14 is supported: the CI test matrix and the release wheel tests
+  run on it on Linux, macOS and Windows. Coverage runs of the test suite
+  measure with the trace function on every Python version
+  (`core = "ctrace"`). From Python 3.14 coverage.py measures with
+  `sys.monitoring` by default, and AMBER runs agent calls in the Python loop
+  while a monitoring tool is registered, as it does under a trace function.
+- `pip install "ambr[pandas]"` installs pandas and pyarrow, which
+  `results.model.to_pandas()` and `results.agents.to_pandas()` need. After a
+  plain `pip install ambr` these calls raised `ModuleNotFoundError` for
+  pyarrow. The oldest versions that convert results are pandas 1.3.5 and
+  pyarrow 7.0.0; the minimum-dependency CI job runs with them.
+- `examples/quickstart.ipynb` holds the wealth model of the README and the
+  quickstart, with a plot and the `step_vectorized()` version. The README,
+  the docs home page and the quickstart link to it on Colab. A test keeps its
+  code the same as the pages'.
+- The PyPI page links to the documentation, and its summary says what the
+  package is: "agent-based modeling in Python on Polars columns, with
+  optional GPU execution". The docs home page is titled "AMBER ABM:
+  agent-based modeling in Python", lists the features the README lists, and
+  no longer repeats the release notes. Docs pages on Read the Docs name one
+  canonical URL each, and their titles no longer carry the version.
+- `agents.random_agent()` returns a random agent of a view, drawn with
+  `model.rng`, for rules that act on another agent:
+  `self.model.agents.random_agent().wealth += 1`. It takes the place of
+  `agents.by_id(agents.random())`, whose `random()` returns an id.
+  `agents.random()` draws the same ids from the same seed as before, in less
+  time. On an Apple M2 Pro with 10,000 agents, a pick takes 0.5 microseconds
+  with `random_agent()`, and an id from `random()` 1.2 instead of 2.0
+  microseconds. `model.rng` takes about half the time it did to read.
+- `ambr` now requires Polars 1.18 (was 0.20) and networkx 2.6 (was 2.5);
+  NumPy stays at 1.21. These are the oldest versions on which the full test
+  suite passes. On Polars 1.17, 2 tests fail, both writing integers beyond
+  the Int64 range, and older versions fail more. networkx 2.5 cannot be
+  imported with NumPy 2, so `import ambr` failed with that pair. The
+  minimum-dependency CI job now runs the full test suite on Polars 1.18.0,
+  NumPy 1.21.6 and networkx 2.6, in place of eight test files.
+- A `SpaceEnvironment` or `NetworkEnvironment` created before
+  `add_agents()` now records positions: its column is created when the
+  first agent is placed. Before, `set_position()` and `move_agent()`
+  raised a missing-column error.
+- On NumPy before 1.25, writing integers beyond the Int64 maximum into an
+  Int64 column, for example from an agent rule, raised a Polars
+  `InvalidOperationError` instead of giving the column a type that holds
+  them. The range check compared uint64 values with the Int64 bounds in
+  float64, where 2**63 equals 2**63 - 1; it now compares Python integers.
+- A model parameter that Polars cannot put in a column, such as a dict of
+  NumPy arrays on Polars 1.30, no longer stops the model from being created:
+  its column in `model.model_df` holds the value as a Polars Object.
 - A Python-loop call (`agents.step()`, `agents.call()`,
   `activate_agents()`) gives the same agent table as writes queued one by
   one when code changes the table without the write queue before the next

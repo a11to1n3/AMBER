@@ -34,7 +34,7 @@ Polars version. Zero-copy is an optimisation that is *measured at runtime* (via
 ``numpy.shares_memory``), never assumed. The only public-API calls used --
 ``Series.to_numpy()`` (no kwargs), ``pl.Series(name, ndarray)``,
 ``DataFrame.select/with_columns/drop/get_column``, ``Series.n_chunks/rechunk``
--- have been stable across the Polars 0.20 -> 1.x line.
+-- are stable across the supported Polars versions.
 """
 
 from typing import List, Tuple

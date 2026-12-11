@@ -76,7 +76,9 @@ def array_exact(xp: Any, values: Any, dtype: Any) -> bool:
             return True
         info = np.iinfo(dtype)
         if source.kind in "iu":
-            return bool(values.min() >= info.min) and bool(values.max() <= info.max)
+            # Compared as Python ints: NumPy before 1.25 compares uint64 with
+            # an int64 bound in float64, where 2**63 equals 2**63 - 1.
+            return int(values.min()) >= info.min and int(values.max()) <= info.max
         if not bool(xp.isfinite(values).all()) or not bool((values == xp.trunc(values)).all()):
             return False
         return bool(values.min() >= float(info.min)) and bool(values.max() < float(info.max) + 1.0)

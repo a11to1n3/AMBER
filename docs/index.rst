@@ -1,7 +1,23 @@
-AMBER ABM Documentation
-=======================
+AMBER ABM: agent-based modeling in Python
+=========================================
 
-**AMBER ABM** (Agent-based Modeling with Blazingly Efficient Records) is a powerful Python framework for building and running agent-based models. It provides a comprehensive toolkit for researchers and practitioners to create complex simulations with ease. It is unrelated to the Amber molecular dynamics package.
+.. meta::
+   :description: AMBER ABM is a Python framework for agent-based modeling. Agents are stored in a Polars table, and the same model runs as a Python loop, as batched column operations, or on an NVIDIA GPU.
+
+**AMBER ABM** (Agent-based Modeling with Blazingly Efficient Records) is a
+Python framework for agent-based modeling. It keeps the whole population in
+one Polars table, and each agent object is a view of its row. The same model
+can therefore run agent by agent, as whole-column operations on CPU, or on an
+NVIDIA GPU through CuPy. It is unrelated to the Amber molecular dynamics
+package.
+
+.. image:: examples/images/models.gif
+   :alt: A forest fire spreading, two groups of households sorting into clusters, and boids forming flocks
+   :target: examples/index.html
+   :align: center
+
+Three of the example models, each drawn from the states that AMBER recorded.
+:doc:`examples/index` shows all of them.
 
 .. image:: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml/badge.svg
    :target: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml
@@ -22,27 +38,24 @@ AMBER ABM Documentation
 Features
 --------
 
-* **AgentPy-shaped OOP + vectorized lanes** on the same model (see
-  :doc:`from_agentpy` and :doc:`going_faster`)
-* **Vectorized view API**: ``where`` / ``at`` / ``set`` / ``scatter_add`` —
-  do not mutate ``agents.array(...)`` in place on CPU
-* **Snapshot-view contract**: opt-in **operational** monitor (not a schedule
-  proof; default ``off``)
-* **CPU acceleration**: optional Numba (``pip install 'ambr[perf]'``) —
-  recommended on Mac / no-CUDA
-* **Device placement**: Keras-style ``model.cpu(mode=...).run()`` /
-  ``model.gpu().run()`` (GPU is **vectorized-only**, **NVIDIA + CuPy** only —
-  not Apple Metal/MPS); see :doc:`going_faster`
-* **GPU ensemble**: ``GPUEnsembleRunner`` for many short runs; parallelism is
-  **never** automatic from a single ``.run()``
-* **OOP activation helpers**: ``activate_agents("random"|"sequential"|"simultaneous")``
+* **Automatic batching** of supported agent rules on CPU and GPU, such as
+  own-field updates with ``if``/``elif``/``else`` over integer, float and
+  Boolean fields, and bounded random walks, with the Python loop's results
+  (:doc:`which rules <going_faster>`).
+* **Column operations** when you want them: ``agents.where(...)``,
+  ``agents.at[ids].scatter_add(...)`` and a ``step_vectorized()`` hook.
+* **Order checks**: ``contract="check"`` reports activation races, replays a
+  reported pair in swapped order to confirm it, and certifies order
+  independence for supported CPU sweeps (:doc:`contract <api/contract>`).
+* **Reproducible randomness**: a seeded ``self.rng`` and keyed
+  ``self.draw("event")`` values that do not depend on activation order. The
+  four timed GPU benchmark models use a counter-based generator internally
+  (:doc:`keyed GPU draws <api/gpu>`).
+* **Many runs**: ``Experiment``, ``ParallelRunner``, grid, random and SMAC
+  search, and ``GPUEnsembleRunner`` for many small runs in one GPU pass.
+* **Spaces**: grid, continuous and network environments.
 * **Browser viewer**: ``am.view(model, steps=...)`` records a run and plays it
-  in Jupyter or a saved HTML file (three.js); see :doc:`viewer`
-* **Viz helpers**: ``plot_timeseries`` / ``plot_grid`` (``ambr[viz]``)
-* **Environments**: grid, continuous space, and network topologies
-* **Optimization**: grid / random / Bayesian (SMAC) and GPU-batched calibration
-* **RunResults**: attribute or dict access; ``save`` / ``load``
-* **Reproducible**: seeded ``self.rng``; see :doc:`reproducibility`
+  in Jupyter or a saved HTML file (three.js); see :doc:`viewer`.
 
 Quick Start
 -----------
@@ -53,49 +66,51 @@ Install AMBER using pip:
 
    pip install ambr
 
-Create your first model:
+Create your first model. Every agent starts with 10 coins, and at each step
+every agent that has a coin gives one to a random agent:
 
 .. code-block:: python
 
    import ambr as am
+   import numpy as np
+
+   class WealthAgent(am.Agent):
+       def setup(self):
+           self.wealth = 10
+
+       def step(self):
+           # Give one coin to a random agent.
+           if self.wealth > 0:
+               recipient = self.model.agents.random_agent()
+               recipient.wealth += 1
+               self.wealth -= 1
 
    class WealthModel(am.Model):
-       # Declarative per-step metric -> results['model'].
-       model_reporters = {'total_wealth': lambda m: int(m.agents.wealth.sum())}
-
        def setup(self):
-           # Bulk-create the population in one columnar write — no per-agent loop.
-           self.add_agents(100, wealth=self.rng.integers(1, 10, size=100))
+           self.add_agents(self.p.n, agent_class=WealthAgent)
 
-       def step_vectorized(self):
-           # Every agent with wealth > 0 gives $1 to a random other agent.
-           donors = self.agents.where(self.agents.wealth > 0)
-           donors.wealth -= 1
-           recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
-           self.agents.at[recipients].scatter_add(wealth=1)
+       def step(self):
+           self.agents.step()
 
-   # Fluent placement: GPU when NVIDIA+CuPy available, else CPU vectorized
-   model = WealthModel({'steps': 50, 'seed': 42, 'show_progress': False})
-   if am.GPU_AVAILABLE:
-       results = model.gpu().run()
-   else:
-       results = model.cpu(mode="vectorized").run()
-   print(results.info)
-   print(results.model.tail(3).to_dicts())       # also results['model']
-   print(am.recommend(10_000))
+       def update(self):
+           wealth = np.sort(self.agents.wealth.to_numpy())
+           richest = wealth[-(len(wealth) // 10):]
+           self.record_model("richest_share", richest.sum() / wealth.sum())
 
-For more examples, check the ``examples/`` directory in the repository.
-See :doc:`changelog` for **0.8.0** (agent memory and networks stored in
-columns, faster batched sweeps), **0.7.1** (column writes that keep values exact on
-CPU and GPU, fallback reasons, ``compare_modes``, replay witnesses),
-**0.7.0** (keyed counter-based GPU draws), **0.6.1** (GPU column writes from CuPy arrays,
-activation replay that leaves the run unchanged, certificate scope),
-**0.6.0** (automatic batching, keyed draws, and supported CPU sweep
-certificates), **0.5.2** (counter-tape spec 2, contract scope,
-activation replay) and **0.5.0** (step-data integrity, versioned RunResults,
-strict optimization, extras / first-run honesty; GPU claims verified locally).
-Earlier 0.4.x notes: 0.4.7 label scrub; 0.4.6 doc-fence CI / RunResults I/O /
-1.0 prep; 0.4.5 ``ambr[gpu]``; 0.4.4 lanes and the operational contract.
+   results = WealthModel({"n": 1_000, "steps": 200, "seed": 42}).run()
+   share = results.model["richest_share"]
+   print(f"The richest 10% own {share[0]:.0%} of the coins after step 1, {share[-1]:.0%} after step {len(share)}")
+
+.. code-block:: text
+
+   The richest 10% own 12% of the coins after step 1, 28% after step 200
+
+Everyone starts equal and every recipient is picked at random, yet inequality
+grows. :doc:`quickstart` explains this model and makes it run faster.
+
+You can `run this example on Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
+without installing anything. More models are in :doc:`examples/index`, and
+the :doc:`changelog` lists what each release changed.
 
 Table of Contents
 -----------------
