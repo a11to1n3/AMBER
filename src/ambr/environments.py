@@ -616,6 +616,28 @@ def _queues_plainly(model: Any, state: Dict[str, Any]) -> bool:
     return execution is None or not (execution.tracked_agents or execution.config.device != "cpu")
 
 
+# What the occupancy helpers use of the grid when they scan the agent table.
+_SCAN_PARTS = (
+    "df", "positions", "empty_positions", "get_agent_at_pos", "_normalize_pos",
+    "_ensure_grid_position_column",
+)
+
+
+def _scans_plainly(grid: "GridEnvironment") -> bool:
+    """Whether a scan of the agent table by ``grid``'s helpers gives what the index holds.
+
+    False when its class, or the grid itself, replaces something that the
+    scan uses: it may have other cells than the index (``positions``), or
+    other agents on them (``get_agent_at_pos``).
+    """
+    if not grid.__dict__.keys().isdisjoint(_SCAN_PARTS):
+        return False
+    kind = type(grid)
+    return kind is GridEnvironment or all(
+        getattr(kind, name) is getattr(GridEnvironment, name) for name in _SCAN_PARTS
+    )
+
+
 @dataclass
 class Position:
     """Represents a position in any topology."""
@@ -898,9 +920,12 @@ class GridEnvironment(Environment):
 
         None when the helpers must scan the table instead: the model does not
         keep its table and pending writes as :class:`~ambr.model.Model` does
-        (see ``_queues_plainly``), or the ``id`` or ``grid_position`` column
-        holds what the index does not.
+        (see ``_queues_plainly``), the grid's class replaces a method that
+        the scan uses (see ``_scans_plainly``), or the ``id`` or
+        ``grid_position`` column holds what the index does not.
         """
+        if not _scans_plainly(self):
+            return None
         model = self.model
         state = getattr(model, "__dict__", None)
         if type(state) is not dict:

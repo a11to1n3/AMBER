@@ -157,11 +157,12 @@ def table_of(side):
 class Twin:
     """A ``GridEnvironment`` model and a ``ScanGrid`` model that get the same calls."""
 
-    def __init__(self, size=(5, 4), seed=0, agents=8, agent_class=Walker, torus=False, grids=1):
+    def __init__(self, size=(5, 4), seed=0, agents=8, agent_class=Walker, torus=False, grids=1,
+                 subclass=lambda grid_class: grid_class):
         self.size = size
         arguments = (size, seed, agents, agent_class, torus, grids)
-        self.fast = Side(GridEnvironment, *arguments)
-        self.scan = Side(ScanGrid, *arguments)
+        self.fast = Side(subclass(GridEnvironment), *arguments)
+        self.scan = Side(subclass(ScanGrid), *arguments)
         self.log: List[str] = []
 
     def same(self, call, note=""):
@@ -1049,6 +1050,114 @@ def test_a_grid_class_without_a_hash_scans_the_table():
     assert grid.remove_agent_from_pos((0, 1)) == 0
     assert len(grid.empty_positions()) == 8
     assert model.agents_df["grid_position"].to_list() == [None, (2, 2), None]
+
+
+def without_walls(grid_class):
+    class Walled(grid_class):
+        @property
+        def positions(self):
+            return [cell for cell in super().positions if sum(cell) % 3]
+    return Walled
+
+
+def with_closed_cells(grid_class):
+    class Closed(grid_class):
+        def empty_positions(self):
+            return [cell for cell in super().empty_positions() if cell[0] != 1]
+    return Closed
+
+
+def with_a_post(grid_class):
+    class Posted(grid_class):
+        def get_agent_at_pos(self, pos):
+            return 99 if tuple(pos or ()) == (1, 1) else super().get_agent_at_pos(pos)
+    return Posted
+
+
+def that_wraps(grid_class):
+    class Wrapped(grid_class):
+        def _normalize_pos(self, pos):
+            pos = super()._normalize_pos(pos)
+            return pos and tuple(value % 3 for value in pos)
+    return Wrapped
+
+
+def that_hides_an_agent(grid_class):
+    class Hiding(grid_class):
+        @property
+        def df(self):
+            return GridEnvironment.df.fget(self).filter(pl.col("id") != 2)
+
+        @df.setter
+        def df(self, frame):
+            GridEnvironment.df.fset(self, frame)
+    return Hiding
+
+
+def that_starts_at_the_origin(grid_class):
+    class Origin(grid_class):
+        def _ensure_grid_position_column(self):
+            if "grid_position" not in self.df.columns:
+                self.df = self.df.with_columns(object_column([(0, 0)] * self.df.height))
+    return Origin
+
+
+OVERRIDES = [without_walls, with_closed_cells, with_a_post, that_wraps, that_hides_an_agent,
+             that_starts_at_the_origin]
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("subclass", OVERRIDES)
+def test_a_grid_class_that_replaces_what_a_scan_uses_gets_what_it_says(subclass, seed):
+    rng = random.Random(seed)
+    twin = Twin(agents=6, seed=seed, subclass=subclass,
+                agent_class=None if subclass is that_hides_an_agent else Walker)
+    for agent_id in range(5):
+        twin.same(lambda side: side.grid().add_agent_from_id(agent_id, (agent_id, agent_id % 4)))
+    twin.same(lambda side: side.grid().get_random_empty_cell())
+    for _ in range(40):
+        note, call = helper_call(rng, twin, 0)
+        twin.same(call, note)
+    twin.same(table_of, "tables")
+    assert not twin.indexed()
+
+
+def test_a_grid_with_a_method_of_its_own_gets_what_it_says():
+    twin = placed_twin()
+    for side in (twin.fast, twin.scan):
+        side.grid().empty_positions = lambda: [(0, 5)]
+    assert twin.same(lambda side: side.grid().get_random_empty_cell()) == ("returned", (0, 5))
+    assert twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 1)) == ("returned", [])
+    for side in (twin.fast, twin.scan):
+        del side.grid().empty_positions
+    twin.check(table=True)
+    assert twin.indexed()
+
+
+def test_a_grid_class_that_replaces_other_methods_answers_from_the_index():
+    moves = []
+
+    class Counting(GridEnvironment):
+        def move_agent(self, agent_id, new_position):
+            moves.append(agent_id)
+            super().move_agent(agent_id, new_position)
+
+        def is_valid_position(self, position):
+            return super().is_valid_position(position) and position != (2, 2)
+
+        def get_random_empty_cell(self):
+            return super().get_random_empty_cell()
+
+    model = GridModel({"show_progress": False, "seed": 3})
+    model.add_agents(3, agent_class=Walker)
+    grid = Counting(model, size=3)
+    grid.add_agent_from_id(0, grid.get_random_empty_cell())
+    grid.move_agent(1, Position((1, 1), "grid"))
+    assert moves == [1] and grid.get_agent_at_pos((1, 1)) == 1
+    with pytest.raises(ValueError, match="invalid grid position"):
+        grid.add_agent_from_id(2, (2, 2))
+    assert grid._occupancy() is not None
+    assert model._pending_writes["grid_position"][1] == (1, 1)
 
 
 @pytest.mark.parametrize("size", [(4, 0), (3,), (2, 3, 2), 4])
