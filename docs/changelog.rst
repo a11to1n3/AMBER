@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* AMBER has a logo, an ant carrying a drop of amber, and a pattern of drops
+  that turn to point the same way. The README shows the logo in its title,
+  and the docs show it in the sidebar and the browser tab.
+  ``docs/make_pattern.py`` (``make pattern``) draws the pattern from a short
+  AMBER model in which each drop is an agent.
 * The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

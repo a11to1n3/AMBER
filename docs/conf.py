@@ -83,8 +83,17 @@ html_baseurl = os.environ.get('READTHEDOCS_CANONICAL_URL', '')
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ['_static']
 
-# The picture grid of the examples page.
-html_css_files = ['gallery.css']
+# The picture grid of the examples page, and the colours around the logo.
+html_css_files = ['gallery.css', 'logo.css']
+
+# The logo at the top of the sidebar, in place of the project's name, and the
+# icon in the browser tab.
+html_logo = '_static/logo/amber-logo-dark.svg'
+html_favicon = '_static/logo/favicon.ico'
+html_theme_options = {
+    'logo_only': True,
+    'style_nav_header_background': '#2b1708',
+}
 
 # -- Extension configuration -------------------------------------------------
 

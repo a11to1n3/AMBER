@@ -1,4 +1,4 @@
-# AMBER ABM
+# <img src="https://raw.githubusercontent.com/a11to1n3/AMBER/main/docs/_static/logo/amber-icon.svg" height="36" align="top" alt="Logo"> AMBER ABM
 
 **Agent-based modeling in Python on a columnar store. Write ordinary agent
 methods; run them as a Python loop, as batched column operations, or on an
