@@ -27,10 +27,10 @@ import polars as pl
 
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
-from .agent import Agent, class_assignments, id_assignments
+from .agent import REMOVED, Agent, class_assignments, id_assignments
 from .base import (
-    BaseAgent, Calls, SkippedAgent, end_active_sweep, roster_added, roster_removed,
-    running_calls,
+    BaseAgent, Calls, SkippedAgent, end_active_sweep, instance_dict, roster_added,
+    roster_removed, running_calls,
 )
 from . import _sweep
 from . import base as _base
@@ -1411,6 +1411,17 @@ class AgentList(_BaseView):
             del self._agents_by_id[agent_id]
         self._note_departure(agent)
 
+    def _take_back(self, agent: Agent) -> None:
+        """Give a removed agent that is put into ``model.agents`` its row back."""
+        model = self.__dict__.get("model")
+        if (
+            isinstance(agent, BaseAgent)
+            and REMOVED in instance_dict(agent)
+            and self._is_model_list()
+            and agent.model is model
+        ):
+            model._add_row(agent)
+
     def _note_departure(self, agent: Agent) -> None:
         """``agent`` left the list: with no other agent left, the list is empty."""
         if not self._agent_objects:
@@ -1556,6 +1567,7 @@ class AgentList(_BaseView):
         raise TypeError(f"Invalid index type: {type(idx)}")
 
     def __setitem__(self, idx, agent) -> None:
+        self._take_back(agent)
         old = self._agent_objects[idx]
         self._untrack_agent(old)
         self._agent_objects[idx] = agent
@@ -1578,11 +1590,19 @@ class AgentList(_BaseView):
     # --- list-like mutation --------------------------------------------------
 
     def append(self, agent: Agent) -> None:
+        """Put ``agent`` at the end of this list.
+
+        On ``model.agents``, an agent that was removed
+        (:meth:`ambr.Agent.remove`) is an agent of the model again, as with
+        ``model.add_agent(agent)``. The same holds for :meth:`extend`,
+        :meth:`insert` and an assignment to a place of the list.
+        """
+        self._take_back(agent)
         self._track_agent(agent)
 
     def extend(self, agents: List[Agent]) -> None:
         for a in agents:
-            self._track_agent(a)
+            self.append(a)
 
     def remove(self, agent: Agent) -> None:
         """Take ``agent`` out of this list.
@@ -1631,6 +1651,7 @@ class AgentList(_BaseView):
         return a
 
     def insert(self, idx: int, agent: Agent) -> None:
+        self._take_back(agent)
         self._end_own_sweep()
         self._agent_objects.insert(idx, agent)
         aid = getattr(agent, "id", None)

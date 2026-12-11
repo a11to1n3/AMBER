@@ -229,6 +229,63 @@ def test_add_agent_takes_a_removed_agent_back():
     assert model.agents_df["energy"].to_list() == [5, 5, 5, 4]
 
 
+class Walker(am.Agent):
+    def setup(self):
+        self.energy = self.id
+
+    def step(self):
+        self.energy += 10
+
+
+def _set_place(agents, agent):
+    agents.append(Walker(agents.model, 9))
+    agents[len(agents) - 1] = agent
+
+
+@pytest.mark.parametrize(
+    "put_back, order",
+    [
+        (lambda agents, agent: agents.append(agent), [1, 2, 3, 0]),
+        (lambda agents, agent: agents.extend([agent]), [1, 2, 3, 0]),
+        (lambda agents, agent: agents.insert(0, agent), [0, 1, 2, 3]),
+        (_set_place, [1, 2, 3, 0]),
+        (lambda agents, agent: agents.model.add_agent(agent), [1, 2, 3, 0]),
+    ],
+    ids=["append", "extend", "insert", "setitem", "add_agent"],
+)
+@pytest.mark.parametrize("read_between", [False, True])
+def test_a_removed_agent_put_back_into_the_model_list_has_a_row(put_back, order, read_between):
+    model = am.Model(_params())
+    model.add_agents(4, agent_class=Walker)
+    agent = model.agents.by_id(0)
+    agent.energy = 7
+    model.agents.remove(agent)
+    if read_between:
+        assert model.agents_df["id"].to_list() == [1, 2, 3]
+    put_back(model.agents, agent)
+    model.agents.step()
+    assert [a.id for a in model.agents] == order
+    assert model.agents_df["id"].to_list() == [1, 2, 3, 0]
+    assert model.agents_df["energy"].to_list() == [11, 12, 13, 17]
+    assert model.agents.energy.to_list() == [a.energy for a in model.agents]
+    agent.remove()
+    assert [a.id for a in model.agents] == [1, 2, 3]
+    assert model.agents_df["id"].to_list() == [1, 2, 3]
+
+
+def test_a_removed_agent_put_into_another_list_stays_removed():
+    model = _flock()
+    agent = model.agents.by_id(0)
+    graves = am.AgentList(model)
+    agent.remove()
+    graves.append(agent)
+    assert [a.id for a in graves] == [0]
+    assert model.agents_df["id"].to_list() == [1, 2, 3]
+    other = _flock()
+    other.agents.append(agent)
+    assert other.agents_df["id"].to_list() == [0, 1, 2, 3]
+
+
 def test_a_column_named_remove_keeps_working():
     class Flagged(am.Agent):
         def setup(self):

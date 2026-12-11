@@ -4449,7 +4449,20 @@ class Model(BaseModel):
 
     # --- Agent Management Delegates ---
     def add_agent(self, agent: Agent):
-        """Add a single agent. Prefer :meth:`add_agents` for bulk creation."""
+        """Add a single agent. Prefer :meth:`add_agents` for bulk creation.
+
+        An agent that was removed (:meth:`ambr.Agent.remove`) is an agent of
+        the model again, with its id and the values that the object holds.
+        """
+        self._add_row(agent)
+        from .sequences import AgentList
+        if isinstance(self.agents, AgentList):
+            self.agents.append(agent)
+            if self.agents.agent_type is None:
+                self.agents.agent_type = type(agent)
+
+    def _add_row(self, agent: Agent) -> None:
+        """Give ``agent`` a row at the end of the agent table."""
         attrs = raw_dict(agent)
         if REMOVED in attrs:
             # An agent removed earlier is an agent of the model again.
@@ -4473,12 +4486,6 @@ class Model(BaseModel):
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
-
-        from .sequences import AgentList
-        if isinstance(self.agents, AgentList):
-            self.agents.append(agent)
-            if self.agents.agent_type is None:
-                self.agents.agent_type = type(agent)
 
     def add_agents(
         self,
@@ -4608,7 +4615,7 @@ class Model(BaseModel):
                                         vals.append(None)
                         agents = self.agents if into is None else into
                         if isinstance(agents, AgentList):
-                            agents.append(agent)
+                            agents._track_agent(agent)
                             if agents.agent_type is None:
                                 agents.agent_type = agent_class
                 # Merge extras into columns, with explicit columns taking priority

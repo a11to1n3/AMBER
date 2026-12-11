@@ -150,8 +150,9 @@ null for it and a write raises ``KeyError``.
 The object keeps ``id``, ``model`` and the values of its attributes. An
 assignment to it afterwards changes only the object. No later agent gets its
 id. A second ``remove()`` does nothing, and so does ``remove()`` on an agent
-that no list of the model holds. ``model.add_agent(agent)`` gives a removed
-agent a row again.
+that no list of the model holds. ``model.add_agent(agent)`` and
+``model.agents.append(agent)`` give a removed agent a row again, at the end
+of the agent table, and so do ``extend`` and ``insert`` on ``model.agents``.
 
 ``model.agents.remove(agent)`` does the same as ``agent.remove()``.
 ``remove(agent)`` on any other list, and ``pop()`` and ``clear()`` on every
