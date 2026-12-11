@@ -4660,7 +4660,7 @@ class Model(BaseModel):
                         if isinstance(agents, AgentList):
                             agents._track_agent(agent)
                             if agents.agent_type is None:
-                                agents.agent_type = agent_class
+                                agents.agent_type = type(agent)
                 # Merge extras into columns, with explicit columns taking priority
                 for k, vals in extras.items():
                     if k not in agent_columns:
@@ -4689,13 +4689,14 @@ class Model(BaseModel):
             self._bump_id_version()
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
-            for cls in (agent_class,) if isinstance(agent_class, type) else set(map(type, made)):
+            classes = {agent_class} if isinstance(agent_class, type) else set(map(type, made))
+            for cls in classes:
                 if issubclass(cls, BaseAgent):
                     ensure_columns(cls, self.population.data.columns)
             if into is not None:
                 self._listed_agents.update(zip(range(start_id, start_id + n), made))
             refresh_tracked_device_columns(self)
-            return self._created(listed, start_id, n, agent_class)
+            return self._created(listed, start_id, n, classes.pop() if len(classes) == 1 else None)
 
         self.population._append_agents(n, self.t, columns)
         self._list_whole_table()

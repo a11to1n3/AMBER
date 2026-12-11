@@ -82,6 +82,15 @@ def test_assigning_the_result_for_rows_only_to_model_agents():
     assert results.agents["energy"].to_list() == [4, 4, 7]
 
 
+def test_a_function_can_make_the_agents():
+    model = am.Model(_params())
+    wolves = model.add_agents(2, agent_class=lambda model, agent_id: Wolf(model, agent_id))
+    assert wolves.hunt().tolist() == [0, 1]
+    for wolf in list(wolves):
+        wolf.remove()
+    assert len(wolves.hunt()) == 0 and len(model.agents.hunt()) == 0
+
+
 def test_other_values_can_be_assigned_to_model_agents():
     model = _meadow()
     roster = model.agents
