@@ -6,7 +6,8 @@ household is happy when at least ``want_similar`` of its neighbours (the up
 to eight cells around it) are of its own group; a household with no
 neighbours is happy. At every step the unhappy households move, each to a
 different empty cell picked at random, and then every household looks at its
-neighbours again.
+neighbours again. If there are fewer empty cells than unhappy households, a
+random choice of the households moves.
 
 The agent table has one row per household, with the columns ``x``, ``y``,
 ``group`` and ``happy``. A step reads these columns as NumPy arrays, works on
@@ -75,11 +76,13 @@ class SchellingModel(am.Model):
         )
 
         # The unhappy households move, each to a different empty cell. If
-        # there are more of them than empty cells, the last ones stay.
+        # there are more of them than empty cells, a random choice moves.
         occupied = np.zeros(size * size, dtype=bool)
         occupied[y * size + x] = True
         empty = self.rng.permutation(np.flatnonzero(~occupied))
-        movers = np.flatnonzero(~happy)[: empty.size]
+        movers = np.flatnonzero(~happy)
+        if movers.size > empty.size:
+            movers = self.rng.choice(movers, size=empty.size, replace=False)
         cells = empty[: movers.size]
         x[movers], y[movers] = cells % size, cells // size
 

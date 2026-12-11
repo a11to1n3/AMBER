@@ -36,16 +36,18 @@ household of that group lives; adding up the eight shifted copies of
 .. literalinclude:: ../examples/schelling_vectorized.py
    :pyobject: share_similar
 
-A step reads the columns as NumPy arrays, gives every unhappy household a
-different empty cell, works out who is happy at the new positions, and
+A step reads the columns as NumPy arrays, moves unhappy households to
+different empty cells, works out who is happy at the new positions, and
 writes the three changed columns back. No line of it runs once per
 household.
 
 .. literalinclude:: ../examples/schelling_vectorized.py
    :pyobject: SchellingModel.step
 
-All unhappy households move at the same time, so a cell that one of them
-leaves is free only from the next step on.
+The households move at the same time, so a cell that one of them leaves is
+free only from the next step on. When there are fewer empty cells than
+unhappy households, a random choice of the households moves and the others
+stay for that step.
 
 With a method per household
 ---------------------------
