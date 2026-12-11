@@ -359,9 +359,9 @@ def test_the_virus_page_states_what_its_runs_give():
     words = _words("virus_on_network")
     assert "runs of 100 steps with the seeds 0 to 4" in words
 
-    def runs(model_class=virus.VirusOnNetworkModel, **changed):
+    def runs(model_class=virus.VirusOnNetworkModel, seeds=range(5), **changed):
         tables = []
-        for seed in range(5):
+        for seed in seeds:
             model = model_class({**QUIET, "seed": seed, **changed})
             assert model.p.steps == 100
             tables.append(model.run().model)
@@ -388,9 +388,11 @@ def test_the_virus_page_states_what_its_runs_give():
     assert last(tables, "resistant") == [0] * 5
     assert f"the virus stays: {_span(last(tables, 'infected'))} nodes are infected at step 100." in words
 
-    tables = runs(spread_chance=0.03)
-    assert last(tables, "infected") == [0] * 5
-    assert f"it dies out before it spreads: at most {max(most(tables))} nodes are infected" in words
+    peaks = most(runs(seeds=range(100), spread_chance=0.03))
+    assert (
+        "With the seeds 0 to 99 at most 7 nodes are infected at the same step in "
+        f"{sum(peak <= 7 for peak in peaks)} runs, and at most {max(peaks)} in the others."
+    ) in words
 
     assert (
         f'With ``"avg_degree": 1.0`` the network is in small pieces and at most '

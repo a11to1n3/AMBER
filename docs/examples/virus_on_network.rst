@@ -28,6 +28,9 @@ data. Every node is susceptible, infected or resistant. At each step
 A node infected at a step starts to infect others and to run checks at the
 next step. A resistant node stays resistant.
 
+NetLogo's model links nodes that are near each other, and its nodes run the
+check on a timer. Its default parameters are different.
+
 The virus spreads from the first infected nodes through the network. As more
 nodes become resistant it finds fewer nodes to pass to, and it dies out
 before it has reached every node.
@@ -85,8 +88,9 @@ are resistant.
 **Take the resistance away.** With ``"gain_resistance": 0.0`` no node becomes
 resistant and the virus stays: 139 to 150 nodes are infected at step 100.
 
-**Make the virus pass less often.** With ``"spread_chance": 0.03`` it dies
-out before it spreads: at most 7 nodes are infected at the same step.
+**Make the virus pass less often.** With ``"spread_chance": 0.03`` few nodes
+catch it. With the seeds 0 to 99 at most 7 nodes are infected at the same
+step in 80 runs, and at most 26 in the others.
 
 **Change the number of links.** With ``"avg_degree": 1.0`` the network is in
 small pieces and at most 6 nodes are infected at the same step; with
