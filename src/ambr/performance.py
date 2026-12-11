@@ -1351,7 +1351,12 @@ class ParallelRunner:
         show_progress: bool = True,
         **run_kwargs: Any,
     ) -> List[RunOutcome]:
-        """Run the same parameters with different random seeds."""
+        """Run the same parameters with different random seeds.
+
+        Each run uses the seed it is given; no seed is derived.
+        :func:`~ambr.iteration_seeds` gives the seeds that
+        ``Experiment(..., iterations=k)`` uses for one seed.
+        """
         param_list = [{**base_params, "seed": seed} for seed in seeds]
         return self.run(param_list, show_progress=show_progress, **run_kwargs)
 

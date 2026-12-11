@@ -56,6 +56,12 @@ Seed semantics (summary)
      - stdlib Random (AgentPy-shaped)
    * - ``nprandom``
      - Legacy alias of ``rng`` (deprecated → 1.0)
+   * - ``Experiment(..., iterations=k)``
+     - Iteration 0 runs with the given ``seed``; iteration ``i >= 1`` with
+       ``iteration_seeds(seed, k)[i]``. The ``run_seed`` column holds the
+       seed of each run (see :doc:`api/experiment`).
+   * - ``grid_search`` / ``random_search`` / ``bayesian_optimization``
+     - ``iterations=k`` averages over the same ``k`` seeds
 
 ``results.info`` provenance
 ---------------------------

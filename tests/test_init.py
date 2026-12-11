@@ -140,7 +140,7 @@ class TestPackageInitialization:
         # Define expected public exports
         expected_public = {
             'Model', 'Agent', 'BaseModel', 'BaseAgent',
-            'IntRange', 'Sample', 'Experiment',
+            'IntRange', 'Sample', 'Experiment', 'iteration_seeds',
             'AgentList',
             'GridEnvironment', 'SpaceEnvironment', 'NetworkEnvironment',
             'ParameterSpace', 'objective_function', 'grid_search',

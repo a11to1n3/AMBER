@@ -14,6 +14,27 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   and the docs show it in the sidebar and the browser tab.
   ``docs/make_pattern.py`` (``make pattern``) draws the pattern from a short
   AMBER model in which each drop is an agent.
+* ``Experiment(..., iterations=k)`` runs ``k`` different replicates of a
+  parameter combination that holds a ``seed``: iteration 0 runs with the given
+  seed and iteration ``i >= 1`` with a seed derived from it and ``i``, the first
+  32-bit word of ``numpy.random.SeedSequence(seed, spawn_key=(i,))``. Before,
+  all ``k`` runs used the given seed and were the same run. The experiment
+  returns the same frames every time it runs. The ``run_seed`` column of the
+  ``model`` and ``agents`` frames holds the seed each run used, and
+  ``info['run_seeds']`` lists the seeds of each combination; the ``seed``
+  column holds the given seed. A single model run with a ``run_seed`` as its
+  ``seed`` repeats that iteration. ``self.p.seed`` is the seed of the run, so a
+  model that used it to build the same world in every repeat needs a
+  parameter of its own for that. Results with ``iterations=1``, and results of
+  combinations without a ``seed``, are unchanged.
+* ``grid_search``, ``random_search`` and ``bayesian_optimization`` average their
+  ``iterations`` over the same seeds. Before, when the parameters held a ``seed``
+  the average was taken over ``k`` copies of one run. This includes every
+  ``bayesian_optimization`` with ``iterations > 1``: SMAC seeds each trial
+  when the parameter space holds no ``seed``.
+* ``am.iteration_seeds(seed, k)`` returns the ``k`` seeds.
+  ``ParallelRunner.run_with_seeds(params, am.iteration_seeds(seed, k))`` runs
+  the replicates of an experiment in processes.
 * The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

@@ -1,7 +1,88 @@
+import operator
 from typing import Type, Dict, Any, List, Optional
+import numpy as np
 import polars as pl
 from .model import Model
 from ._deprecation import warn_deprecated
+
+
+def iteration_seeds(seed: int, iterations: int) -> List[int]:
+    """Return the model seeds of the repeated runs of one parameter combination.
+
+    ``iteration_seeds(seed, k)[i]`` is the seed that iteration ``i`` of
+    ``Experiment(..., iterations=k)`` runs with when the combination holds
+    ``seed``:
+
+    * iteration 0 runs with ``seed`` itself;
+    * iteration ``i >= 1`` runs with the first 32-bit word of
+      ``numpy.random.SeedSequence(seed, spawn_key=(i,))``, which is the child
+      ``numpy.random.SeedSequence(seed).spawn(i + 1)[i]``.
+
+    The seeds of one list are distinct: if a word equals an earlier seed of
+    the list, the next word of the same child takes its place. The list for
+    ``k`` iterations is the start of the list for ``k + 1``. Every derived
+    seed is below ``2**32``, so it seeds any generator that takes an integer.
+
+    :func:`~ambr.grid_search`, :func:`~ambr.random_search` and
+    :func:`~ambr.bayesian_optimization` use the same seeds for their
+    ``iterations``. To run the same replicates in processes, pass the list to
+    :meth:`ParallelRunner.run_with_seeds
+    <ambr.performance.ParallelRunner.run_with_seeds>`.
+
+    Args:
+        seed: Non-negative integer seed of the parameter combination.
+        iterations: Number of runs of the combination.
+
+    Returns:
+        One seed per iteration, as Python integers.
+
+    Raises:
+        TypeError: If ``seed`` or ``iterations`` is not an integer.
+        ValueError: If ``seed`` or ``iterations`` is negative.
+
+    Example::
+
+        >>> iteration_seeds(7, 3)
+        [7, 3618983171, 3831650445]
+    """
+    try:
+        base = operator.index(seed)
+    except TypeError:
+        raise TypeError(
+            "iteration seeds are derived from an integer seed, got "
+            f"{type(seed).__name__}: {seed!r}"
+        ) from None
+    if base < 0:
+        raise ValueError(f"seed must be non-negative, got {seed!r}")
+    count = operator.index(iterations)
+    if count < 0:
+        raise ValueError(f"iterations must be non-negative, got {iterations!r}")
+    if count == 0:
+        return []
+
+    seeds = [base]
+    used = {base}
+    for i in range(1, count):
+        child = np.random.SeedSequence(base, spawn_key=(i,))
+        n_words = 1
+        candidate = int(child.generate_state(n_words)[-1])
+        while candidate in used:
+            n_words += 1
+            candidate = int(child.generate_state(n_words)[-1])
+        seeds.append(candidate)
+        used.add(candidate)
+    return seeds
+
+
+def _seed_literal(seed: int, wide: bool) -> pl.Expr:
+    """A literal that holds a seed exactly.
+
+    Int64, or Int128 when ``wide`` says that a seed of the combination is
+    beyond the Int64 range, so the runs of a combination share one type.
+    """
+    if not wide:
+        return pl.lit(seed, dtype=pl.Int64)
+    return pl.lit(pl.Series([seed], dtype=pl.Int128)).first()
 
 class IntRange:
     """Range of integer values for parameter sampling.
@@ -41,6 +122,11 @@ class Sample:
 
     For a full grid use :func:`~ambr.grid_search`; for independent random
     draws use :func:`~ambr.random_search`.
+
+    A ``seed`` entry is the model seed of each combination. With
+    ``Experiment(..., iterations=k)`` and ``k > 1`` it is the seed of
+    iteration 0, and the other iterations run with seeds derived from it
+    (:func:`iteration_seeds`).
     """
 
     def __init__(self, parameters: Dict[str, Any], n: int):
@@ -113,6 +199,28 @@ class Experiment:
     pandas object and **not** automatic multi-process parallelism. For CPU
     process pools use :class:`~ambr.performance.ParallelRunner`; for many
     short GPU replicates use :class:`~ambr.gpu_ensemble.GPUEnsembleRunner`.
+
+    **Repeated runs.** ``iterations=k`` runs every parameter combination
+    ``k`` times, and the ``model`` and ``agents`` frames number the runs in
+    the ``iteration`` column. When the combination holds a ``seed``, the
+    ``k`` runs differ from each other and are the same every time the
+    experiment runs:
+
+    * iteration 0 runs with the given seed, so it equals a single run of the
+      model with that seed;
+    * iteration ``i >= 1`` runs with a seed derived from the given seed and
+      ``i`` (:func:`iteration_seeds`). The model reads it as ``self.p.seed``.
+
+    The ``run_seed`` column of the ``model`` and ``agents`` frames holds the
+    seed each run used, and ``info['run_seeds']`` lists the seeds of each
+    combination in iteration order. The ``seed`` column of all three frames
+    holds the given seed. A single model run with a ``run_seed`` as its
+    ``seed`` repeats that run.
+
+    A combination without a ``seed`` (or with ``seed=None``) runs every
+    iteration from fresh entropy: the runs differ, and no run can be
+    repeated. With ``iterations=1`` the run uses the given seed, and the
+    frames have no ``iteration`` or ``run_seed`` column.
     """
 
     def __init__(
@@ -130,7 +238,9 @@ class Experiment:
         Args:
             model_type: Class of model to run (canonical).
             sample: :class:`Sample` of parameter combinations (canonical).
-            iterations: Number of iterations per parameter combination.
+            iterations: Number of runs per parameter combination. Runs
+                after the first use seeds derived from the combination's
+                ``seed`` (see the class description).
             record: Reserved for future use (results always include frames).
             model_class: Deprecated alias for ``model_type``.
             parameters: Deprecated alias for ``sample``.
@@ -162,24 +272,40 @@ class Experiment:
         self.iterations = iterations
         self.record = record
 
+    def _run_seeds(self, params: Dict[str, Any]) -> Optional[List[int]]:
+        """Seeds of the iterations of one combination, or None if none are derived."""
+        if self.iterations <= 1 or params.get('seed') is None:
+            return None
+        return iteration_seeds(params['seed'], self.iterations)
+
     def run(self) -> Dict[str, Any]:
         """Run the experiment.
 
         Returns:
             Dictionary with ``info``, ``parameters``, ``agents``, ``model``
-            (Polars DataFrames for the table keys).
+            (Polars DataFrames for the table keys). With ``iterations > 1``
+            the ``agents`` and ``model`` frames have an ``iteration`` column
+            and, for combinations that hold a ``seed``, a ``run_seed``
+            column; ``info`` then has ``run_seeds``.
         """
         all_results = []
         all_agents_data = []
         all_model_data = []
+        all_run_seeds = []
 
         # Run simulations for each parameter combination
         for params in self.sample.combinations:
+            run_seeds = self._run_seeds(params)
+            all_run_seeds.append(run_seeds)
+            wide_seeds = run_seeds is not None and max(run_seeds) >= 2**63
             for i in range(self.iterations):
                 # Add iteration number to parameters
                 run_params = params.copy()
                 if self.iterations > 1:
                     run_params['iteration'] = i
+                    # Iteration 0 keeps the given seed object.
+                    if run_seeds is not None and i > 0:
+                        run_params['seed'] = run_seeds[i]
 
                 # Disable progress reporting for experiments
                 run_params['show_progress'] = False
@@ -189,34 +315,46 @@ class Experiment:
                 results = model.run()
                 all_results.append(results)
 
+                # Columns that say which run a row belongs to: the given
+                # parameters (``seed`` is the given seed), then the number
+                # of the run and the seed it used.
+                param_labels = [pl.lit(params[k]).alias(k) for k in params.keys()]
+                run_labels = []
+                if self.iterations > 1:
+                    run_labels.append(pl.lit(i).alias('iteration'))
+                    if run_seeds is not None:
+                        run_labels.append(
+                            _seed_literal(run_seeds[i], wide_seeds).alias('run_seed')
+                        )
+
                 # Add parameter information to agent data
                 if len(results['agents']) > 0:
-                    agents_with_params = results['agents'].with_columns([
-                        pl.lit(params[k]).alias(k) for k in params.keys()
-                    ])
-                    if self.iterations > 1:
-                        agents_with_params = agents_with_params.with_columns([
-                            pl.lit(i).alias('iteration')
-                        ])
-                    all_agents_data.append(agents_with_params)
+                    all_agents_data.append(
+                        results['agents']
+                        .with_columns(param_labels)
+                        .with_columns(run_labels)
+                    )
 
                 # Add parameter information to model data
-                model_with_params = results['model'].with_columns([
-                    pl.lit(params[k]).alias(k) for k in params.keys()
-                ])
-                if self.iterations > 1:
-                    model_with_params = model_with_params.with_columns([
-                        pl.lit(i).alias('iteration')
-                    ])
-                all_model_data.append(model_with_params)
+                all_model_data.append(
+                    results['model']
+                    .with_columns(param_labels)
+                    .with_columns(run_labels)
+                )
+
+        info = {
+            'model_type': self.model_type.__name__,
+            'sample_size': len(self.sample.combinations),
+            'iterations': self.iterations
+        }
+        # Python lists, not a column of ``parameters``: that frame stays flat
+        # (it can be written to CSV) and seeds of any size fit.
+        if any(seeds is not None for seeds in all_run_seeds):
+            info['run_seeds'] = all_run_seeds
 
         # Combine results
         combined = {
-            'info': {
-                'model_type': self.model_type.__name__,
-                'sample_size': len(self.sample.combinations),
-                'iterations': self.iterations
-            },
+            'info': info,
             'parameters': pl.DataFrame(self.sample.combinations),
             'agents': (
                 pl.concat(all_agents_data, how="diagonal_relaxed")
