@@ -1,4 +1,4 @@
-.PHONY: help install test test-fast test-slow test-coverage clean lint format type-check pre-commit-install pre-commit-run docs package check-dist release-check
+.PHONY: help install test test-fast test-slow test-coverage clean lint format type-check pre-commit-install pre-commit-run gallery docs package check-dist release-check
 
 help:  ## Show this help message
 	@echo "Available commands:"
@@ -62,6 +62,9 @@ pre-commit-install:  ## Install local git hooks (nbstripout, ruff)
 
 pre-commit-run:  ## Run pre-commit on all files
 	pre-commit run --all-files
+
+gallery:  ## Render the pictures of the examples page and the README
+	python docs/make_gallery.py
 
 docs:  ## Build Sphinx HTML docs (warnings are errors)
 	python -m sphinx -W --keep-going -b html docs docs/_build/html

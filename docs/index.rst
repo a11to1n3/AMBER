@@ -11,6 +11,14 @@ can therefore run agent by agent, as whole-column operations on CPU, or on an
 NVIDIA GPU through CuPy. It is unrelated to the Amber molecular dynamics
 package.
 
+.. image:: examples/images/models.gif
+   :alt: A forest fire spreading, two groups of households sorting into clusters, and boids forming flocks
+   :target: examples/index.html
+   :align: center
+
+Three of the example models, each drawn from the states that AMBER recorded.
+:doc:`examples/index` shows all of them.
+
 .. image:: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml/badge.svg
    :target: https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml
    :alt: CI Status
