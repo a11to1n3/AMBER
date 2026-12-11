@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- On Polars 1.18, reading the agent table raised `SchemaError` when the
+  pending agent attribute writes held values of one column for agents in
+  another order than their rows (agent 4, then agent 2) together with a
+  tuple for a column of Python objects, such as `agent.grid_position = (4, 3)`
+  on a grid with placed agents. Polars 1.18 writes values into a column only
+  at ascending row positions; the writes are now sorted by row first.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

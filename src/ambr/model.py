@@ -112,6 +112,12 @@ def _scattered(column: pl.Series, positions: Any, values: pl.Series) -> pl.Serie
         index[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions), dtype=np.int64)
         mask = pl.Series(index >= 0)
         return values.gather(np.maximum(index, 0)).zip_with(mask, column).alias(column.name)
+    positions = np.asarray(positions, dtype=np.int64)
+    if positions.size > 1 and bool(np.any(positions[1:] < positions[:-1])):
+        # Polars 1.18 scatters only at ascending positions.
+        order = np.argsort(positions, kind="stable")
+        positions = positions[order]
+        values = values.gather(order)
     return column.clone().scatter(positions, values)
 
 
