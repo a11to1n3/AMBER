@@ -117,7 +117,7 @@ be like it, yet the two groups end up in separate clusters.
 
 - Script: `examples/schelling_vectorized.py <https://github.com/a11to1n3/AMBER/blob/main/examples/schelling_vectorized.py>`_,
   the model as column operations: a step counts the neighbours of all
-  households at once and moves all unhappy households at once
+  households at once and moves the unhappy households at once
 - Script: `examples/segregation_model.py <https://github.com/a11to1n3/AMBER/blob/main/examples/segregation_model.py>`_,
   the same model with a method that runs once per household, and the unhappy
   households moving one after another

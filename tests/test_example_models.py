@@ -125,6 +125,23 @@ def test_schelling_moves_no_more_households_than_there_are_empty_cells():
 
 
 @pytest.mark.unit
+def test_schelling_picks_the_households_that_move_at_random_when_cells_are_few():
+    schelling = _example("schelling_vectorized")
+    # Eight households that are never happy, and one empty cell: one moves per step.
+    _, rows = _recorded(
+        schelling.SchellingModel,
+        {"grid_size": 3, "n": 8, "want_similar": 2.0, "steps": 320, "seed": 0},
+        ("x", "y"),
+    )
+    cells = np.array([3 * y + x for x, y in rows])
+    moved = cells[1:] != cells[:-1]
+    assert np.all(moved.sum(axis=1) == 1)
+    # A household moves 40 times on average.
+    moves = moved.sum(axis=0)
+    assert moves.min() > 15 and moves.max() < 70, moves
+
+
+@pytest.mark.unit
 def test_schelling_refuses_more_households_than_cells():
     schelling = _example("schelling_vectorized")
     model = schelling.SchellingModel(
