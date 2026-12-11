@@ -8,7 +8,8 @@ This guide builds one small model, runs it, and then makes it run faster.
 You can also `run it on Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
 without installing anything.
 
-Coming from AgentPy? See :doc:`from_agentpy`.
+Coming from Mesa? See :doc:`from_mesa`. Coming from AgentPy? See
+:doc:`from_agentpy`.
 
 Your first model
 ----------------

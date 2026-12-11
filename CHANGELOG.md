@@ -88,6 +88,24 @@
 - `docs/environments_schelling.rst` explains the two Schelling examples and
   states that the occupancy helpers of `GridEnvironment` read the whole
   `grid_position` column on each call.
+- `docs/from_mesa.rst` ("Coming from Mesa") is a page for readers who know
+  Mesa 3. It shows the wealth exchange of Mesa's tutorial in Mesa and in
+  AMBER, where the agent's `step()` is the same text and both programs print
+  the same result for the same seed. It lists the AMBER call for each Mesa
+  call, describes what works differently (the step counter, one list for
+  all agent classes, removed agents, random order, parameter sweeps), reports
+  timings of both frameworks, and lists what each framework has that the
+  other lacks. The README, the quickstart and the docs index link to it.
+  Tests run the page's code, evaluate every call in its table and compare its
+  timings with the benchmark records.
+- `benchmarks/run_schelling_examples.py` times a step of the Schelling
+  example that ships with Mesa 3 and of AMBER's two Schelling examples. On an
+  Apple M2 Pro with Mesa 3.5.4, a step with 8,000 households takes 12 ms in
+  Mesa's example, 0.68 ms in `examples/schelling_vectorized.py` and 46 ms in
+  `examples/segregation_model.py`. With 80 households Mesa's example is the
+  fastest of the three. Results: `benchmarks/results/schelling_examples.json`.
+- `docs/from_agentpy.rst` no longer says that Mesa has schedulers, which
+  Mesa 3 does not have.
 - Python 3.14 is supported: the CI test matrix and the release wheel tests
   run on it on Linux, macOS and Windows. Coverage runs of the test suite
   measure with the trace function on every Python version
