@@ -946,6 +946,10 @@ REFUSED = {
         write(2, "score", 5), write(2, "kind", "mover"), look,
         lambda side: side.model.agents.score.to_list(),
         write(3, "score", 6), write(1, "load", 2.5), read],
+    "with a position that the agent wrote after the placements were read": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
+        lambda side: side.model.population.data["grid_position"].to_list(),
+        write(4, "grid_position", (0, 5)), write(1, "load", 2.5), read],
     "at the next helper call": [
         lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
         write(4, "grid_position", (0, 5)), write(1, "load", 2.5), look],

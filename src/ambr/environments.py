@@ -1078,7 +1078,8 @@ class GridEnvironment(Environment):
         if sweep is not None or len(pending) > (own is not None):
             # Agent writes of other columns wait on: should the table refuse
             # one at the next flush, those made before this call stay.
-            waiting = {name: len(writes) for name, writes in pending.items()}
+            waiting = {name: len(writes) for name, writes in pending.items()
+                       if name != _GRID_POSITION}
             if sweep is not None:
                 # Its writes join the queue when it ends.
                 waiting.update((held[0], sys.maxsize) for held in sweep.held)
