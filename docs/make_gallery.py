@@ -313,7 +313,8 @@ def run_wolf_sheep(small: bool):
     class Recorded(example.WolfSheepModel):
         def record(self):
             cells = [
-                np.column_stack(self.living(kind).numpy("x", "y")) for kind in ("sheep", "wolf")
+                np.column_stack(self.agents.of_type(kind).numpy("x", "y"))
+                for kind in (example.Sheep, example.Wolf)
             ]
             states.append((self.regrow == 0, *cells))
 

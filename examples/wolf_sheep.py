@@ -17,12 +17,10 @@ A parent gives half of its energy to its young, which starts on the parent's
 cell and acts from the next step on.
 
 ``Sheep`` and ``Wolf`` are agent classes, and the model keeps both in
-``self.agents``. Each class sets the column ``kind`` in its ``setup``, and
-``self.agents.where(self.agents.kind == "sheep")`` selects one kind. An
-animal that dies leaves the list with ``self.agents.pop(index)``; its row
-stays in the agent table, with ``alive`` set to False. The young of a step
-are added with one ``add_agents`` call per kind. The grass is an array of the
-model.
+``self.agents``; ``self.agents.of_type(Sheep)`` lists the sheep. An animal
+that dies calls ``self.remove()``, which takes it out of ``self.agents`` and
+its row out of the agent table. The young of a step are added with one
+``add_agents`` call per kind. The grass is an array of the model.
 """
 
 from __future__ import annotations
@@ -45,13 +43,6 @@ class Animal(am.Agent):
         self.y = (self.y + dy) % model.p.size
         self.energy -= 1.0
 
-    def die(self):
-        self.alive = False
-        # pop takes the animal out of the list and leaves its row in the
-        # table; self.remove() would take the row out as well.
-        agents = self.model.agents
-        agents.pop(agents.index(self))
-
     def breed(self, chance):
         """With the probability ``chance``, give half of the energy to a young."""
         model = self.model
@@ -61,9 +52,6 @@ class Animal(am.Agent):
 
 
 class Sheep(Animal):
-    def setup(self):
-        self.kind = "sheep"
-
     def step(self):
         model = self.model
         self.walk()
@@ -71,24 +59,21 @@ class Sheep(Animal):
             model.regrow[self.y, self.x] = model.p.grass_regrowth
             self.energy += model.p.sheep_gain
         if self.energy < 0:
-            self.die()
+            self.remove()
         else:
             self.breed(model.p.sheep_reproduce)
 
 
 class Wolf(Animal):
-    def setup(self):
-        self.kind = "wolf"
-
     def step(self):
         model = self.model
         self.walk()
         prey = model.flock.get((self.x, self.y))
         if prey:
-            model.agents.by_id(prey.pop()).die()
+            model.agents.by_id(prey.pop()).remove()
             self.energy += model.p.wolf_gain
         if self.energy < 0:
-            self.die()
+            self.remove()
         else:
             self.breed(model.p.wolf_reproduce)
 
@@ -130,44 +115,35 @@ class WolfSheepModel(am.Model):
                 x=rng.integers(0, p.size, size=n),
                 y=rng.integers(0, p.size, size=n),
                 energy=rng.random(n) * 2.0 * gain,
-                alive=True,
             )
-
-    def living(self, kind):
-        """The living animals of one kind."""
-        agents = self.agents
-        if len(agents) == 0:  # a run that starts without animals
-            return agents
-        return agents.where((agents.kind == kind) & agents.alive)
 
     def add_young(self, agent_class):
         """Add the young that the animals of this step gave birth to."""
         if self.young:
             x, y, energy = (list(column) for column in zip(*self.young))
             self.add_agents(
-                len(self.young), agent_class=agent_class, x=x, y=y, energy=energy,
-                alive=True,
+                len(self.young), agent_class=agent_class, x=x, y=y, energy=energy
             )
             self.young.clear()
 
     def step(self):
-        self.living("sheep").step()
+        self.agents.of_type(Sheep).step()
         self.add_young(Sheep)
 
         # The ids of the sheep on every cell that has sheep, for the wolves.
-        sheep = self.living("sheep")
+        sheep = self.agents.of_type(Sheep)
         self.flock = {}
         x, y = sheep.numpy("x", "y")
         for sheep_id, cell in zip(sheep.ids.to_list(), zip(x.tolist(), y.tolist())):
             self.flock.setdefault(cell, []).append(sheep_id)
-        self.living("wolf").step()
+        self.agents.of_type(Wolf).step()
         self.add_young(Wolf)
 
         self.regrow = np.maximum(self.regrow - 1, 0)
 
     def update(self):
-        self.record_model("sheep", len(self.living("sheep")))
-        self.record_model("wolves", len(self.living("wolf")))
+        self.record_model("sheep", len(self.agents.of_type(Sheep)))
+        self.record_model("wolves", len(self.agents.of_type(Wolf)))
         self.record_model("grass", int((self.regrow == 0).sum()))
 
 

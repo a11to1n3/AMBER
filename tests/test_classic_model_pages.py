@@ -237,14 +237,14 @@ def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten():
             called.append(self.id)
             super().step()
 
-        def die(self):
+        def remove(self):
             eaten.append(self.id)
-            super().die()
+            super().remove()
 
     class OneCell(wolf_sheep.WolfSheepModel):
         def setup(self):
             super().setup()
-            self.add_agents(6, agent_class=Walker, x=0, y=0, energy=50.0, alive=True)
+            self.add_agents(6, agent_class=Walker, x=0, y=0, energy=50.0)
 
     # A grid of one cell: every wolf finds every sheep.
     model = OneCell({
@@ -260,45 +260,45 @@ def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten():
 
 @pytest.mark.unit
 def test_the_wolf_sheep_page_describes_selections_as_they_behave():
-    # "A selection is a fixed list of ids": its calls reach the animals that
-    # are in the list when their turn comes.
+    # "of_type(Sheep)" holds the sheep of the moment it is made, and its
+    # step() reaches those that are still in the list when their turn comes.
     wolf_sheep = _example("wolf_sheep")
+    words = _words("wolf_sheep")
     called = []
 
     class Hunted(wolf_sheep.Sheep):
         def step(self):
             called.append(self.id)
             # Each sheep takes the next one out, and gives birth.
-            agents = self.model.agents
             if self.id + 1 < 6 and self.id % 2 == 0:
-                agents.by_id(self.id + 1).die()
+                self.model.agents.by_id(self.id + 1).remove()
             self.model.young.append((self.x, self.y, self.energy))
 
     class Flock(wolf_sheep.WolfSheepModel):
         def setup(self):
             self.regrow = np.zeros((self.p.size, self.p.size), dtype=np.int64)
             self.young = []
-            self.add_agents(6, agent_class=Hunted, x=0, y=0, energy=5.0, alive=True)
+            self.add_agents(6, agent_class=Hunted, x=0, y=0, energy=5.0)
 
         def step(self):
-            self.living("sheep").step()
+            self.agents.of_type(wolf_sheep.Sheep).step()
             self.add_young(Hunted)
 
     model = Flock({**QUIET, "size": 5, "steps": 1, "seed": 0})
     model.run()
     assert called == [0, 2, 4]
+    assert "a sheep that died earlier in the step is not called" in words
+    assert "the young of a step are not in the list" in words
     assert sorted(agent.id for agent in model.agents) == [0, 2, 4, 6, 7, 8]
-    table = model.agents_df
-    assert table.height == 9 and table["alive"].to_list() == [
-        True, False, True, False, True, False, True, True, True,
-    ]
+    # "its row leaves the agent table"
+    assert sorted(model.agents_df["id"].to_list()) == [0, 2, 4, 6, 7, 8]
     assert model.agents.numpy("energy").tolist() == [5.0] * 6
+    assert "its row leaves the agent table" in words
 
-    # "When the last animal has left the list, self.agents covers every row."
     for agent in list(model.agents):
-        agent.die()
-    assert len(model.agents.numpy("kind")) == 9
-    assert len(model.living("sheep")) == 0
+        agent.remove()
+    assert len(model.agents) == 0 and model.agents_df.height == 0
+    assert len(model.agents.of_type(wolf_sheep.Sheep)) == 0
 
 
 # -- Sugarscape ---------------------------------------------------------------

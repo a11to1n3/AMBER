@@ -261,9 +261,9 @@ the two counts rise and fall one after the other.
 
 - Script: `examples/wolf_sheep.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wolf_sheep.py>`_
 - Explained in :doc:`wolf_sheep`, with what to change to experiment
-- Shows: two agent classes in ``self.agents``, selected by a column with
-  ``agents.where()``; agents that are added during the run with
-  ``add_agents()`` and leave it with ``agents.pop()``
+- Shows: two agent classes in ``self.agents``, one of them selected with
+  ``agents.of_type()``; agents that are added during the run with
+  ``add_agents()`` and leave it with ``agent.remove()``
 
 .. _example-sugarscape:
 

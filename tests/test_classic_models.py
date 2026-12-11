@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections import Counter
 from pathlib import Path
 
 import networkx as nx
@@ -195,34 +196,43 @@ def test_live_neighbours_counts_the_cells_beyond_an_edge_as_asked():
 WOLF_SHEEP = {
     "size": 16, "sheep": 60, "wolves": 8, "grass_regrowth": 6, "steps": 40, "seed": 5,
 }
-ANIMAL_COLUMNS = ("id", "kind", "alive", "x", "y", "energy")
 
 
 def _wolf_sheep_run(monkeypatch, parameters):
     """Run wolf-sheep and keep a log of it.
 
-    Returns the model, its results, the agent table at the start and after
-    every step, ``regrow`` at the same times, and per step the ids of the
-    animals whose ``step`` was called, in the order of the calls.
+    Returns the model, its results, the living animals at the start and after
+    every step, ``regrow`` at the same times, per step the ids of the animals
+    whose ``step`` was called, in the order of the calls, and per step the
+    animals that died. An animal is logged as ``(kind, x, y, energy)`` under
+    its id; one that died, as it was when it died.
     """
     wolf_sheep = _example("wolf_sheep")
-    acted, tables, grass = [], [], []
+    animals, grass, acted, died = [], [], [], []
+    gone = set()
 
     def logged(step):
         def wrapper(self):
-            # A dead animal has left the list and has alive set to False.
-            assert self.alive is True, f"{self.kind} {self.id} acts after it died"
-            assert self in self.model.agents, f"{self.kind} {self.id} acts outside the list"
+            assert self.id not in gone, f"{self.id} acts after it died"
+            assert self in self.model.agents, f"{self.id} acts outside the list"
             acted[-1].append(self.id)
             step(self)
         return wrapper
 
+    def logged_remove(self):
+        died[-1][self.id] = (type(self).__name__.lower(), self.x, self.y, self.energy)
+        gone.add(self.id)
+        am.Agent.remove(self)
+
     monkeypatch.setattr(wolf_sheep.Sheep, "step", logged(wolf_sheep.Sheep.step))
     monkeypatch.setattr(wolf_sheep.Wolf, "step", logged(wolf_sheep.Wolf.step))
+    monkeypatch.setattr(wolf_sheep.Animal, "remove", logged_remove)
 
     class Recorded(wolf_sheep.WolfSheepModel):
         def note(self):
-            tables.append(_table(self, *ANIMAL_COLUMNS))
+            kinds = {agent.id: type(agent).__name__.lower() for agent in self.agents}
+            ids, x, y, energy = (column.tolist() for column in _table(self, "id", "x", "y", "energy"))
+            animals.append({i: (kinds[i], *row) for i, *row in zip(ids, x, y, energy)})
             grass.append(self.regrow.copy())
 
         def setup(self):
@@ -231,6 +241,7 @@ def _wolf_sheep_run(monkeypatch, parameters):
 
         def step(self):
             acted.append([])
+            died.append({})
             super().step()
 
         def update(self):
@@ -239,141 +250,125 @@ def _wolf_sheep_run(monkeypatch, parameters):
 
     model = Recorded({"show_progress": False, **parameters})
     results = model.run()
-    return model, results, tables, grass, acted
+    return model, results, animals, grass, acted, died
 
 
 @pytest.mark.unit
 def test_wolf_sheep_calls_every_living_animal_once_and_no_dead_one(monkeypatch):
-    _, _, tables, _, acted = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
-    died_in_a_sweep = False
-    for (ids0, kind0, alive0, *_), (ids1, _, alive1, *_), calls in zip(
-        tables, tables[1:], acted
-    ):
+    _, _, animals, _, acted, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
+    for before, calls in zip(animals, acted):
         assert len(calls) == len(set(calls)), "an animal acted twice in a step"
-        sheep = set(ids0[alive0 & (kind0 == "sheep")].tolist())
-        wolves = set(ids0[alive0 & (kind0 == "wolf")].tolist())
-        after = dict(zip(ids1.tolist(), alive1.tolist()))
+        sheep = {i for i, (kind, *_) in before.items() if kind == "sheep"}
+        wolves = set(before) - sheep
         # Every sheep alive at the start acts; a wolf acts after all sheep.
-        first_wolf = next((i for i, a in enumerate(calls) if a in wolves), len(calls))
+        first_wolf = next((n for n, i in enumerate(calls) if i in wolves), len(calls))
         assert set(calls[:first_wolf]) == sheep
         assert set(calls[first_wolf:]) == wolves
-        # The young of a step have no row at its start and do not act in it.
-        assert set(calls) <= set(ids0.tolist())
-        died_in_a_sweep = died_in_a_sweep or any(not after[a] for a in calls)
-    assert died_in_a_sweep
+    # Some animals die in the sweep in which they act.
+    assert any(set(calls) & set(dead) for calls, dead in zip(acted, died))
 
 
 @pytest.mark.unit
 def test_wolf_sheep_records_the_number_of_living_animals(monkeypatch):
-    model, results, tables, grass, _ = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
+    model, results, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
     counts = results.model
     assert counts.height == 40
-    for row, (_, kind, alive, *_), regrow in zip(
-        counts.iter_rows(named=True), tables[1:], grass[1:]
-    ):
-        assert row["sheep"] == int((alive & (kind == "sheep")).sum())
-        assert row["wolves"] == int((alive & (kind == "wolf")).sum())
+    for row, after, regrow in zip(counts.iter_rows(named=True), animals[1:], grass[1:]):
+        kinds = [kind for kind, *_ in after.values()]
+        assert row["sheep"] == kinds.count("sheep")
+        assert row["wolves"] == kinds.count("wolf")
         assert row["grass"] == int((regrow == 0).sum())
     assert counts["sheep"].min() > 20 and counts["wolves"].min() > 4
     assert counts["wolves"].max() > 16
-    # The agent list holds the living animals; the table also has the dead.
-    ids, _, alive, *_ = tables[-1]
-    assert sorted(agent.id for agent in model.agents) == ids[alive].tolist()
-    assert len(tables[0][0]) == 68 and tables[0][2].all()
-    assert len(ids) > 150 and 40 < alive.sum() < 100
+    # The agent list and the agent table hold the living animals only.
+    assert sorted(agent.id for agent in model.agents) == sorted(animals[-1])
+    assert sorted(model.agents_df["id"].to_list()) == sorted(animals[-1])
+    assert len(animals[0]) == 68 and 40 < len(animals[-1]) < 100
+    assert len(set().union(*animals, *died)) > 150
 
 
 @pytest.mark.unit
 def test_wolf_sheep_animals_walk_eat_breed_and_die_by_the_rules(monkeypatch):
     size, regrowth = WOLF_SHEEP["size"], WOLF_SHEEP["grass_regrowth"]
-    _, _, tables, grass, _ = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
+    _, _, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
     eaten_total = born_total = starved_total = 0
-    for before, after, regrow0, regrow1 in zip(tables, tables[1:], grass, grass[1:]):
-        ids0, kind0, alive0, x0, y0, energy0 = before
-        ids1, kind1, alive1, x1, y1, energy1 = after
-        n = len(ids0)
-        # A row is never taken out, and the rows of a step's young follow.
-        np.testing.assert_array_equal(ids1[:n], ids0)
-        np.testing.assert_array_equal(kind1[:n], kind0)
-        young = np.arange(len(ids1)) >= n
-        assert alive1[young].all() or (kind1[young & ~alive1] == "sheep").all()
-        born_total += int(young.sum())
+    gone, highest = set(), max(animals[0])
+    for before, after, dead, regrow0, regrow1 in zip(
+        animals, animals[1:], died, grass, grass[1:]
+    ):
+        # Every animal of the step's start is alive at its end or died in it;
+        # no dead animal comes back, and the young get new ids.
+        assert set(before) <= set(after) | set(dead)
+        assert not (set(after) & set(dead)) and not ((set(after) | set(dead)) & gone)
+        born = (set(after) | set(dead)) - set(before)
+        assert all(i > highest for i in born)
+        born_total += len(born)
+        for i in set(before) & set(after):
+            assert after[i][0] == before[i][0]
 
-        was_alive = np.zeros(len(ids1), dtype=bool)
-        was_alive[:n] = alive0
-        assert not (alive1[:n] & ~alive0).any(), "a dead animal is alive again"
-
-        # Every animal that was alive walked to one of the eight cells around.
-        dx = (x1[:n] - x0 + 1) % size - 1
-        dy = (y1[:n] - y0 + 1) % size - 1
-        moved = (np.abs(dx) <= 1) & (np.abs(dy) <= 1) & ((dx != 0) | (dy != 0))
-        assert moved[alive0].all()
-        # A dead animal keeps the row it had when it died.
-        dead = ~alive0
-        np.testing.assert_array_equal(x1[:n][dead], x0[dead])
-        np.testing.assert_array_equal(energy1[:n][dead], energy0[dead])
+        # Where each animal of the step's start ended it, alive or dead.
+        end = {i: after.get(i, dead.get(i)) for i in before}
+        # Every one walked to one of the eight cells around.
+        for i, (_, x0, y0, _) in before.items():
+            _, x1, y1, _ = end[i]
+            dx, dy = (x1 - x0 + 1) % size - 1, (y1 - y0 + 1) % size - 1
+            assert abs(dx) <= 1 and abs(dy) <= 1 and (dx, dy) != (0, 0)
 
         # Whoever is alive has energy left; who starved had less than none.
-        assert (energy1[alive1] >= 0).all()
-        died = was_alive & ~alive1
-        starved = died & (energy1 < 0)
-        eaten = (died & (energy1 >= 0)) | (young & ~alive1)
-        assert (kind1[eaten] == "sheep").all(), "a wolf died with energy left"
-        starved_total += int(starved.sum())
-        eaten_total += int(eaten.sum())
+        assert all(energy >= 0 for *_, energy in after.values())
+        starved = {i for i, (*_, energy) in dead.items() if energy < 0}
+        eaten = set(dead) - starved
+        assert all(dead[i][0] == "sheep" for i in eaten), "a wolf died with energy left"
+        starved_total += len(starved)
+        eaten_total += len(eaten)
 
         # A sheep is eaten by a wolf that walked to its cell, one sheep a wolf.
-        wolves_at = {}
-        for cell in zip(x1[was_alive & (kind1 == "wolf")], y1[was_alive & (kind1 == "wolf")]):
-            wolves_at[cell] = wolves_at.get(cell, 0) + 1
-        sheep_eaten_at = {}
-        for cell in zip(x1[eaten], y1[eaten]):
-            sheep_eaten_at[cell] = sheep_eaten_at.get(cell, 0) + 1
-        for cell, count in sheep_eaten_at.items():
-            assert count <= wolves_at.get(cell, 0), f"{count} sheep eaten at {cell}"
+        wolves_at = Counter((x, y) for kind, x, y, _ in end.values() if kind == "wolf")
+        eaten_at = Counter(tuple(dead[i][1:3]) for i in eaten)
+        for cell, count in eaten_at.items():
+            assert count <= wolves_at[cell], f"{count} sheep eaten at {cell}"
         # And a wolf eats when there is a sheep on its cell: none is left over
         # on a cell that has more wolves than sheep were eaten there.
-        sheep_left = alive1 & (kind1 == "sheep")
-        left = set(zip(x1[sheep_left], y1[sheep_left]))
+        left = {(x, y) for kind, x, y, _ in after.values() if kind == "sheep"}
         for cell, count in wolves_at.items():
-            if sheep_eaten_at.get(cell, 0) < count:
+            if eaten_at[cell] < count:
                 assert cell not in left, f"a wolf at {cell} left a sheep"
 
         # Grass: eaten where a sheep found it grown, and one step nearer to
         # grown everywhere else.
         sheep_cells = np.zeros((size, size), dtype=bool)
-        acting = was_alive & (kind1 == "sheep")
-        sheep_cells[y1[acting], x1[acting]] = True
+        for kind, x, y, _ in end.values():
+            if kind == "sheep":
+                sheep_cells[y, x] = True
         grazed = sheep_cells & (regrow0 == 0)
         np.testing.assert_array_equal(regrow1[grazed], regrowth - 1)
         np.testing.assert_array_equal(regrow1[~grazed], np.maximum(regrow0[~grazed] - 1, 0))
+
+        gone |= set(dead)
+        highest = max(highest, *after, *dead)
     assert eaten_total > 20 and born_total > 40 and starved_total > 10
 
 
 @pytest.mark.unit
 def test_wolf_sheep_young_get_half_of_the_energy_and_the_cell_of_a_parent(monkeypatch):
-    _, _, tables, _, _ = _wolf_sheep_run(
+    _, _, animals, _, _, _ = _wolf_sheep_run(
         monkeypatch, {**WOLF_SHEEP, "sheep_reproduce": 0.5, "wolves": 0, "steps": 6}
     )
     born = 0
-    for before, after in zip(tables, tables[1:]):
-        n = len(before[0])
-        ids, kind, alive, x, y, energy = after
-        parents = {
-            (a, b, e) for a, b, e, live in zip(x[:n], y[:n], energy[:n], alive[:n]) if live
-        }
-        for a, b, e in zip(x[n:], y[n:], energy[n:]):
-            # The parent halved its energy and gave the young as much.
-            assert (a, b, e) in parents
-            born += 1
-        assert (kind[n:] == "sheep").all()
+    for before, after in zip(animals, animals[1:]):
+        parents = {tuple(row[1:]) for i, row in after.items() if i in before}
+        for i, (kind, *row) in after.items():
+            if i not in before:
+                # The parent halved its energy and gave the young as much.
+                assert kind == "sheep" and tuple(row) in parents
+                born += 1
     assert born > 50
 
 
 @pytest.mark.unit
 def test_wolf_sheep_counts_no_animal_when_all_have_died(monkeypatch):
     # Wolves without sheep starve: no wolf has more than 2 * wolf_gain energy.
-    model, results, tables, _, acted = _wolf_sheep_run(
+    model, results, _, _, acted, died = _wolf_sheep_run(
         monkeypatch,
         {"size": 8, "sheep": 0, "wolves": 9, "wolf_gain": 2.0, "wolf_reproduce": 0.0,
          "steps": 9, "seed": 2},
@@ -383,23 +378,24 @@ def test_wolf_sheep_counts_no_animal_when_all_have_died(monkeypatch):
     assert results.model["sheep"].to_list() == [0] * 9
     assert sorted(wolves, reverse=True) == wolves
     assert [len(calls) for calls in acted] == [9] + wolves[:-1]
-    # The rows of the nine wolves are still in the table.
-    assert len(tables[-1][0]) == 9 and not tables[-1][2].any()
-    assert list(model.agents) == []
+    # The nine wolves have left the list and the agent table.
+    assert sum(len(dead) for dead in died) == 9
+    assert list(model.agents) == [] and model.agents_df.height == 0
 
 
 @pytest.mark.unit
 def test_wolf_sheep_without_wolves_and_births_only_loses_sheep(monkeypatch):
-    _, results, tables, _, _ = _wolf_sheep_run(
+    _, results, animals, _, _, died = _wolf_sheep_run(
         monkeypatch, {**WOLF_SHEEP, "wolves": 0, "sheep_reproduce": 0.0}
     )
     sheep = results.model["sheep"].to_list()
     assert sorted(sheep, reverse=True) == sheep and sheep[-1] < 60
     assert results.model["wolves"].to_list() == [0] * 40
-    assert all(len(table[0]) == 60 for table in tables)
+    assert all(set(after) <= set(before) for before, after in zip(animals, animals[1:]))
+    assert sum(len(dead) for dead in died) == 60 - sheep[-1]
     # Nobody eats the sheep: one dies only when its energy is below zero.
-    _, _, alive, _, _, energy = tables[-1]
-    assert (energy[~alive] < 0).all() and (energy[alive] >= 0).all()
+    assert all(energy < 0 for dead in died for *_, energy in dead.values())
+    assert all(energy >= 0 for *_, energy in animals[-1].values())
 
 
 @pytest.mark.unit

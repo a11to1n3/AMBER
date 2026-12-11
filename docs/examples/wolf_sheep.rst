@@ -47,7 +47,7 @@ Full code: `examples/wolf_sheep.py <https://github.com/a11to1n3/AMBER/blob/main/
 
 ``Sheep`` and ``Wolf`` are agent classes, and what they have in common is in
 their base class. An animal reads and writes its own row of the agent table
-as attributes: ``self.x``, ``self.y``, ``self.energy`` and ``self.alive``.
+as attributes: ``self.x``, ``self.y`` and ``self.energy``.
 
 .. literalinclude:: ../../examples/wolf_sheep.py
    :pyobject: Animal
@@ -64,28 +64,23 @@ every cell, the number of steps until its grass is grown.
 Two kinds in one list
 ~~~~~~~~~~~~~~~~~~~~~
 
-``self.agents`` holds the animals of both classes. Each class sets the column
-``kind`` in its ``setup``, and the model selects one kind with ``where``:
+``self.agents`` holds the animals of both classes, and
+``self.agents.of_type(Sheep)`` lists the sheep among them. The list holds the
+sheep that are in ``self.agents`` when it is made. Its ``step()`` calls each
+of them that is still in ``self.agents`` when its turn comes: a sheep that
+died earlier in the step is not called, and the young of a step are not in
+the list. The model counts the animals of each kind in the same way:
 
 .. literalinclude:: ../../examples/wolf_sheep.py
-   :pyobject: WolfSheepModel.living
-
-A selection is a fixed list of ids. ``self.living("sheep").step()`` calls
-``step`` on the animals of that list that are in ``self.agents`` when their
-turn comes: an animal that died earlier in the step is not called, and the
-young of a step are not in the list.
+   :pyobject: WolfSheepModel.update
 
 Animals that die
 ~~~~~~~~~~~~~~~~
 
-``die`` takes an animal out of ``self.agents`` with ``pop``. No later step
-calls it, and column reads such as ``self.agents.energy`` leave it out. Its
-row stays in the agent table and in ``results.agents``, as ``pop`` leaves it
-there (``self.remove()`` would take the row out as well), so
-``die`` also sets the column ``alive`` to False, which tells the rows of the
-dead from those of the living. When the last animal has left the list,
-``self.agents`` covers every row of the table again, which is why ``living``
-asks for ``alive`` as well as for ``kind``.
+An animal that dies calls ``self.remove()``. It leaves ``self.agents``, and
+its row leaves the agent table: no later step calls it, column reads such as
+``self.agents.energy`` leave it out, and ``results.agents`` holds the animals
+that are alive when the run ends.
 
 Animals that are born
 ~~~~~~~~~~~~~~~~~~~~~
