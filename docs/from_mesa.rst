@@ -276,7 +276,8 @@ one call:
 ``run()`` uses ``step_vectorized()`` when a model has one. All agents now
 give at the same time instead of one after another, so the results differ
 slightly from the agent-by-agent version. The same model runs on an NVIDIA
-GPU with ``model.gpu().run()``. :doc:`quickstart` builds a model in this
+GPU with ``model.gpu().run()``; CuPy before 14.1 cannot ``scatter_add`` into
+an integer column like this one. :doc:`quickstart` builds a model in this
 style step by step.
 
 Speed
