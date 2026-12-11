@@ -28,6 +28,15 @@
   is next read, or changed through the model or its population. A helper
   call no longer applies the pending attribute writes of other columns; a
   pending `agent.grid_position = ...` is applied by the next helper call.
+  Of the values that an agent writes to one attribute between two reads of
+  the table, only the last is stored, and a column does not take a wider
+  type for a value that was overwritten before it was stored. A value that
+  the column cannot hold raises its error at the next read of the table, no
+  longer at a helper call; the read keeps the placements and the writes made
+  before the last helper call, except that value.
+- A subclass of `GridEnvironment` that replaces `positions`,
+  `empty_positions`, `get_agent_at_pos` or `df` reads the agent table at
+  each helper call, as before.
 - The first helper call after a read of `model.agents_df` compares the `id`
   and `grid_position` columns with the index once and gives the model a copy
   of the returned frame. In-place edits of the returned frame made after
