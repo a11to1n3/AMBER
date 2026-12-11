@@ -176,6 +176,8 @@ class TestPackageInitialization:
             'RandomActivation', 'SimultaneousActivation', 'activate',
             'normalize_activation', 'shuffled_ids',
             'HAS_MATPLOTLIB', 'plot_timeseries', 'plot_grid',
+            # Browser viewer (three.js)
+            'view', 'Recording',
         }
 
         # Check that we don't have unexpected exports

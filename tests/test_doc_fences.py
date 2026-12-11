@@ -38,6 +38,7 @@ DOC_PATHS = [
     "docs/going_faster.rst",
     "docs/from_agentpy.rst",
     "docs/from_mesa.rst",
+    "docs/viewer.rst",
     "docs/index.rst",
     "docs/api/agent.rst",
     "docs/api/base.rst",

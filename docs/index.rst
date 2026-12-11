@@ -54,6 +54,8 @@ Features
 * **Many runs**: ``Experiment``, ``ParallelRunner``, grid, random and SMAC
   search, and ``GPUEnsembleRunner`` for many small runs in one GPU pass.
 * **Spaces**: grid, continuous and network environments.
+* **Browser viewer**: ``am.view(model, steps=...)`` records a run and plays it
+  in Jupyter or a saved HTML file (three.js); see :doc:`viewer`.
 
 Quick Start
 -----------
@@ -119,6 +121,7 @@ Table of Contents
 
    installation
    quickstart
+   viewer
    from_agentpy
    from_mesa
    comparison

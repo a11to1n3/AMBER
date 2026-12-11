@@ -3,6 +3,8 @@ include LICENSE
 include requirements.txt
 include pyproject.toml
 recursive-include src/ambr *.py
+include src/ambr/_viewer/player.js src/ambr/_viewer/LICENSE-three.txt
+include js/viewer/main.js js/viewer/package.json js/viewer/package-lock.json js/viewer/README.md
 
 # Local-only trees must never enter the sdist
 prune .claude

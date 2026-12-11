@@ -111,6 +111,7 @@ except _PackageNotFoundError:
     __version__ = '0.8.0'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
+_VIEWER_EXPORTS = frozenset({"view", "Recording"})
 
 
 def __getattr__(name: str):
@@ -118,17 +119,22 @@ def __getattr__(name: str):
 
     ``plot_grid``, ``plot_timeseries``, and ``HAS_MATPLOTLIB`` load
     :mod:`ambr.viz` (and matplotlib) on first access only. Install with
-    ``pip install 'ambr[viz]'``.
+    ``pip install 'ambr[viz]'``. ``view`` and ``Recording`` load
+    :mod:`ambr.viewer`, the three.js player, which needs no extra packages.
     """
     if name in _VIZ_EXPORTS:
         from . import viz
 
         return getattr(viz, name)
+    if name in _VIEWER_EXPORTS:
+        from . import viewer
+
+        return getattr(viewer, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | set(__all__) | set(_VIZ_EXPORTS))
+    return sorted(set(globals()) | set(__all__) | set(_VIZ_EXPORTS) | set(_VIEWER_EXPORTS))
 
 
 __author__ = 'a11to1n3'
