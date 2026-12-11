@@ -344,24 +344,28 @@ class _Recorder:
         frame = model.agents_df
         ids = frame["id"].to_numpy() if "id" in frame.columns else np.arange(frame.height)
         pos, keep = self._positions(frame)
-        record: Dict[str, Any] = {"t": t}
+        record: Dict[str, Any] = {"t": t, "unplaced": bool(len(keep)) and not keep.any()}
         record["ids"] = np.asarray(ids[keep], dtype=np.int64)
         record["pos"] = None if pos is None else pos[keep]
         record["color"] = self._color(frame, keep)
         if isinstance(self.size, str):
-            record["size"] = np.asarray(_column(frame, self.size)[keep], dtype=float)
+            record["size"] = (np.asarray(_column(frame, self.size)[keep], dtype=float)
+                              if frame.height else np.zeros(0))
         record["edges"] = self._edges(model, frame) if self.edges is not None else None
         record["cells"] = np.array(self.cells(model), copy=True) if self.cells is not None else None
         self.frames.append(record)
 
     def _positions(self, frame: Any) -> Tuple[Optional[np.ndarray], np.ndarray]:
+        """Positions (``None`` if the agents have none yet) and a mask of the agents to draw."""
         cols = frame.columns
         n = frame.height
+        if not n:
+            return None, np.zeros(0, dtype=bool)
         names = [self.x, self.y] + ([self.z] if self.z else [])
         if all(c in cols for c in names):
             self.source = "columns"
             pos = np.column_stack([np.asarray(frame[c].to_numpy(), dtype=float) for c in names])
-            return pos, np.isfinite(pos).all(axis=1) if n else np.zeros(0, bool)
+            return pos, np.isfinite(pos).all(axis=1)
         if self.z:
             raise KeyError(f"view(z={self.z!r}) needs columns {names}; available: {cols}")
         if "grid" in self.envs and "grid_position" in cols:
@@ -380,13 +384,15 @@ class _Recorder:
         if self.edges is not None:
             self.source = "layout"
             return None, np.ones(n, dtype=bool)
+        if "grid" in self.envs or "space" in self.envs:
+            return None, np.zeros(n, dtype=bool)  # no agent has been placed yet
         raise KeyError(
             f"cannot place agents: no {self.x!r}/{self.y!r} columns, no grid or space "
             f"positions, and no edges for a network layout; available columns: {cols}")
 
     def _color(self, frame: Any, keep: np.ndarray) -> Optional[np.ndarray]:
         spec = self.color
-        if spec is None:
+        if spec is None or not frame.height:
             return None
         if callable(spec):
             values = np.asarray(spec(frame))
@@ -624,7 +630,12 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             title: Optional[str], height: int, fps: int, autoplay: bool,
             background: Optional[str]) -> Dict[str, Any]:
     frames = rec.frames
-    source = rec.source or "columns"
+    source = rec.source
+    if source is None:  # no agent was ever placed
+        source = f"space{min(rec.envs['space'].dimensions, 3)}" if "space" in rec.envs else "columns"
+        if any(f["unplaced"] for f in frames):
+            warnings.warn("no agent had a position in any frame, so the player shows none",
+                          stacklevel=3)
 
     if source == "layout":
         placed = _layout_positions(frames, layout)
@@ -684,9 +695,10 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
     # Colors.
     if rec.color is not None and rec.constant_color is None:
         name = rec.color if isinstance(rec.color, str) else None
-        color_spec, encode_color = _color_spec([f["color"] for f in frames], name=name,
-                                               palette=palette, cmap=cmap, vmin=vmin, vmax=vmax,
-                                               labels=labels)
+        # A frame without agents has no color values.
+        colors = [f["color"] if f["color"] is not None else np.zeros(0) for f in frames]
+        color_spec, encode_color = _color_spec(colors, name=name, palette=palette, cmap=cmap,
+                                               vmin=vmin, vmax=vmax, labels=labels)
     else:
         color_spec = {"kind": "constant", "name": None,
                       "colors": [rec.constant_color or DEFAULT_COLOR]}
@@ -726,7 +738,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
     ids_fit = all(len(f["ids"]) == 0 or (f["ids"].min() >= -2**31 and f["ids"].max() < 2**31)
                   for f in frames)
     out_frames = []
-    for f in frames:
+    for number, f in enumerate(frames):
         n = len(f["ids"])
         entry: Dict[str, Any] = {"t": f["t"], "n": n}
         pos = f["pos"] if f["pos"] is not None else np.zeros((n, dims))
@@ -736,7 +748,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             q[:, d] = np.clip(np.round((pos[:, d] - a) / span * 65535.0), 0, 65535)
         entry["pos"] = pos_field.add(q.ravel())
         if encode_color is not None:
-            entry["col"] = col_field.add(encode_color(f["color"]))
+            entry["col"] = col_field.add(encode_color(colors[number]))
         if size_spec["name"] is not None:
             s = np.clip(np.round((f["size"] - size_lo) / (size_hi - size_lo) * 255.0), 0, 255)
             entry["size"] = size_field.add(np.where(np.isfinite(s), s, 0).astype(np.uint8))

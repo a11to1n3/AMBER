@@ -241,6 +241,80 @@ def test_z_column_gives_a_3d_view():
         view(Cube({"seed": 1}), steps=1, z="height")
 
 
+class Arrivals(am.Model):
+    """No agents at setup; two more at steps 2 and 3."""
+
+    def setup(self):
+        self.graph = nx.Graph()
+
+    def step(self):
+        if self.t > 0:
+            self.add_agents(2, x=[0.5 + self.t] * 2, y=[0.5, 7.5], kind=["a", "b"],
+                            w=[1.0, 2.0])
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"color": "kind"}, {"color": "w", "size": "w"}, {"color": "tomato"},
+    {"color": lambda df: df["w"].to_numpy() > 1}, {"edges": lambda m: m.graph},
+], ids=lambda o: "-".join(o) or "plain")
+def test_agents_that_appear_after_setup(options):
+    doc = view(Arrivals({"seed": 1}), steps=3, **options).document
+    assert [f["n"] for f in doc["frames"]] == [0, 0, 2, 4]
+    assert [len(decode(doc, f["pos"])) for f in doc["frames"]] == [0, 0, 4, 8]
+    np.testing.assert_allclose(positions(doc, doc["frames"][3]),
+                               [[1.5, 0.5], [1.5, 7.5], [2.5, 0.5], [2.5, 7.5]], atol=1e-3)
+    if isinstance(options.get("color"), str) and options["color"] == "kind":
+        assert doc["color"]["labels"] == ["a", "b"]
+        assert decode(doc, doc["frames"][3]["col"]).tolist() == [0, 1, 0, 1]
+
+
+def test_agents_placed_after_setup():
+    class OnGridLater(am.Model):
+        def setup(self):
+            self.env = am.GridEnvironment(self, size=(5, 4))
+            self.add_agents(2)
+
+        def step(self):
+            self.env.add_agent_from_id(self.t, (self.t, 1))
+
+    class InSpaceLater(am.Model):
+        def setup(self):
+            self.env = am.SpaceEnvironment(self, bounds=[(0, 5), (0, 4)])
+            self.add_agents(2)
+
+        def step(self):
+            self.env.set_position([self.t], [[float(self.t), 1.0]])
+
+    for model in (OnGridLater, InSpaceLater):
+        doc = view(model({"seed": 1}), steps=2).document
+        assert [f["n"] for f in doc["frames"]] == [0, 1, 2]
+        assert doc["bounds"] == [[0.0, 5.0], [0.0, 4.0]]
+
+
+def test_a_model_without_agents():
+    class Empty(am.Model):
+        def setup(self):
+            pass
+
+        def step(self):
+            pass
+
+    doc = view(Empty({"seed": 1}), steps=2, color="kind").document
+    assert [f["n"] for f in doc["frames"]] == [0, 0, 0]
+
+    class Unplaced(am.Model):
+        def setup(self):
+            self.env = am.SpaceEnvironment(self, bounds=[(0, 5), (0, 4), (0, 3)])
+            self.add_agents(2)
+
+        def step(self):
+            pass
+
+    with pytest.warns(UserWarning, match="no agent had a position"):
+        doc = view(Unplaced({"seed": 1}), steps=1).document
+    assert doc["dims"] == 3 and [f["n"] for f in doc["frames"]] == [0, 0]
+
+
 def test_network_edges_follow_the_graph_and_node_ids():
     rec = view(OnNetwork({"seed": 1}), steps=1, edges=True, layout="circle", color="value")
     doc = rec.document

@@ -38,7 +38,7 @@ other columns and ``z=`` for a 3D view. Without such columns, agents are
 placed by the model's two-dimensional :class:`~ambr.GridEnvironment`
 (``grid_position``) or its :class:`~ambr.SpaceEnvironment`
 (``space_position``, 2D or 3D). Agents without a position in a frame are left
-out of that frame.
+out of that frame, and a model may have no agents at all until a later step.
 
 On a grid, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]`` and agents are drawn
 as squares. Integer ``x``/``y`` columns are drawn as a grid too; pass
