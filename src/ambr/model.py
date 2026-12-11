@@ -764,7 +764,12 @@ class Model(BaseModel):
     @property
     def rng(self):
         """Step RNG — device RNG during ``gpu()`` runs, NumPy otherwise."""
-        self._note_shared_rng()
+        attrs = self.__dict__
+        monitor = attrs.get("_contract")
+        if monitor is not None and monitor._current_activation is not None:
+            self._note_shared_rng()
+        if attrs.get("_execution") is None:
+            return self._host_rng
         return active_rng(self)
 
     @rng.setter

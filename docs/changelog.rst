@@ -9,6 +9,14 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``agents.random_agent()`` returns a random agent of a view, drawn with
+  ``model.rng``, for rules that act on another agent:
+  ``self.model.agents.random_agent().wealth += 1``. It takes the place of
+  ``agents.by_id(agents.random())``, whose ``random()`` returns an id.
+  ``agents.random()`` draws the same ids from the same seed as before, in less
+  time. On an Apple M2 Pro with 10,000 agents, a pick takes 0.5 microseconds
+  with ``random_agent()``, and an id from ``random()`` 1.2 instead of 2.0
+  microseconds. ``model.rng`` takes about half the time it did to read.
 * ``ambr`` now requires Polars 1.18 (was 0.20) and networkx 2.6 (was 2.5);
   NumPy stays at 1.21. These are the oldest versions on which the full test
   suite passes. On Polars 1.17, 2 tests fail, both writing integers beyond

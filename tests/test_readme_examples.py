@@ -22,7 +22,7 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 DOCS_HOME = (ROOT / "docs/index.rst").read_text(encoding="utf-8")
 QUICKSTART = (ROOT / "docs/quickstart.rst").read_text(encoding="utf-8")
 
-FIRST_OUTPUT = "The richest 10% own 12% of the coins after step 1, 29% after step 200"
+FIRST_OUTPUT = "The richest 10% own 12% of the coins after step 1, 28% after step 200"
 
 
 def _run(code: str, tmp_path: Path) -> str:

@@ -145,6 +145,9 @@ entry point for vectorized queries and a legacy list of ``Agent`` objects.
        agent.step()
    model.agents.append(new_agent)
 
+   # A random agent, drawn with model.rng
+   other = model.agents.random_agent()
+
 FilteredAgentList
 -----------------
 
