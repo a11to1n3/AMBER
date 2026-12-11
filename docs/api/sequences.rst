@@ -139,7 +139,7 @@ entry point for vectorized queries and a legacy list of ``Agent`` objects.
 
 .. code-block:: python
 
-   # Indexing, iteration, append/remove — works as before
+   # Indexing, iteration and append, as on a Python list
    first = model.agents[0]
    for agent in model.agents:
        agent.step()
@@ -147,6 +147,72 @@ entry point for vectorized queries and a legacy list of ``Agent`` objects.
 
    # A random agent, drawn with model.rng
    other = model.agents.random_agent()
+
+**Agents of one class:**
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Sheep(am.Agent):
+       def setup(self):
+           self.energy = 5
+
+   class Wolf(am.Agent):
+       def setup(self):
+           self.energy = 1 + self.id
+
+       def hunt(self):
+           self.energy += 2
+
+   class Meadow(am.Model):
+       def setup(self):
+           self.hungry = []
+           self.add_agents(3, agent_class=Sheep)
+           self.add_agents(2, agent_class=Wolf)
+
+       def step(self):
+           wolves = self.agents.of_type(Wolf)
+           wolves.hunt()                              # a method of the class
+           hungry = wolves.where(wolves.energy < 8)   # a column of the view
+           self.hungry.append(len(hungry))
+
+   model = Meadow({"steps": 2, "seed": 0, "show_progress": False})
+   model.run()
+   print(model.hungry)   # [2, 0]
+
+``of_type(AgentClass)`` returns a view of the agents that are instances of
+the class, the agents of its subclasses included, in the order of the list.
+It is a view like the one ``where`` returns: its columns can be read and
+written, and it can be iterated, counted and narrowed with ``where``. A
+method call on it calls the method on its agents, also when the first agent
+of ``model.agents`` is of another class, and a call on an empty view reaches
+no agent. ``view.of_type(AgentClass)`` keeps the order and the selection of
+``view``. Rows made by ``add_agents(n)`` without ``agent_class`` have no
+agent object and belong to no class.
+
+The list keeps the classes of its agents between calls, so ``of_type`` reads
+the agents again only after an agent was added or removed, or the class or
+the id of an agent was assigned.
+
+**Removing agents:**
+
+``model.agents.remove(agent)`` on a model's own list does what
+``agent.remove()`` does (:meth:`ambr.Agent.remove`): the agent leaves every
+list of the model and the agent table. On a list that is not
+``model.agents``, ``remove(agent)`` shortens that list only, and so do
+``pop()`` and ``clear()`` on every list. Agent lists do not take ``del``.
+A list whose agents have all left it is empty: its columns have no values and
+a column write to it changes no agent.
+
+While a method call on a list's agents runs, such as ``agents.step()``, an
+agent taken out of the list before its turn is not called and no other agent
+loses its turn; an agent put into the list, for example by
+``model.add_agents``, is called after the others in the same call, unless the
+call reached it before it was taken out of the list.
+``model.activate_agents(...)`` and ``model.stage_agents(...)`` call the
+agents that the model has when they start, without those removed before
+their turn.
 
 FilteredAgentList
 -----------------
@@ -156,9 +222,17 @@ FilteredAgentList
    :undoc-members:
    :show-inheritance:
 
-Returned from ``model.agents.where(...)`` or ``model.agents[mask]``.
-Operates on the subset of rows matching a predicate. Writing to a column
-on this view touches only the filtered agents.
+Returned from ``model.agents.where(...)``, ``model.agents[mask]``,
+``model.agents.of_type(AgentClass)`` and ``model.add_agents(...)``.
+Operates on a subset of the rows. Writing to a column on this view touches
+only its agents.
+
+The view holds the ids of its agents from the moment it is made: an agent
+added later is not in it, and an agent removed with ``agent.remove()``
+leaves it. A method call on a view runs one Python call per agent, except on
+a view of every agent of ``model.agents`` in list order, such as the result
+of a model's first ``add_agents`` call, where the call is batched as on
+``model.agents``.
 
 ScatterAgentList
 ----------------
@@ -180,5 +254,6 @@ Features
 * Predicate filtering via ``where(...)`` with attribute predicates or raw
   Polars expressions.
 * Scatter-add for flow-of-resources updates.
-* Full back-compat with legacy list-style access (indexing, iteration,
-  ``append``/``remove``, ``call``/``apply``).
+* List-style access (indexing, iteration, ``append``/``remove``,
+  ``call``/``apply``).
+* Views of one agent class with ``of_type(AgentClass)``.

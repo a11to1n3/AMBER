@@ -1730,6 +1730,138 @@ def test_a_class_kept_by_identity_is_named_in_the_certificate_assumptions(holder
         ), cert.assumptions
 
 
+def test_a_model_that_holds_its_agent_class_keeps_the_witness():
+    # The class's namespace holds the column descriptor of ``x``, which a
+    # snapshot holds by identity, apart from the class's other entries, so the
+    # swapped replay runs. A descriptor with a class default, which a snapshot
+    # records with the other entries, is recorded by its slots.
+    class Writer(am.Agent):
+        def step(self):
+            self.model.val = float(self.id)  # the last writer's id: depends on the order
+            self.model.agents.by_id(0).x = 1  # the same value: a harmless race
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = Writer
+            self.val = 0.0
+            self.add_agents(2, agent_class=Writer, x=0)
+
+        def step(self):
+            self.agents.step()
+
+    plain_result, plain_seen, result, checked_seen = _run_off_and_check(
+        Model, lambda model: model.val, PARAMETERS
+    )
+    race, = _race_records(result)
+    assert race.divergence_witness is True, race.divergence_reason
+    assert result.agents.equals(plain_result.agents)
+    assert checked_seen == plain_seen
+    state = am.Model._replay_instance_state(vars(Writer)["x"])
+    assert state is not None and {"name", "default"} <= {name for name, _slot in state[1]}
+
+
+class _Earner(am.Agent):
+    # A step whose activation sweep a checked run certifies.
+    def step(self):
+        if self.draw("earn") < 0.25:
+            self.wealth += 1
+
+
+@pytest.mark.parametrize("change", [None, "delete", "replace"])
+def test_a_step_that_removes_a_column_descriptor_of_a_kept_agent_class_changes_the_state(
+    change, monkeypatch
+):
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
+
+    class Kind(_Earner):
+        pass
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = Kind
+            self.add_agents(20, agent_class=Kind, wealth=1)
+            for agent in self.agents:
+                agent.fresh = 1
+            assert type(vars(Kind)["fresh"]).__name__ == "_Column"
+
+        def step(self):
+            self.agents.step()
+            if self.t == 1 and change == "delete":
+                del Kind.fresh
+            elif self.t == 1 and change == "replace":
+                # Another descriptor of the same name, as a copy makes one.
+                Kind.fresh = type(vars(Kind)["fresh"])("fresh")
+
+    result = Model({**PARAMETERS, "steps": 2, "seed": 5}).run(contract="check")
+    found = [(cert.conditional_guarantee, cert.certification_reason) for cert in result["contract"]]
+    assert found[0] == ("established", None)
+    if change is None:
+        assert found[1] == ("established", None)
+    else:
+        assert found[1][0] == "not_established" and "model attribute 'kind'" in found[1][1]
+
+
+@pytest.mark.parametrize("change", [
+    "value in its place", "deleted", "another added", "made from the class value",
+    "made from another class value",
+])
+def test_a_restore_keeps_the_column_descriptors_of_a_kept_agent_class(change):
+    class Kind(am.Agent):
+        pass
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = Kind
+            self.add_agents(2, agent_class=Kind)
+            for agent in self.agents:
+                agent.fresh = 1.0
+
+        def step(self):
+            pass
+
+    model = Model(PARAMETERS)
+    model.run()
+    Kind.energy = 10
+    fresh = vars(Kind)["fresh"]
+    world = model._capture_replay_world()
+    assert world is not None
+    agent = model.agents[0]
+    if change == "value in its place":
+        Kind.fresh = 3.0
+    elif change == "deleted":
+        del Kind.fresh
+    elif change == "another added":
+        agent.added = 2.0
+        added = vars(Kind)["added"]
+    elif change == "made from the class value":
+        # A first write turns the class value into a column descriptor with
+        # that default, which stands for it.
+        agent.energy = 11
+        made = vars(Kind)["energy"]
+    else:
+        Kind.energy = 20
+        agent.energy = 21
+    assert model._restore_replay_world(world)
+    assert vars(Kind)["fresh"] is fresh
+    if change == "another added":
+        assert vars(Kind)["added"] is added
+        model.agents.added = 7.0
+        assert [agent.added for agent in model.agents] == [7.0, 7.0]
+    elif change == "made from the class value":
+        assert vars(Kind)["energy"] is made and Kind.energy == 10
+    elif change == "made from another class value":
+        assert vars(Kind)["energy"] == 10
+        # The class's registry forgot the descriptor: the next write gives the
+        # class another, made from the restored value.
+        agent.energy = 22
+        assert type(vars(Kind)["energy"]) is type(fresh) and vars(Kind)["energy"].default == 10
+    model.agents.fresh = 4.0
+    assert [agent.fresh for agent in model.agents] == [4.0, 4.0]
+    if change == "made from the class value":
+        model.agents.energy = 5
+        assert [agent.energy for agent in model.agents] == [5, 5]
+
+
 def _signed_zero_model(kind):
     def zero(agent_id):
         value = 0.0 if agent_id == 0 else -0.0

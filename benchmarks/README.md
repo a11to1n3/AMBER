@@ -194,6 +194,55 @@ python benchmarks/plot_mesa_style.py
 Add `--lanes amber amber-loop mesa amber-gpu` on a CUDA host to time the
 own-field rule under `model.gpu().run()` as well.
 
+### Schelling examples
+
+[`run_schelling_examples.py`](run_schelling_examples.py) times a step of three
+Schelling segregation models: the example that ships with Mesa 3
+(`mesa.examples.basic.schelling`), AMBER's
+[`examples/schelling_vectorized.py`](../examples/schelling_vectorized.py),
+which runs a step as column operations, and AMBER's
+[`examples/segregation_model.py`](../examples/segregation_model.py), which
+calls a method per household. All three place two groups on a square grid
+that is 80% occupied, and a household is content when at least half of its
+neighbours in the eight surrounding cells belong to its group.
+
+The rules differ in detail, so the runner compares what a step costs and not
+the states. Mesa's example and the method-per-household version move
+households one after another, and the column version moves them at once.
+Mesa's example counts a household without neighbours as not content, the
+AMBER examples as content. After the last step of every timed run, more than
+99% of the households are content.
+
+Each case times the 20 steps of a run one by one, in five timed runs with
+seeds 2 to 6 after one warm-up, with the lane order rotated between repeats.
+Building the model is not timed. The AMBER times cover `model.run_step()`,
+which includes the model's reporters. Mesa's example is timed twice: without
+its `DataCollector`, and through its own `model.step()`, which also collects
+four model values and every household's group at each step. The runs used an
+Apple M2 Pro with Python 3.13.14, Polars 2.2.0, Mesa 3.5.4 and AMBER at
+commit `597db25`.
+
+Median milliseconds per step:
+
+| Grid | Households | Mesa | Mesa with its `DataCollector` | AMBER, column operations | AMBER, method per household |
+|---|---:|---:|---:|---:|---:|
+| 10 × 10 | 80 | 0.084 | 0.13 | 0.20 | 0.74 |
+| 30 × 30 | 720 | 0.86 | 1.2 | 0.25 | 4.4 |
+| 100 × 100 | 8,000 | 12 | 17 | 0.68 | 46 |
+| 300 × 300 | 72,000 | 170 | 200 | 4.2 | 430 |
+
+On the 10 × 10 grid Mesa's example is the fastest of the three. From the
+30 × 30 grid up, the column version is 3 to 41 times faster than Mesa's
+example without its collector, and the method-per-household version is 2.5
+to 5.1 times slower.
+
+[Timing samples and environment](results/schelling_examples.json)
+
+```bash
+POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_schelling_examples.py \
+    --out benchmarks/results/schelling_examples.json
+```
+
 ### AMBER 0.8.0 and commit `b6bbf5b`
 
 These runs time the four matched-rule workloads with AMBER 0.8.0 and with

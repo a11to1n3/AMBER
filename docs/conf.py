@@ -83,8 +83,36 @@ html_baseurl = os.environ.get('READTHEDOCS_CANONICAL_URL', '')
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ['_static']
 
-# The picture grid of the examples page.
-html_css_files = ['gallery.css']
+# The picture grid of the examples page, and the colours around the logo.
+html_css_files = ['gallery.css', 'logo.css']
+
+# The logo at the top of the sidebar, in place of the project's name, and the
+# icon in the browser tab.
+html_logo = '_static/logo/amber-logo-dark.svg'
+html_favicon = '_static/logo/favicon.ico'
+html_theme_options = {
+    'logo_only': True,
+    'style_nav_header_background': '#2b1708',
+}
+
+
+def _record_viewer_example(app, exception):
+    """Save the recording made by viewer_example.py next to the built pages."""
+    if exception is not None or app.builder.format != "html":
+        return
+    import runpy
+
+    out = os.path.join(app.outdir, "viewer")
+    os.makedirs(out, exist_ok=True)
+    example = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                          "viewer_example.py"))
+    recording = example["recording"]
+    recording.document["theme"] = "light"  # match the docs theme
+    recording.save(os.path.join(out, "forest_fire.html"))
+
+
+def setup(app):
+    app.connect("build-finished", _record_viewer_example)
 
 # -- Extension configuration -------------------------------------------------
 

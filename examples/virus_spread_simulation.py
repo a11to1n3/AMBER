@@ -2,8 +2,8 @@
 # coding: utf-8
 """Interactive AMBER virus-spread (SIR) example.
 
-Core model classes depend only on ``ambr`` / NumPy / Polars and can run
-headlessly::
+The model depends only on ``ambr`` and NumPy. Its people are rows of the
+agent table, and a step works on whole columns. It can run headlessly::
 
     python examples/virus_spread_simulation.py --headless
     # or: AMBER_VIRUS_HEADLESS=1 python examples/virus_spread_simulation.py
@@ -22,90 +22,31 @@ import os
 import sys
 import threading
 import time
-from enum import Enum
 from typing import Callable, Optional
 
 import ambr as am
 import numpy as np
-import polars as pl
 
 
-class HealthStatus(Enum):
-    """Health status enumeration for SIR model."""
-
-    SUSCEPTIBLE = "S"
-    INFECTED = "I"
-    RECOVERED = "R"
-
-
-class VirusAgent(am.Agent):
-    """Agent that can be infected with a virus and spread it to others."""
-
-    def __init__(self, model, agent_id):
-        super().__init__(model, agent_id)
-        self.status = HealthStatus.SUSCEPTIBLE
-        self.infection_time = 0
-        world = float(model.p.get("world_size", 100))
-        self.x = float(model.rng.uniform(0.0, world))
-        self.y = float(model.rng.uniform(0.0, world))
-
-    def setup(self):
-        """Initialize agent."""
-        # Patient zero - infect a few agents initially
-        if self.id < self.model.p.get("initial_infected", 5):
-            self.status = HealthStatus.INFECTED
-            self.infection_time = 0
-
-    def move(self):
-        """Random movement within world boundaries."""
-        if self.status == HealthStatus.INFECTED:
-            # Infected agents move less (they're sick)
-            movement_speed = self.model.p.get("movement_speed", 2.0) * 0.5
-        else:
-            movement_speed = self.model.p.get("movement_speed", 2.0)
-
-        world_size = float(self.model.p.get("world_size", 100))
-        dx = float(self.model.rng.uniform(-movement_speed, movement_speed))
-        dy = float(self.model.rng.uniform(-movement_speed, movement_speed))
-
-        self.x = float(max(0.0, min(world_size, self.x + dx)))
-        self.y = float(max(0.0, min(world_size, self.y + dy)))
-
-    def interact(self):
-        """Check for infections with nearby agents."""
-        if self.status != HealthStatus.INFECTED:
-            return
-
-        infection_radius = self.model.p.get("infection_radius", 5.0)
-        transmission_rate = self.model.p.get("transmission_rate", 0.1)
-
-        for other_id, other_agent in self.model.agent_objects.items():
-            if other_id == self.id or other_agent.status != HealthStatus.SUSCEPTIBLE:
-                continue
-
-            distance = np.sqrt(
-                (self.x - other_agent.x) ** 2 + (self.y - other_agent.y) ** 2
-            )
-
-            if distance <= infection_radius:
-                if float(self.model.rng.random()) < transmission_rate:
-                    other_agent.status = HealthStatus.INFECTED
-                    other_agent.infection_time = 0
-                    self.model._agents_to_update.add(other_id)
-
-    def update_health(self):
-        """Update health status based on infection time."""
-        if self.status == HealthStatus.INFECTED:
-            self.infection_time += 1
-            recovery_time = self.model.p.get("recovery_time", 14)
-
-            if self.infection_time >= recovery_time:
-                self.status = HealthStatus.RECOVERED
-                self.model._agents_to_update.add(self.id)
+SUSCEPTIBLE, INFECTED, RECOVERED = 0, 1, 2
+STATUS_LETTERS = np.array(["S", "I", "R"])
 
 
 class VirusSpreadModel(am.Model):
-    """Virus spread model with SIR dynamics."""
+    """People who move at random in a square and pass a virus on (SIR).
+
+    The agent table has one row per person: the position ``x``, ``y``, the
+    ``status`` (0 susceptible, 1 infected, 2 recovered) and ``infection_time``,
+    the number of steps the person has been infected. A step works on these
+    columns as NumPy arrays, on all people at once:
+
+    1. Everyone moves by a random amount; an infected person moves half as far.
+    2. Every infected person can infect every susceptible person within
+       ``infection_radius``, each with probability ``transmission_rate``.
+    3. A person who has been infected for ``recovery_time`` steps recovers.
+
+    A person infected at a step starts to infect others at the next one.
+    """
 
     def __init__(self, parameters=None, update_callback: Optional[Callable] = None):
         super().__init__(parameters)
@@ -118,70 +59,46 @@ class VirusSpreadModel(am.Model):
         self.recovered_history = []
         self.step_history = []
 
-        self.agent_positions = []
-        self.agent_statuses = []
+    def _start_columns(self) -> dict:
+        """Random positions, with the first ``initial_infected`` people infected."""
+        n = int(self.p["n"])
+        world = float(self.p.get("world_size", 100))
+        status = np.full(n, SUSCEPTIBLE, dtype=np.int64)
+        status[: int(self.p.get("initial_infected", 5))] = INFECTED
+        return {
+            "x": self.rng.uniform(0.0, world, size=n),
+            "y": self.rng.uniform(0.0, world, size=n),
+            "status": status,
+            "infection_time": np.zeros(n, dtype=np.int64),
+        }
 
     def setup(self):
-        """Initialize model with agents."""
-        self.agent_objects = {}
-        for i in range(self.p["n"]):
-            agent = VirusAgent(self, i)
-            agent.setup()
-            self.agent_objects[i] = agent
-
-        self.agents = am.AgentList(self, 0, VirusAgent)
-        self.agents.agent_ids = list(range(self.p["n"]))
-
-        self._agents_to_update = set()
-
-        self._record_agent_table()
+        """Create the people."""
+        self.add_agents(int(self.p["n"]), **self._start_columns())
         self._update_history()
 
-    def _record_agent_table(self):
-        """Record current agent states into ``agents_df``."""
-        agent_data = [
-            {
-                "id": int(agent_id),
-                "step": int(self.t),
-                "status": str(agent.status.value),
-                "x": float(agent.x),
-                "y": float(agent.y),
-                "infection_time": int(agent.infection_time),
-            }
-            for agent_id, agent in self.agent_objects.items()
-        ]
+    @property
+    def agent_positions(self) -> list:
+        """The position ``(x, y)`` of every person, for drawing."""
+        if self.agents_df.is_empty():
+            return []
+        x, y = self.agents.numpy("x", "y")
+        return list(zip(x.tolist(), y.tolist()))
 
-        if agent_data:
-            self.agents_df = pl.DataFrame(agent_data)
+    @property
+    def agent_statuses(self) -> list:
+        """``"S"``, ``"I"`` or ``"R"`` for every person, for drawing."""
+        if self.agents_df.is_empty():
+            return []
+        return STATUS_LETTERS[self.agents.numpy("status")].tolist()
 
     def _update_history(self):
-        """Update history for real-time plotting and trigger callback."""
-        susceptible = sum(
-            1
-            for agent in self.agent_objects.values()
-            if agent.status == HealthStatus.SUSCEPTIBLE
-        )
-        infected = sum(
-            1
-            for agent in self.agent_objects.values()
-            if agent.status == HealthStatus.INFECTED
-        )
-        recovered = sum(
-            1
-            for agent in self.agent_objects.values()
-            if agent.status == HealthStatus.RECOVERED
-        )
-
-        self.susceptible_history.append(susceptible)
-        self.infected_history.append(infected)
-        self.recovered_history.append(recovered)
+        """Count the three groups, and call ``update_callback`` if there is one."""
+        counts = np.bincount(self.agents.numpy("status"), minlength=3)
+        self.susceptible_history.append(int(counts[SUSCEPTIBLE]))
+        self.infected_history.append(int(counts[INFECTED]))
+        self.recovered_history.append(int(counts[RECOVERED]))
         self.step_history.append(self.t)
-
-        positions = [(agent.x, agent.y) for agent in self.agent_objects.values()]
-        statuses = [agent.status.value for agent in self.agent_objects.values()]
-
-        self.agent_positions = positions
-        self.agent_statuses = statuses
 
         if self.update_callback:
             self.update_callback(self)
@@ -191,16 +108,40 @@ class VirusSpreadModel(am.Model):
         if self.paused:
             return
 
-        self._agents_to_update.clear()
+        world = float(self.p.get("world_size", 100))
+        speed = float(self.p.get("movement_speed", 2.0))
+        radius = float(self.p.get("infection_radius", 5.0))
+        rate = float(self.p.get("transmission_rate", 0.1))
+        recovery_time = int(self.p.get("recovery_time", 14))
 
-        for agent in self.agent_objects.values():
-            agent.move()
-            agent.interact()
-            agent.update_health()
+        x, y, status, infection_time = self.agents.numpy(
+            "x", "y", "status", "infection_time"
+        )
+        n = len(x)
+        infected = status == INFECTED
 
-        # Live agents_df is the unique-id population table, not a history log.
-        # Time series live in *_history / record_model.
-        self._record_agent_table()
+        # 1. Everyone moves; an infected person moves half as far.
+        reach = np.where(infected, 0.5 * speed, speed)
+        x = np.clip(x + self.rng.uniform(-1.0, 1.0, size=n) * reach, 0.0, world)
+        y = np.clip(y + self.rng.uniform(-1.0, 1.0, size=n) * reach, 0.0, world)
+
+        # 2. One row per susceptible person and one column per infected
+        #    person: is the pair close enough, and does the virus pass?
+        susceptible = np.flatnonzero(status == SUSCEPTIBLE)
+        carriers = np.flatnonzero(infected)
+        dx = x[susceptible, None] - x[None, carriers]
+        dy = y[susceptible, None] - y[None, carriers]
+        close = dx * dx + dy * dy <= radius * radius
+        passed = close & (self.rng.random(close.shape) < rate)
+        caught = susceptible[passed.any(axis=1)]
+
+        # 3. Infected people come one step closer to recovery.
+        infection_time = infection_time + infected
+        status = status.copy()
+        status[infected & (infection_time >= recovery_time)] = RECOVERED
+        status[caught] = INFECTED
+
+        self.agents.set(x=x, y=y, status=status, infection_time=infection_time)
 
     def update(self):
         """Post-step hook: history + optional FPS throttle."""
@@ -219,34 +160,19 @@ class VirusSpreadModel(am.Model):
         self.paused = False
 
     def reset(self):
-        """Reset simulation to initial state."""
+        """Reset simulation to a new initial state."""
         self.t = 0
         self.paused = False
         self.running = False
-        self._setup_done = False
-
-        world = float(self.p.get("world_size", 100))
-        for i, agent in enumerate(self.agent_objects.values()):
-            agent.status = HealthStatus.SUSCEPTIBLE
-            agent.infection_time = 0
-            agent.x = float(self.rng.uniform(0.0, world))
-            agent.y = float(self.rng.uniform(0.0, world))
-
-            if i < self.p.get("initial_infected", 5):
-                agent.status = HealthStatus.INFECTED
-                agent.infection_time = 0
 
         self.susceptible_history = []
         self.infected_history = []
         self.recovered_history = []
         self.step_history = []
-        self.agent_positions = []
-        self.agent_statuses = []
-
-        self.agents_df = pl.DataFrame()
-        self._record_agent_table()
-        self._update_history()
-        self._setup_done = True
+        # Before the first step there are no people yet: setup() creates them.
+        if not self.agents_df.is_empty():
+            self.agents.set(**self._start_columns())
+            self._update_history()
 
     def end(self):
         """Finalize simulation."""

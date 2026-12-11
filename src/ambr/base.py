@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Tuple
 import polars as pl
 import numpy as np
 import random
+import threading
 
 
 def _coerce_param(typ, value):
@@ -17,6 +18,23 @@ def _coerce_param(typ, value):
             return value.strip().lower() in ("1", "true", "yes", "on", "t", "y")
         return bool(value)
     return typ(value)
+
+
+def _param_spec(spec):
+    """``(type, default)`` of one entry of a ``params`` schema."""
+    return spec if isinstance(spec, tuple) else (spec, None)
+
+
+def declared_default(model_class, name):
+    """The value that ``model_class.params`` gives ``name`` when a caller leaves it out.
+
+    ``None`` when the class declares no such parameter or no default for it.
+    """
+    schema = getattr(model_class, 'params', None) or {}
+    if name not in schema:
+        return None
+    typ, default = _param_spec(schema[name])
+    return _coerce_param(typ, default)
 
 
 class AttrDict(dict):
@@ -102,7 +120,7 @@ class BaseModel:
         schema = getattr(type(self), 'params', None)
         if schema:
             for name, spec in schema.items():
-                typ, default = spec if isinstance(spec, tuple) else (spec, None)
+                typ, default = _param_spec(spec)
                 self.p[name] = _coerce_param(typ, parameters.get(name, default))
         self.t = 0
         self.agents_df = pl.DataFrame({'id': [], 't': []})
@@ -110,8 +128,10 @@ class BaseModel:
                    **{k: _parameter_column(k, v) for k, v in parameters.items()}}
         self.model_df = pl.DataFrame(list(columns.values()))
         # One coherent RNG story: `random` (stdlib) and `rng` (the canonical
-        # numpy Generator). `nprandom` is the legacy alias over `rng`.
-        seed = parameters.get('seed', None)
+        # numpy Generator). `nprandom` is the legacy alias over `rng`. The seed
+        # is the one in ``self.p``, which holds a default that ``params``
+        # declares when the caller gives none.
+        seed = self.p.get('seed', None)
         self.random = random.Random(seed)
         self.rng = np.random.default_rng(seed)
         self.nprandom = NPRandomCompat(self.rng)
@@ -127,14 +147,45 @@ class BaseAgent:
 # The Python-loop sweep that holds agent column values, if one runs (see
 # ``ambr._sweep``). Code that reads pending agent writes or changes the agent
 # table, the agent list or an agent class calls ``end_active_sweep`` first.
+#
+# One sweep runs at a time in the process, because what it switches serves
+# every thread: the descriptors on the agent classes, ``_held_columns`` and
+# ``write_hooks``. The sweep belongs to the thread that began it, which has
+# the claim from before it checks the classes until all of that is put back:
+# ``sweep_claim`` is ``{0: the thread's ident}`` meanwhile and empty
+# otherwise. ``dict.setdefault`` takes the claim and tells whose it is in one
+# step, so a thread always knows whether the claim is its own, also after an
+# exception raised between two of its instructions, such as a
+# ``KeyboardInterrupt``; a claim that such an exception left behind is the
+# thread's own when it next begins a sweep. A call that would begin a sweep
+# while another thread has the claim holds no column.
+#
+# The sweep's thread ends it. Another thread ends it only through a call that
+# names the sweep's own model (``end_active_sweep``): the model's values are
+# the sweep's concern, and a model has one thread at a time, such as a helper
+# thread that a step hands work to and waits for. Calls for other models,
+# which the sweep's values do not concern, leave it running. Two threads that
+# use one model at the same time are not supported.
 _active_sweep: Any = None
+sweep_claim: Dict[int, int] = {}
 
 
-def end_active_sweep() -> None:
-    """Put the running sweep's values back as pending writes, if a sweep runs."""
+def end_active_sweep(part: Any = None) -> None:
+    """Put the running sweep's values back as pending writes.
+
+    The sweep's thread ends it whatever ``part`` is. Another thread ends it
+    only when ``part`` is the sweep's model, its population or its agent
+    list, which is what the caller is about to read or change.
+    """
     sweep = _active_sweep
     if sweep is not None:
-        sweep.end()
+        sweep.end(part)
+
+
+def claimed_by_another_thread() -> bool:
+    """Whether another thread runs a sweep or is about to begin one."""
+    owner = sweep_claim.get(0)
+    return owner is not None and owner != threading.get_ident()
 
 
 # A sweep queues a written value only when it is not the object that the
@@ -217,7 +268,19 @@ def queue_sweep_rewrites(records: List[Any], columns: Any = None) -> None:
 # only ask whether an instance value is callable may skip it: a batch writes
 # numbers, and it runs only while no agent holds a callable in the field.
 # The list object never changes.
+#
+# The list serves every model and every thread. An entry stays in it until
+# all of its values are stored, and ``defer_bindings`` and ``settle_bindings``
+# run under ``state_lock``, so a thread that finds the list empty reads
+# instance dicts that hold every value, and one that finds an entry waits
+# for the thread that is storing it.
 binding_debts: List[Tuple[List[Dict[str, Any]], str, Any]] = []
+
+# Held while a thread changes what serves every thread outside a sweep: the
+# list above and the agent classes' column registries and descriptors
+# (``ambr.agent``). One lock for both, taken again freely by the thread that
+# has it, so no two threads can each wait for what the other holds.
+state_lock = threading.RLock()
 
 # Non-empty while an agent attribute write must do more than store the value:
 # it holds "held" while a Python-loop sweep holds columns (``ambr._sweep``)
@@ -233,26 +296,152 @@ def defer_bindings(bindings: List[Dict[str, Any]], field: str, values: Any) -> N
     the earlier values; values of the field for other agents are stored now,
     so the list holds at most one entry per field.
     """
-    for index, (held, name, _) in enumerate(binding_debts):
-        if name == field:
-            if held is bindings:
-                del binding_debts[index]
-            else:
-                settle_bindings()
-            break
-    binding_debts.append((bindings, field, values))
-    if "debts" not in write_hooks:
-        write_hooks.append("debts")
+    with state_lock:
+        for index, (held, name, _) in enumerate(binding_debts):
+            if name == field:
+                if held is bindings:
+                    del binding_debts[index]
+                else:
+                    settle_bindings()
+                break
+        binding_debts.append((bindings, field, values))
+        if "debts" not in write_hooks:
+            write_hooks.append("debts")
 
 
 def settle_bindings() -> None:
     """Store the values that batches left to store on agent instances, oldest first."""
-    while binding_debts:
-        bindings, field, values = binding_debts.pop(0)
-        for attrs, value in zip(bindings, values.to_list()):
-            attrs[field] = value
-    if "debts" in write_hooks:
-        write_hooks.remove("debts")
+    with state_lock:
+        while binding_debts:
+            entry = binding_debts[0]
+            bindings, field, values = entry
+            for attrs, value in zip(bindings, values.to_list()):
+                attrs[field] = value
+            # Removed once stored; a call made while the values were being
+            # stored (from a finalizer, say) has stored and removed it already.
+            if binding_debts and binding_debts[0] is entry:
+                del binding_debts[0]
+        if "debts" in write_hooks:
+            write_hooks.remove("debts")
+
+
+class SkippedAgent:
+    """Stands in a running sweep for an agent removed before its turn.
+
+    Any method of it does nothing, so the sweep's call for the removed agent
+    has no effect, and ``id`` is None. Its other attributes have names that a
+    method of an agent is unlikely to have.
+    """
+
+    __slots__ = ("_ambr_calls", "_ambr_index")
+    id = None
+
+    def __init__(self, calls: "Calls", index: int) -> None:
+        self._ambr_calls = calls
+        self._ambr_index = index
+
+    def __getattr__(self, name: str) -> Any:
+        return self._ambr_skip
+
+    def _ambr_skip(self, *args: Any, **kwargs: Any) -> None:
+        self._ambr_calls.skipped.append(self._ambr_index)
+
+
+class Calls:
+    """The agents that a sweep is calling, as a list that removals can reach.
+
+    A sweep iterates ``agents``, its own copy of the agents it calls. When an
+    agent is removed during the sweep (``Agent.remove``), :meth:`drop` puts a
+    :class:`SkippedAgent` in its place, so the agent is not called if its
+    turn had not come and no other agent loses its turn. ``skipped`` lists the
+    places whose call went to a stand-in.
+
+    ``source`` is the list of agent objects that the sweep's agent list
+    holds, if any: an agent taken out of that list during the sweep is
+    dropped too, and with ``grows`` an agent appended to it joins the sweep
+    (:func:`roster_added`, :func:`roster_removed`). An agent that is dropped
+    after its turn came and then appended again has had its call: such a
+    sweep is iterated through :meth:`start`, which shows whose turn came.
+    """
+
+    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "grows", "turns", "called")
+
+    def __init__(self, agents: List[Any], source: Any = None, grows: bool = False) -> None:
+        self.agents = agents
+        # The place of each agent in ``agents``, once an agent was dropped,
+        # and whether ``agents`` holds an agent at more than one place.
+        self.positions: Any = None
+        self.repeated = False
+        self.skipped: List[int] = []
+        self.source = source
+        self.grows = grows
+        self.turns: Any = None
+        # The agents that were dropped after their turn came, by object id.
+        self.called: Dict[int, Any] = {}
+
+    def start(self) -> Any:
+        """The iterator over ``agents`` that makes the calls."""
+        self.turns = iter(self.agents)
+        return self.turns
+
+    def add(self, agent: Any) -> None:
+        """Call ``agent`` after the agents the sweep already has."""
+        if id(agent) in self.called:
+            return
+        agents = self.agents
+        positions = self.positions
+        if positions is not None:
+            self.repeated = self.repeated or id(agent) in positions
+            positions[id(agent)] = len(agents)
+        agents.append(agent)
+
+    def drop(self, agent: Any) -> None:
+        """Do not call ``agent`` if its turn has not come."""
+        agents = self.agents
+        positions = self.positions
+        if positions is None:
+            positions = self.positions = {id(item): i for i, item in enumerate(agents)}
+            self.repeated = len(positions) != len(agents)
+        place = positions.pop(id(agent), None)
+        if place is None:
+            return
+        places = [place]
+        if self.repeated:
+            places = [index for index, item in enumerate(agents) if item is agent]
+        # The number of agents whose turn has come.
+        begun = 0 if self.turns is None else len(agents) - self.turns.__length_hint__()
+        for index in places:
+            if index < begun:
+                self.called[id(agent)] = agent
+            agents[index] = SkippedAgent(self, index)
+
+    def results(self, results: List[Any]) -> List[Any]:
+        """``results`` without the entries of calls that went to a stand-in."""
+        if not self.skipped:
+            return results
+        skipped = set(self.skipped)
+        return [value for index, value in enumerate(results) if index not in skipped]
+
+
+# The sweeps that are calling agents now, innermost last. The list object
+# never changes.
+running_calls: List[Calls] = []
+
+
+def roster_added(roster: Any, agents: Any) -> None:
+    """Agents were appended to ``roster``: they join the running sweeps of its list."""
+    for calls in tuple(running_calls):
+        if calls.source is roster and calls.grows:
+            for agent in agents:
+                calls.add(agent)
+
+
+def roster_removed(roster: Any, agents: Any) -> None:
+    """Agents were taken out of ``roster``: the running sweeps of its list pass over them."""
+    for calls in tuple(running_calls):
+        if calls.source is roster:
+            for agent in agents:
+                calls.drop(agent)
 
 
 _AGENT_DICT = BaseAgent.__dict__["__dict__"]

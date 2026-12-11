@@ -9,6 +9,244 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* AMBER has a logo, an ant carrying a drop of amber, and a pattern of drops
+  that turn to point the same way. The README shows the logo in its title,
+  and the docs show it in the sidebar and the browser tab.
+  ``docs/make_pattern.py`` (``make pattern``) draws the pattern from a short
+  AMBER model in which each drop is an agent.
+* ``Experiment(..., iterations=k)`` runs ``k`` different replicates of a
+  parameter combination that holds a ``seed``: iteration 0 runs with the given
+  seed and iteration ``i >= 1`` with a seed derived from it and ``i``, the first
+  32-bit word of ``numpy.random.SeedSequence(seed, spawn_key=(i,))``. Before,
+  all ``k`` runs used the given seed and were the same run. The experiment
+  returns the same frames every time it runs. The ``run_seed`` column of the
+  ``model`` and ``agents`` frames holds the seed each run used, and
+  ``info['run_seeds']`` lists the seeds of each combination; the ``seed``
+  column holds the given seed. A single model run with a ``run_seed`` as its
+  ``seed`` repeats that iteration. ``self.p.seed`` is the seed of the run, so a
+  model that used it to build the same world in every repeat needs a
+  parameter of its own for that. Results with ``iterations=1``, and results of
+  combinations without a ``seed``, are unchanged.
+* ``grid_search``, ``random_search`` and ``bayesian_optimization`` average their
+  ``iterations`` over the same seeds. Before, when the parameters held a ``seed``
+  the average was taken over ``k`` copies of one run. This includes every
+  ``bayesian_optimization`` with ``iterations > 1``: SMAC seeds each trial
+  when the parameter space holds no ``seed``.
+* ``am.iteration_seeds(seed, k)`` returns the ``k`` seeds.
+  ``ParallelRunner.run_with_seeds(params, am.iteration_seeds(seed, k))`` runs
+  the replicates of an experiment in processes.
+* ``agent.remove()`` takes an agent out of its model. The agent leaves
+  ``model.agents``, every other ``AgentList`` of the model and the agent table:
+  ``model.agents_df``, column reads such as ``model.agents.wealth``, the cells of
+  a grid and ``results.agents`` no longer contain it, and ``results["agent_vars"]``
+  has a row for it for each step at whose end it was in the model. A method
+  call on the agents that is running (``agents.step()``, ``activate_agents()``,
+  a ``stage_agents()`` loop) does not call the agent if its turn had not come,
+  and no other agent loses its turn. The object keeps ``id``, ``model`` and the
+  values of its attributes, later assignments change only the object, and no
+  later agent gets its id. Views made earlier by ``where`` stop listing the
+  agent. Method calls that are batched stay batched after a removal. A class
+  whose agents set an attribute named ``remove`` keeps it as a column.
+* ``model.agents.remove(agent)`` does what ``agent.remove()`` does. Before, it
+  took the agent out of the list only: the agent's row stayed in the agent
+  table, ``results.agents`` listed it with the values it had, a grid kept its
+  cell occupied, and later method calls were no longer batched. ``remove`` on
+  a list that is not ``model.agents``, and ``pop`` and ``clear`` on every list,
+  shorten the list only, as before. An agent put back with
+  ``model.agents.append(agent)``, ``extend`` or ``insert`` is an agent of the model
+  again, as with ``model.add_agent(agent)``: its row, with its id and the
+  values the object holds, is the last of the table.
+* An ``AgentList`` whose agents have all left it is empty: its length is 0, its
+  columns have no values and a column write to it changes no agent. Before,
+  it stood for the whole agent table, as a list that never held an agent
+  object still does, and as ``model.agents`` does after ``pop`` or ``clear`` took
+  its last agent.
+* While a method call on a list's agents runs, an agent taken out of the
+  list before its turn is not called and no other agent loses its turn, and
+  an agent put into the list is called after the others in the same call,
+  unless the call reached it before it was taken out of the list: an agent
+  that moves itself to the end of the list is called once.
+  Before, taking an agent out of ``model.agents`` during ``agents.step()`` made
+  the next agent lose its turn. ``sort`` and ``reverse`` on the list during the
+  call set the order of the next call.
+* ``agents.of_type(AgentClass)`` returns a view of the agents that are
+  instances of a class, subclasses included, in list order. It is a view like
+  the one ``where`` returns, and ``view.of_type(AgentClass)`` narrows a view. The
+  list keeps the classes of its agents until an agent is added or removed or
+  the class or id of an agent is assigned.
+* A method call on a view calls the method that the view's own agents
+  have. Before, the method was looked up on the first agent of the whole
+  list, so in a model of sheep and wolves
+  ``agents.where(agents.kind == "wolf").hunt()`` raised ``AttributeError`` when
+  the first agent was a sheep. A method call on an empty view from ``of_type``,
+  from ``add_agents(n, agent_class=...)`` or from a ``where`` on either reaches
+  no agent.
+* ``model.add_agents(...)`` returns a view of the agents it made, of the type
+  that ``where`` returns. Before, it returned ``model.agents``, the list of all
+  agents, so ``wolves = self.add_agents(5, agent_class=Wolf)`` after an earlier
+  call held the sheep too. Code that used the result as the whole list now
+  reads ``model.agents``; ``self.agents = self.add_agents(...)`` leaves
+  ``model.agents`` the list of every agent, as before, also when the call made
+  only some of them. A method call on a view of every agent of
+  ``model.agents`` in list order, such as the result of a model's first
+  ``add_agents`` call, is batched as the call on ``model.agents`` is.
+  ``AgentList(model, n, AgentClass)`` is the list of its ``n`` agents, as before.
+* A Python-loop call holds agent columns from the first call after agents
+  were added or removed, when the list holds the table's rows in order.
+  Before, the first call after the table's rows changed read each agent's
+  cells through the column descriptors.
+* ``docs/from_mesa.rst`` maps Mesa's ``agent.remove()`` to ``agent.remove()`` and
+  ``model.agents_by_type[Wolf]`` to ``self.agents.of_type(Wolf)``, and describes
+  how both differ from Mesa. The API pages for agents, agent lists, the model
+  and the results describe removal, ``of_type`` and the result of ``add_agents``.
+* ``am.AgentList(model, n, AgentClass)`` gives each new agent a row in the agent
+  table, as ``model.add_agents(n, agent_class=AgentClass)`` does, and both make
+  the same table: ``id``, ``step`` (the step at which the agents were made) and a
+  column for each attribute set in ``setup()``. Before, the agents of a new
+  list had rows only after a write of a single agent's attribute, such as
+  ``self.wealth = 1`` in ``setup()``, had reached the table. On a list of agents
+  that had set nothing, ``agents.set(x=values)``, ``agents.x = values`` and
+  ``agents.at[ids].scatter_add(...)`` raised ``KeyError``,
+  ``agents.where(expression)`` selected no agent, and ``model.agents_df`` and
+  ``results.agents`` had no rows; when only some agents had set an attribute,
+  the table had rows for those agents only. The new agents take the ids after
+  the highest id in the table, 0 to n - 1 in an empty one; before, each list
+  numbered its agents from 0, so a second list wrote to the rows of the
+  first.
+* An attribute that only some agents set in ``setup()`` is null for the other
+  agents created by the same call. ``add_agents(n, agent_class=...)`` raised
+  ``ValueError: Attribute ... length mismatch`` for such a class.
+* A column written through a list that is not ``model.agents``, such as
+  ``self.people.wealth = values`` on ``self.people = AgentList(self, n, Person)``,
+  reaches the agents of the list. Before, ``agent.wealth`` kept the value the
+  agent had set, and its next write replaced the column value.
+* Agents can have an attribute named ``count`` or ``step`` with
+  ``add_agents``, and ``add_agents(n, count=...)`` makes a column of that name.
+  Before, both raised ``TypeError``.
+* Agents that a ``setup()`` makes have ids of their own, and a ``setup()`` that
+  reads the agent table before the model has any rows leaves one row per
+  agent. Before, the new agents took the ids of the agents being made, and
+  the read left a row without an agent.
+* After ``add_agents(0, ...)`` the ``id`` and ``step`` columns of a model without
+  agents are integers. Before, they had no type.
+* An attribute that an agent sets to ``None`` is null in the agent table also
+  when an agent that ``add_agent`` has not added yet has set attributes.
+  Before, the agent kept the value it had.
+* A column write or a ``scatter_add`` to an id that has no row in the agent
+  table raises a ``KeyError`` that names the id and the calls that give agents
+  their rows. Before, the message was the id alone or "target ID is outside
+  the population".
+* ``GridEnvironment`` keeps an index of its cells: the agent on each cell, the
+  cell of each agent, and the empty cells. ``get_agent_at_pos``,
+  ``add_agent_from_id``, ``add_agent``, ``remove_agent_from_pos``, ``move_agent``,
+  ``get_random_empty_cell``, ``get_empty_cells_in_radius`` and ``empty_positions``
+  answer from it; before, each call read the ``id`` and ``grid_position`` columns
+  of the agent table. The time of a lookup, a placement and a removal does
+  not depend on the number of agents; a random empty cell, and the record of
+  the empty cells at a placement or removal, take a number of steps that
+  grows with the logarithm of the number of cells. The helpers
+  return what they returned before, and ``get_random_empty_cell`` draws the
+  same cells from the same seed: tests give a grid with the index and a grid
+  that reads the table the same random calls, mixed with writes of
+  ``grid_position`` by other code, and compare every answer, error and agent
+  table. On an Apple M2 Pro, one step of the ``SegregationModel`` of
+  ``examples/smac_calibration_advanced.py`` takes 0.64, 1.30, 2.76 and 5.53
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 8.6 times the time for 8
+  times the agents (before: 1.06, 2.76, 7.43 and 22.5 seconds, 21 times),
+  and the ``update()`` and recording that follow it 0.03, 0.05, 0.10 and
+  0.20 seconds (before: 0.18, 0.62, 2.23 and 9.02).
+* A placement, a move or a removal by these helpers is queued like an agent
+  attribute write. ``agent.grid_position``, the helpers, ``model.agents_df``
+  and ``model.population.data`` give the new position at once: the
+  ``grid_position`` column takes the queued positions when the agent table
+  is next read, or changed through the model or its population. A helper
+  call no longer applies the pending attribute writes of other columns,
+  which wait in the same way, unless one is for a column that the table does
+  not have yet; a pending ``agent.grid_position = ...`` is applied by the next
+  helper call. Of the values that an agent writes to one attribute between
+  two reads of the table, only the last is stored, and a column does not
+  take a wider type for a value that was overwritten before it was stored.
+  A value that the column cannot hold raises its error at the next read of
+  the table, no longer at a helper call; the read keeps the placements and
+  the writes made before the last helper call, except that value.
+* A subclass of ``GridEnvironment`` that replaces ``positions``,
+  ``empty_positions``, ``get_agent_at_pos`` or ``df`` reads the agent table at
+  each helper call, as before.
+* The first helper call after a read of ``model.agents_df`` compares the ``id``
+  and ``grid_position`` columns with the index once and gives the model a copy
+  of the returned frame. In-place edits of the returned frame made after
+  that call do not change the model; before, they did until a placement
+  replaced the model's table.
+* ``model.get_agent_data(agent_id)`` returns its one-row frame without marking
+  the agent table as held by other code: agent attribute reads keep their
+  cached columns after it, and the grid helpers do not compare the table
+  again.
+* ``Model.add_agent`` and ``Population.add_agent`` hold back a row whose values
+  fit the columns of the agent table as they are: an ``int`` for an Int64
+  column, a ``float`` for a Float64 column, a ``str`` for a string column, a
+  ``bool`` for a Boolean column, or None for a column of numbers, booleans or
+  strings. The held rows are appended together, as one chunk of each column,
+  when the table is next read or changed; before, each call appended its row
+  and added a chunk to each column. A row of other values, a row with a new
+  column, a row without an id and the first row of an empty table are
+  appended in the call, with the column types, warnings and errors they gave
+  before. ``model.agents_df``, ``model.population.data``, ``population.size``,
+  agent attributes, ``agents.ids``, the grid helpers, ``add_agents`` and calls
+  on all agents include an added agent at once: tests give a model that
+  holds rows back and a model that appends each row in the call the same
+  random calls and compare every answer, error, warning and agent table. On
+  an Apple M2 Pro, ``setup()`` of the ``SegregationModel`` of
+  ``examples/smac_calibration_advanced.py``, which adds its agents and places
+  them on the grid one at a time, takes 0.015, 0.029, 0.057 and 0.113
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 7.6 times the time for 8
+  times the agents (before: 0.19, 0.48, 1.29 and 3.78 seconds, 19 times).
+* On Polars 1.18, reading the agent table raised ``SchemaError`` when the
+  pending agent attribute writes held values of one column for agents in
+  another order than their rows (agent 4, then agent 2) together with a
+  tuple for a column of Python objects, such as ``agent.grid_position = (4, 3)``
+  on a grid with placed agents. Polars 1.18 writes values into a column only
+  at ascending row positions; the writes are now sorted by row first.
+* When one read of the agent table stored values of a column of dicts, or
+  None in a column without a type, together with the pending writes of other
+  columns, a None that an agent wrote to one of those was not stored, and a
+  ``grid_position`` that an agent wrote on a grid with placed agents raised
+  ``SchemaError``. Each column now takes its values apart from the others.
+* ``examples/gpu_quickstart.ipynb`` runs a wealth model with ``model.run()`` and
+  with ``model.gpu().run()``, compares the two results, plots them, and times
+  both for 100,000, 1,000,000 and 10,000,000 agents. It installs
+  ``ambr>=0.8.0`` and asks Colab for a T4 GPU; without a GPU it says that none
+  was found and runs the CPU parts. With ``compare_modes()`` it also checks
+  that a rule with keyed draws leaves the same agent table in a Python loop,
+  in batches on the CPU, and on the GPU. The README, the examples page and
+  the GPU pages of the docs link to it on Colab. Tests run its code cells
+  with smaller populations, without a GPU and, where CuPy finds one, on it.
+* The GPU page of the docs says which CuPy versions cannot run ``scatter_add``
+  and ``scatter_max`` on an Int64 column in a GPU run: CuPy 14.0 and older
+  raise ``TypeError``, and CuPy 14.1 accepts them. Colab's GPU runtime had
+  CuPy 14.0.1 on 8 December 2026, so the notebook keeps its coins in a
+  Float64 column.
+* ``am.view(model, steps=...)`` runs a model and records its agents after
+  setup and after every step for a browser player drawn with three.js. In
+  Jupyter the returned ``Recording`` shows as the player (play, pause, single
+  steps, frame slider, zoom and pan, 3D rotation, and the agent under the
+  pointer); ``Recording.save()`` writes it to one HTML file that opens offline
+  in a browser with WebGL 2. Agents are placed by ``x``/``y`` (and ``z``) columns,
+  a 2D ``GridEnvironment``, a ``SpaceEnvironment`` or a network layout, and are
+  colored and sized by agent columns; they may appear, move and disappear at
+  any step. Missing color values are drawn in gray. ``edges=`` draws a network
+  as it is at every frame, with agents at their nodes, ``cells=`` draws a 2D
+  layer under the agents, over the model's grid or space, and a chart follows
+  the model reporters. ``view`` takes a model that has not run yet and needs no
+  extra Python packages. See :doc:`viewer`.
+* A model class that declares a default ``seed`` in ``params``, such as
+  ``"seed": (int, 0)``, is seeded with it when the caller gives no seed:
+  ``self.random``, ``self.rng`` and ``agent.draw`` start from it, and two such runs
+  are equal. Before, these runs were unseeded while ``model.p`` and
+  ``results.info`` reported the declared seed, and only GPU device draws used
+  it. ``compare_modes`` also uses the declared seed when its parameters give
+  none, and ``Experiment(..., iterations=k)`` and ``objective_function`` derive
+  the seeds of repeated runs from it as from a given seed. A class with no
+  declared seed, or a given ``"seed": None``, still runs unseeded.
 * The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,
@@ -19,6 +257,75 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Tests check that the script's list of pictures, the picture files and the
   page agree, that the page lists every file in ``examples/``, and that the
   script draws every picture.
+* The example models that the gallery shows are rewritten so that their
+  agents are rows of the agent table and their positions are plain columns.
+
+  * ``examples/schelling_vectorized.py`` runs a step of Schelling's model as
+    column operations, with no code that runs once per household.
+    ``examples/segregation_model.py`` is the same model with a method per
+    household. Before, both looked up positions and neighbours with calls
+    that read the whole agent table for every household.
+  * ``examples/virus_spread_simulation.py`` keeps its people in the agent
+    table (``x``, ``y``, ``status``, ``infection_time``) and runs a step as
+    column operations. Before, the people were Python objects in a dictionary
+    and the table was rebuilt from them at every step. A person infected at a
+    step now starts to infect others at the next step.
+  * ``examples/flocking_tensor.py``: a boid is steered by the boids within
+    ``radius`` of it, and its speed stays between ``vmin`` and ``vmax``.
+    Before, every boid steered toward the centre and the mean velocity of all
+    boids, and the boids collapsed into one cluster.
+  * The notebooks for the forest fire, flocking and button network models
+    install AMBER in their first code cell, and the gallery links to them on
+    Colab.
+
+* Four classic models are added to the example gallery. Each has a script
+  in ``examples/``, a picture drawn by ``docs/make_gallery.py``, and a docs page
+  that describes the model, shows its code and says what a changed parameter
+  does.
+
+  * ``examples/game_of_life.py``: Conway's Game of Life. The cells are the
+    rows of the agent table, and a generation is computed from the ``alive``
+    column with array operations.
+  * ``examples/wolf_sheep.py``: wolf-sheep predation with grass. Sheep and
+    wolves are two agent classes of one model (``agents.of_type()`` selects
+    one), and animals are born (``add_agents``) and die (``agent.remove()``)
+    during the run.
+  * ``examples/sugarscape.py``: Sugarscape with constant growback. The agents
+    act one after another in a random order (``activate_agents``), each moves
+    to the free cell with the most sugar in its sight, and an agent whose
+    sugar runs out is removed.
+  * ``examples/virus_on_network.py``: a virus that spreads over the links of
+    an ``am.NetworkEnvironment``. Nodes are susceptible, infected or
+    resistant, and a step is computed with array operations over the links.
+  * Tests check each model against its rule. The Game of Life equals a
+    cell-by-cell implementation for 50 steps, a blinker has period 2 and a
+    glider moves one cell in four steps. In the wolf-sheep model every
+    living animal acts once per step, no dead one acts, and the recorded
+    counts equal the numbers of living animals. In Sugarscape the sugar
+    harvested equals the sugar that left the grid. On the network the three
+    counts sum to the number of nodes at every step, and the virus passes
+    only along links. Further tests run the code that the pages print and
+    compare every number that the pages state with a new run.
+
+* ``docs/environments_schelling.rst`` explains the two Schelling examples.
+* ``docs/from_mesa.rst`` ("Coming from Mesa") is a page for readers who know
+  Mesa 3. It shows the wealth exchange of Mesa's tutorial in Mesa and in
+  AMBER, where the agent's ``step()`` is the same text and both programs
+  print the same result for the same seed. It lists the AMBER call for each
+  Mesa call, describes what works differently (the step counter, one list
+  for all agent classes, removed agents, random order, parameter sweeps),
+  reports timings of both frameworks, and lists what each framework has that
+  the other lacks. The README, the quickstart and the docs index link to it.
+  Tests run the page's code, evaluate every call in its table and compare its
+  timings with the benchmark records.
+* ``benchmarks/run_schelling_examples.py`` times a step of the Schelling
+  example that ships with Mesa 3 and of AMBER's two Schelling examples. On an
+  Apple M2 Pro with Mesa 3.5.4, a step with 8,000 households takes 12 ms in
+  Mesa's example, 0.68 ms in ``examples/schelling_vectorized.py`` and 46 ms in
+  ``examples/segregation_model.py``. With 80 households Mesa's example is the
+  fastest of the three. Results: ``benchmarks/results/schelling_examples.json``.
+* ``docs/from_agentpy.rst`` no longer says that Mesa has schedulers, which
+  Mesa 3 does not have.
 * Python 3.14 is supported: the CI test matrix and the release wheel tests
   run on it on Linux, macOS and Windows. Coverage runs of the test suite
   measure with the trace function on every Python version
@@ -139,7 +446,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   A plain class value with a column's name, such as ``energy = 10``, is
   still what ``AgentClass.energy`` returns and what agents read until the
   agent table has a column of that name; ``vars(AgentClass)`` lists one
-  descriptor per column. ``super().energy`` in a subclass method reads the
+  descriptor per column. The descriptor is a ``property``, so code that
+  collects the properties of a class finds the columns among them; its
+  ``fget(agent)`` returns what ``agent.<column>`` returns, and
+  ``help(AgentClass)`` lists a column under "Data descriptors", without the
+  plain class value. ``super().energy`` in a subclass method reads the
   column, as ``self.energy`` does; before, it returned the base class's
   value. Agents of class ``Agent`` itself read their columns through
   descriptors on ``Agent``. Each subclass gets descriptors of its own, also
@@ -164,10 +475,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   calls on models that override ``_queue_write``, on agent classes that
   define ``__eq__`` or ``__hash__`` or share a column descriptor with one,
   and on a column while an agent holds a callable under its name. While a
-  call holds a column, ``AgentClass.<column>`` returns the property that
-  stands in for the column descriptor instead of raising ``AttributeError``,
-  and reads of the column do not see in-place edits of an agent frame handed
-  out before the call.
+  call holds a column, ``AgentClass.<column>`` returns the column descriptor
+  instead of raising ``AttributeError``, and reads of the column do not see
+  in-place edits of an agent frame handed out before the call.
 * ``activate_agents()`` and ``ambr.activate()`` hold columns as
   ``agents.<method>()`` does, for each phase they call (``step``, and then
   ``advance`` in simultaneous mode), unless a contract monitor watches the run.
@@ -179,6 +489,41 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Random activation of a rule that updates one field of 100,000 agents runs
   20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 ``shuffle_do``: 1.0 s), and
   sequential activation in 1.2 s instead of 3.7 s (Mesa ``do``: 0.37 s).
+* A Python-loop call that holds columns writes no attribute of the agent
+  classes. Each class keeps one descriptor object per column, and the call
+  switches that object to its holding state and back. CPython 3.13 and 3.14
+  give a class at most 1,000 type version tags, one for each time the class
+  is looked up after one of its attributes was replaced, and a class with
+  none left runs without the interpreter's attribute and method caches. On
+  an Apple M2 Pro with Python 3.13.14, 1,500 Python-loop steps
+  (``run(auto_batch=False)``) of the Boltzmann wealth exchange of
+  ``benchmarks/run_mesa_style.py`` with 10,000 agents take a median of 6.9 ms
+  per step in steps 1–500 and 7.0 ms in steps 501–1,500; its own-field rule
+  takes 4.2 ms in both.
+* Models can run in several threads of one process, each thread with its
+  own models, also when the models share agent classes: each run ends with
+  what it gives alone. A Python-loop call that holds columns belongs to the
+  thread that made it, and one call holds columns at a time in the process.
+  While it runs, a call in another thread holds no column and reads and
+  writes through the column descriptors, and another thread's reads and
+  writes of the agents of its own models leave the hold in place. Values
+  that a batch leaves to store on the agent instances are stored by one
+  thread at a time, and two threads that first write the same attribute of
+  an agent class give the class one column descriptor. Work on a model that
+  a step hands to another thread and waits for reads and writes what the
+  same work does in the step. After a ``KeyboardInterrupt`` while a
+  call takes or gives back its columns, the thread's next call gives them
+  back, and later calls hold their columns as before. Two threads that use
+  the same model at the same time are not supported.
+* A checked run (``contract="check"``) of a model that holds one of its
+  agent classes compares and restores that class without its column
+  bookkeeping: the class's column registry and its column descriptors that
+  have no class default. A restore keeps the descriptors that the class
+  gained since the snapshot and puts back those it lost, and the check of
+  the step's state reports a lost descriptor as a change. While such a run
+  goes on, another thread that first writes or reads an attribute of the
+  class for a model of its own leaves the run's certificates as they are
+  alone, and its own agents read what they read alone.
 * ``Agent.__init__`` writes ``model``, ``id`` and ``p`` into the instance
   dict when the agent class defines none of these names and does not
   override ``__setattr__``, with the same effects as writing them through

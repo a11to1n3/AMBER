@@ -226,6 +226,7 @@ class TensorLane:
                     )
                 ),
                 written_columns=list(self.columns),
+                changed_columns=[self._packed_name, *self.columns],
             )
         else:
             cols = [

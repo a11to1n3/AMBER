@@ -140,7 +140,7 @@ class TestPackageInitialization:
         # Define expected public exports
         expected_public = {
             'Model', 'Agent', 'BaseModel', 'BaseAgent',
-            'IntRange', 'Sample', 'Experiment',
+            'IntRange', 'Sample', 'Experiment', 'iteration_seeds',
             'AgentList',
             'GridEnvironment', 'SpaceEnvironment', 'NetworkEnvironment',
             'ParameterSpace', 'objective_function', 'grid_search',
@@ -176,6 +176,8 @@ class TestPackageInitialization:
             'RandomActivation', 'SimultaneousActivation', 'activate',
             'normalize_activation', 'shuffled_ids',
             'HAS_MATPLOTLIB', 'plot_timeseries', 'plot_grid',
+            # Browser viewer (three.js)
+            'view', 'Recording',
         }
 
         # Check that we don't have unexpected exports

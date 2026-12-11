@@ -6,12 +6,15 @@ A sweep of an agent method that automatic batching leaves to the Python loop
 column through the agent class's ``_Column`` descriptor and queues each write
 in ``model._pending_writes``. For the sweep's duration, ``begin``
 holds the values of the columns that the swept method names in one dict per
-column, keyed by agent, and puts a ``_SweepColumn`` property, whose getter is
-that dict's lookup, on the class in place of each such ``_Column``. A swept
+column, keyed by agent, and gives each such ``_Column`` the class
+``_SweepColumn``, a property whose getter is that dict's lookup. A swept
 agent's read is then one dict lookup, and ``Agent.__setattr__`` stores a
-written value in the dict and on the instance. ``_Sweep.end`` puts the
-``_Column`` descriptors back and queues each changed value as the write it
-stands for.
+written value in the dict and on the instance. ``_Sweep.end`` gives the
+descriptors the class ``_Column`` back and queues each changed value as the
+write it stands for. The agent classes themselves are not written to: the
+attribute of a class stays the same descriptor object before, during and
+after a sweep, so a sweep costs the class none of its type version tags
+(see ``ambr.agent._Column``).
 
 Each held value is what a read through the ``_Column`` returns when the sweep
 starts: the agent's pending write, or else its cell in the agent table. While
@@ -27,9 +30,17 @@ model or no longer in the model's agent list); that code, and the rest of
 the sweep, then reads and writes through the ``_Column`` descriptors.
 
 While a sweep runs, reading a held column's name on the class itself
-(``AgentClass.wealth``) returns the ``_SweepColumn`` instead of raising
-AttributeError, and reads of held columns do not see in-place edits of a
-handed-out agent frame.
+(``AgentClass.wealth``) returns the descriptor, then a ``_SweepColumn``,
+instead of raising AttributeError, in every thread, and reads of held
+columns do not see in-place edits of a handed-out agent frame.
+
+One sweep runs at a time in the process, and it belongs to the thread that
+began it (see ``ambr.base.sweep_claim``). Models that run in other threads
+meanwhile hold no column: their agents read and write through the
+descriptors, a held one included, whose values do not have them, and what
+those threads do with their own models leaves the sweep running. A thread
+other than the sweep's ends it only by reading or changing the sweep's own
+model, as a helper thread does that a step hands work to and waits for.
 """
 
 from __future__ import annotations
@@ -38,6 +49,7 @@ import types
 import weakref
 from itertools import compress, repeat
 from operator import is_not
+from threading import get_ident
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
@@ -55,13 +67,14 @@ from .agent import (
     _HeldValues,
     _held_columns,
     _state,
-    _SweepColumn,
     class_attribute,
     class_values,
     container_cells_made,
+    hold_column,
     id_assignments,
     instance_changes,
     queue_agent_write,
+    release_column,
 )
 from .base import instance_dict, settle_bindings, write_hooks
 from .population import Population
@@ -185,10 +198,13 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
 
     ``held`` maps each class whose agents the sweep loads to the ``_Column``
     its registry holds, and ``swaps`` maps each class whose dict holds a
-    ``_Column`` for ``name`` in their MROs to that descriptor. None unless each
-    class reads the name through the descriptor its registry holds, no class
-    in their MROs has a plain value under the name, and every class that can
-    reach a swapped descriptor hashes and compares its agents by identity
+    ``_Column`` for ``name`` in their MROs to that descriptor, which the sweep
+    switches to ``_SweepColumn``. None unless each class reads the name
+    through the descriptor its registry holds, that descriptor is the one of
+    this name (a descriptor copied into a class under another name reads its
+    own column, and can hold one column's values at a time), no class in
+    their MROs has a plain value under the name, and every class that can
+    reach a switched descriptor hashes and compares its agents by identity
     (the held values are keyed by agent).
     """
     held: Dict[type, _Column] = {}
@@ -199,7 +215,7 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
             if type(column) is _Column:
                 return None
             continue
-        if column is not found or not cls.__dict__["_ambr_columns"][2]:
+        if column is not found or found.name != name or not cls.__dict__["_ambr_columns"][2]:
             return None
         if _class_lookup(cls, name) is not _MISSING:
             return None
@@ -210,6 +226,8 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
     for cls in held:
         for klass, found in class_values(cls, name):
             if type(found) is _Column:
+                if found.name != name:
+                    return None
                 swaps[klass] = found
     for owner in swaps:
         for klass in _subclasses(owner):
@@ -221,27 +239,83 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
 class _Sweep:
     """The columns one sweep holds, and how to put them back."""
 
-    __slots__ = ("model", "root", "restore", "held")
+    __slots__ = ("model", "root", "population", "thread", "restore", "held", "noted")
 
-    def __init__(self, model: Any, root: Any) -> None:
+    def __init__(self, model: Any, root: Any, population: Any) -> None:
         self.model = model
         self.root = root
-        # (class, name, the _Column to put back)
-        self.restore: List[Tuple[type, str, _Column]] = []
+        self.population = population
+        # The thread that began the sweep and has ``base.sweep_claim``.
+        self.thread = get_ident()
+        # The descriptors to give the class _Column back.
+        self.restore: List[_Column] = []
         # (name, values, ids, snapshot, and when every row is held in order,
         # the table's ids and the table; the agents written, one per write)
         self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any, List[Any]]] = []
+        # By held column, when a grid's helper was called in the sweep: how
+        # many writes the last call found, and the values the calls found.
+        self.noted: Optional[List[List[Any]]] = None
 
-    def end(self) -> None:
-        """Put the ``_Column`` descriptors back and queue the changed values."""
+    def note(self) -> None:
+        """Note the values written so far, at a call of a grid's helper (see _NotedWrites)."""
+        noted = self.noted
+        if noted is None:
+            noted = self.noted = [[0, []] for _ in self.held]
+        for (_, values, _, _, _, _, written), column in zip(self.held, noted):
+            count = column[0]
+            if len(written) > count:
+                for agent in written[count:]:
+                    column[1].append((agent, values[agent]))
+                column[0] = len(written)
+
+    def _queue_notes(self, pending: Dict[str, Any]) -> None:
+        """Put the notes of the sweep with the writes that it queued."""
+        from .model import _noted
+
+        population = self.model.__dict__["population"]
+        waiting = population._waiting_writes
+        if waiting is None or waiting[0] is not pending:
+            waiting = population._waiting_writes = (pending, {}, weakref.ref(self.model))
+        for (name, values, _, _, _, _, written), (count, found) in zip(self.held, self.noted or ()):
+            writes = pending.get(name)
+            if writes is None:
+                continue
+            if waiting[1].get(name) is not writes:
+                pending[name] = waiting[1][name] = writes = _noted(writes)
+            fresh = set(written[count:])
+            writes.fresh = {instance_dict(agent)["id"] for agent in fresh}
+            writes.replaced.extend(
+                (instance_dict(agent)["id"], value) for agent, value in found
+                if agent in fresh or value is not values[agent]
+            )
+
+    def end(self, part: Any = None) -> None:
+        """Make the descriptors ``_Column`` again and queue the changed values.
+
+        In a thread other than the sweep's own, only when ``part`` is the
+        sweep's model, population or agent list (``ambr.base.end_active_sweep``).
+        """
         if base._active_sweep is not self:
             return
-        base._active_sweep = None
-        _held_columns.clear()
-        if "held" in write_hooks:
-            write_hooks.remove("held")
-        for owner, name, column in reversed(self.restore):
-            type.__setattr__(owner, name, column)
+        if self.thread != get_ident() and (
+            part is None
+            or (part is not self.model and part is not self.population and part is not self.root)
+        ):
+            return
+        # The sweep stays the running one, with the claim, until all of it is
+        # put back: after an exception part-way, a KeyboardInterrupt say, the
+        # next call that ends the sweep does this again. Agent writes reach
+        # the held values until the descriptors are back, so none is lost.
+        try:
+            for column in reversed(self.restore):
+                release_column(column)
+            _held_columns.clear()
+            if "held" in write_hooks:
+                write_hooks.remove("held")
+            base._active_sweep = None
+        finally:
+            if base._active_sweep is not self:
+                base.sweep_claim.pop(0, None)
         from .model import _ColumnWrites
 
         pending = self.model.__dict__["_pending_writes"]
@@ -289,6 +363,8 @@ class _Sweep:
             else:
                 for agent_id, value in pairs:
                     writes[agent_id] = value
+        if self.noted is not None:
+            self._queue_notes(pending)
 
 
 def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
@@ -327,9 +403,10 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     # The rows a read of each agent uses (see ambr._id_index.resolve_position),
     # from the model's id caches. Filling those caches here would change which
     # rows later reads and flushes use after a table edited outside the write
-    # API. Without them, _hold holds only columns that every agent has a
-    # pending write of: a read of such a column returns the write and does
-    # not use the table.
+    # API. Without them, and unless the agents hold the table's rows in
+    # order, _hold holds only columns that every agent has a pending write
+    # of: a read of such a column returns the write and does not use the
+    # table.
     height = frame.height
     rows: Any
     if arange == (version, True):
@@ -343,6 +420,12 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
             return None
         if len(ids) and (int(rows.min()) < 0 or int(rows.max()) >= height):
             return None
+    elif len(ids) == height and len(set(ids)) == height and frame["id"].to_list() == ids:
+        # No id-to-row index yet, as after agents were added or removed, and
+        # the agents hold the table's rows in order: each agent's row is its
+        # place in the list, which is the row that a read finds when it
+        # builds the index from this table. The index itself stays unbuilt.
+        rows = np.arange(height, dtype=np.int64)
     else:
         rows = None
     in_order = rows is not None and len(ids) == height and bool((rows == np.arange(height)).all())
@@ -360,10 +443,10 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     changes nothing, unless that is at least ``_MIN_AGENTS`` and one
     ``_MIN_SHARE``-th of the model's agent list, the model runs on the CPU,
     queues writes with ``queue_agent_write``, keeps a ``Population`` whose
-    table has a row for each agent in its agent list, and the method names a
-    column of numbers, booleans or strings that ``_plan`` accepts. While the
-    model has no id-to-row index, only columns that every agent has a
-    pending write of are held.
+    table has a row for each agent in its agent list, the method names a
+    column of numbers, booleans or strings that ``_plan`` accepts, and no
+    sweep of another thread runs. While the model has no id-to-row index,
+    only columns that every agent has a pending write of are held.
     """
     state = getattr(model, "__dict__", None)
     if type(state) is not dict:
@@ -384,6 +467,8 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     population = state.get("population")
     if type(population) is not Population:
         return None
+    if population._added:
+        population._write_added()
     frame = population._data
     schema = frame.schema
     if not frame.height or "id" not in schema:
@@ -396,32 +481,55 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     names: set = set()
     for cls in classes:
         names |= _method_names(cls, method_name)
-    plans = []
-    for name in sorted(names):
-        if (
-            name in schema and name != "id" and not name.startswith("_")
-            and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
-            and _loadable(schema[name])
-        ):
+    columns = [
+        name for name in sorted(names)
+        if name in schema and name != "id" and not name.startswith("_")
+        and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
+        and _loadable(schema[name])
+    ]
+    if not columns:
+        return None
+
+    # The claim is taken before the classes are checked, so that a class made
+    # or an agent created in another thread from here on finds it taken (see
+    # ambr.agent._stand_apart), and kept until the sweep's end. Not waited
+    # for: the thread that has it may itself be waiting for this one. An
+    # exception at any point from here on, a KeyboardInterrupt included,
+    # leaves the columns and the claim free, or the sweep for this thread's
+    # next call to end.
+    me = get_ident()
+    claim = base.sweep_claim
+    sweep = None
+    kept = False
+    try:
+        # None too while a sweep of this thread still runs: the caller did
+        # not end it.
+        if claim.setdefault(0, me) != me or base._active_sweep is not None:
+            return None
+        plans = []
+        for name in columns:
             plan = _plan(classes, name)
             if plan is not None:
                 plans.append((name, *plan))
-    if not plans:
-        return None
+        if plans:
+            sweep = base._active_sweep = _Sweep(model, root, population)
+            for name, held, swaps in plans:
+                _hold(sweep, frame, name, held, swaps, classes, agents, dicts, ids, rows,
+                      in_order, root_attrs, stamp)
+        kept = sweep is not None and bool(sweep.held)
+        return sweep if kept else None
+    finally:
+        if not kept:
+            if sweep is not None:
+                sweep.end()
+            _give_up_claim(me)
 
-    sweep = _Sweep(model, root)
-    base._active_sweep = sweep
-    try:
-        for name, held, swaps in plans:
-            _hold(sweep, frame, name, held, swaps, classes, agents, dicts, ids, rows,
-                  in_order, root_attrs, stamp)
-    except BaseException:
-        sweep.end()
-        raise
-    if not sweep.held:
-        sweep.end()
-        return None
-    return sweep
+
+def _give_up_claim(me: int) -> None:
+    """Free the claim if it is this thread's and no sweep goes with it."""
+    claim = base.sweep_claim
+    if claim.get(0) == me and base._active_sweep is None:
+        del claim[0]
 
 
 def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
@@ -503,9 +611,11 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
     written: List[Any] = []
     sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None,
                        frame if whole else None, written))
-    for owner, column in swaps.items():
-        sweep.restore.append((owner, name, column))
-        type.__setattr__(owner, name, _SweepColumn(column, values))
+    # Listed before it is switched, so that an interrupt between the two
+    # still switches it back.
+    for column in swaps.values():
+        sweep.restore.append(column)
+        hold_column(column, values)
     _held_columns[name] = (values, classes_held, written.append)
     if "held" not in write_hooks:
         write_hooks.append("held")

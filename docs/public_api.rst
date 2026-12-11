@@ -29,7 +29,7 @@ Execution & lanes
 Experiments & optimization
 --------------------------
 
-* ``Experiment``, ``Sample``, ``IntRange``
+* ``Experiment``, ``Sample``, ``IntRange``, ``iteration_seeds``
 * ``ParameterSpace``, ``grid_search``, ``random_search``,
   ``bayesian_optimization``, ``SMACOptimizer``, ``MultiObjectiveSMAC``,
   ``SMACParameterSpace``
@@ -55,6 +55,7 @@ Activation & viz (optional helpers)
   ``RandomActivation``, ``SimultaneousActivation``, ``shuffled_ids``,
   ``ACTIVATION_MODES``, ``normalize_activation``
 * ``plot_timeseries``, ``plot_grid``, ``HAS_MATPLOTLIB``
+* ``view``, ``Recording`` (:doc:`viewer`)
 
 Not public
 ----------

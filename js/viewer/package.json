@@ -1,0 +1,13 @@
+{
+  "name": "ambr-viewer",
+  "private": true,
+  "description": "Browser player for ambr.view recordings (bundled into src/ambr/_viewer/player.js)",
+  "license": "BSD-3-Clause",
+  "scripts": {
+    "build": "esbuild main.js --bundle --minify --format=iife --global-name=AmberViewer --target=es2020 --legal-comments=inline --outfile=../../src/ambr/_viewer/player.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
+  }
+}

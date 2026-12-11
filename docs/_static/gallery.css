@@ -35,3 +35,12 @@
     margin: 0;
     font-size: 90%;
 }
+
+/* Tables whose cells hold sentences or long code: wrap the text instead of
+   scrolling the table sideways. Used as ":class: wrap-cells". */
+
+.wy-table-responsive table.wrap-cells td,
+.wy-table-responsive table.wrap-cells th,
+.wy-table-responsive table.wrap-cells code {
+    white-space: normal;
+}

@@ -1,0 +1,14 @@
+/* The bars that hold the logo or the project's name, in the logo's brown. */
+
+.wy-side-nav-search > a img.logo {
+    width: 140px;
+    padding: 0;
+}
+
+.wy-side-nav-search input[type=text] {
+    border-color: #2b1708;
+}
+
+.wy-nav-top {
+    background: #2b1708;
+}

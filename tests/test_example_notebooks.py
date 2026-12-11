@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,11 @@ NOTEBOOKS = (
     EXAMPLES / "button_network_simulation.ipynb",
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
+    EXAMPLES / "gpu_quickstart.ipynb",
 )
+# tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
+# smaller than the 10,000,000 agents it times.
+EXECUTED = tuple(path for path in NOTEBOOKS if path.name != "gpu_quickstart.ipynb")
 _CONCAT_MARKERS = (
     "pl.concat([self.agents_df",
     "self.agents_df = pl.concat",
@@ -50,12 +55,17 @@ def test_example_notebooks_exist_and_avoid_agents_df_concat(path: Path):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", EXECUTED, ids=lambda p: p.name)
 def test_example_notebooks_execute(path: Path):
     if os.environ.get("AMBER_EXECUTE_NOTEBOOKS") != "1":
         pytest.skip("Set AMBER_EXECUTE_NOTEBOOKS=1 to execute example notebooks")
 
     os.environ.setdefault("MPLBACKEND", "Agg")
+    # matplotlib reads the variable when it is first imported. If another test
+    # has imported it already, set the backend directly, so that plt.show() in
+    # a notebook cannot open a window and wait for it to be closed.
+    if "matplotlib" in sys.modules:
+        sys.modules["matplotlib"].use(os.environ["MPLBACKEND"])
     nb = json.loads(path.read_text(encoding="utf-8"))
     namespace: dict[str, object] = {"__name__": "__main__"}
     for index, cell in enumerate(nb.get("cells", [])):

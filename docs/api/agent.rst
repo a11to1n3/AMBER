@@ -100,3 +100,68 @@ On ``am.Agent``, assignments sync to the population DataFrame (except
    agent.wealth = 100
    agent.position = (5, 10)
    agent.state = "active"
+
+Removing an agent
+-----------------
+
+``agent.remove()`` takes an agent out of its model, for example when it
+dies:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Sheep(am.Agent):
+       def setup(self):
+           self.energy = 3 + self.id
+
+       def step(self):
+           self.energy -= 1
+           if self.energy <= 0:
+               self.remove()
+
+   class Meadow(am.Model):
+       def setup(self):
+           self.add_agents(4, agent_class=Sheep)
+
+       def step(self):
+           self.agents.step()
+
+   model = Meadow({"steps": 4, "seed": 0, "show_progress": False})
+   model.run()
+   alive = [agent.id for agent in model.agents]
+   print(alive)   # [2, 3]
+
+The agent leaves ``model.agents`` and every other :class:`~ambr.AgentList`
+of the model at once, and its row leaves the agent table:
+``model.agents_df``, column reads such as ``model.agents.energy``, the cells
+of a grid and ``results.agents`` no longer contain it. With
+``agent_reporters``, ``results["agent_vars"]`` has a row for the agent for
+each step at whose end it was in the model.
+
+A method call on the agents that is running, such as
+``model.agents.step()``, ``model.activate_agents()`` or a
+``model.stage_agents()`` loop, does not call the agent if its turn had not
+come, and no other agent loses its turn. A view made earlier by ``where``,
+``of_type`` or ``add_agents`` stops listing the agent, and
+``model.agents.at[ids]`` treats its id as any id without a row: a read gives
+null for it and a write raises ``KeyError``.
+
+The object keeps ``id``, ``model`` and the values of its attributes. An
+assignment to it afterwards changes only the object. No later agent gets its
+id. A second ``remove()`` does nothing, and so does ``remove()`` on an agent
+that no list of the model holds. ``model.add_agent(agent)`` and
+``model.agents.append(agent)`` give a removed agent a row again, at the end
+of the agent table, and so do ``extend`` and ``insert`` on ``model.agents``.
+
+``model.agents.remove(agent)`` does the same as ``agent.remove()``.
+``remove(agent)`` on any other list, and ``pop()`` and ``clear()`` on every
+list, only shorten that list. A ``for agent in model.agents:`` loop
+that removes agents runs over ``list(model.agents)``, as with a Python list.
+
+Method calls that AMBER batches stay batched after a removal. With
+``run(contract="check")``, the certificate of a step that removes agents
+holds a ``population_mutation`` warning.
+
+A class whose agents set an attribute named ``remove`` keeps that attribute
+as a column, and its agents are removed with ``model.agents.remove(agent)``.

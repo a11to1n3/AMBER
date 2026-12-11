@@ -17,6 +17,7 @@ Core Components
    network
    sequences
    scheduling
+   viewer
    viz
 
 Utilities

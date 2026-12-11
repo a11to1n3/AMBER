@@ -290,6 +290,12 @@ See :doc:`api/tensor_lane` and ``examples/flocking_tensor.py``.
 Lane 4 — GPU
 ------------
 
+You can try this lane on one of Colab's GPUs, without an NVIDIA machine of
+your own: the
+`GPU notebook <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`_
+runs a wealth model with ``model.run()`` and with ``model.gpu().run()``,
+compares the two results and times both.
+
 Requires an **NVIDIA GPU + CuPy** (not Apple Metal/MPS). Install the GPU extra
 (or a CUDA-matched CuPy wheel)::
 

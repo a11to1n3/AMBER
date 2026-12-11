@@ -176,4 +176,5 @@ files = [
     "src/ambr/memory.py",
     "src/ambr/tensor_lane.py",
     "src/ambr/network.py",
+    "src/ambr/viewer.py",
 ]

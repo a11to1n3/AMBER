@@ -54,6 +54,11 @@ ORANGE = "#f47230"
 AQUA = "#00b894"
 GREEN = "#008a17"
 YELLOW = "#f2a600"
+# Grown grass, behind the animals of the wolf-sheep picture: a light green
+# that differs from EMPTY and from the animals' colours in lightness.
+GRASS = "#a6d6ae"
+# Sugar per cell, from none to the most: one hue from light to dark.
+SUGAR = ("#efefef", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced")
 
 STYLE = {
     "font.family": "DejaVu Sans",
@@ -99,7 +104,7 @@ RUNS = {
     },
     "virus_spread": {
         "full": {
-            "n": 300, "steps": 120, "seed": 2, "world_size": 100,
+            "n": 300, "steps": 120, "seed": 1, "world_size": 100,
             "infection_radius": 6.0, "transmission_rate": 0.2,
             "recovery_time": 14, "movement_speed": 2.0, "initial_infected": 5,
         },
@@ -112,6 +117,36 @@ RUNS = {
     "button_network": {
         "full": {"n": 300, "steps": 400, "seed": 0},
         "small": {"n": 40, "steps": 60, "seed": 0},
+    },
+    "game_of_life": {
+        "full": {"width": 64, "height": 64, "density": 0.3, "steps": 90, "seed": 3},
+        "small": {"width": 16, "height": 16, "density": 0.3, "steps": 8, "seed": 3},
+    },
+    "wolf_sheep": {
+        "full": {
+            "size": 40, "sheep": 120, "wolves": 25, "grass_regrowth": 20,
+            "steps": 300, "seed": 1,
+        },
+        "small": {
+            "size": 12, "sheep": 30, "wolves": 6, "grass_regrowth": 8,
+            "steps": 12, "seed": 1,
+        },
+    },
+    "sugarscape": {
+        "full": {"size": 50, "n": 400, "steps": 100, "seed": 1},
+        "small": {"size": 20, "n": 40, "steps": 8, "seed": 1},
+    },
+    "virus_on_network": {
+        "full": {
+            "n": 200, "avg_degree": 4.0, "initial_infected": 3, "spread_chance": 0.15,
+            "check_frequency": 0.4, "recovery_chance": 0.3, "gain_resistance": 0.4,
+            "steps": 100, "seed": 1,
+        },
+        "small": {
+            "n": 30, "avg_degree": 3.0, "initial_infected": 2, "spread_chance": 0.3,
+            "check_frequency": 0.4, "recovery_chance": 0.3, "gain_resistance": 0.4,
+            "steps": 8, "seed": 1,
+        },
     },
 }
 
@@ -181,14 +216,9 @@ def run_segregation(small: bool) -> List[np.ndarray]:
 
     class Recorded(example.SchellingModel):
         def record(self):
-            agents = self.agents_df
-            group = dict(zip(agents["id"].to_list(), agents["group"].to_list()))
-            places = self.env.df
+            x, y, group = self.agents.numpy("x", "y", "group")
             grid = np.full((side, side), -1, dtype=np.int8)
-            for agent_id, (x, y) in zip(
-                places["id"].to_list(), places["grid_position"].to_list()
-            ):
-                grid[y, x] = group[agent_id]
+            grid[y, x] = group
             states.append(grid)
 
         def setup(self):
@@ -254,6 +284,97 @@ def run_button_network(small: bool):
     model = example.ButtonModel(_parameters("button_network", small))
     results = model.run()
     return results.model["giant_frac"].to_numpy(), model.graph
+
+
+@functools.lru_cache(maxsize=None)
+def run_game_of_life(small: bool) -> List[np.ndarray]:
+    """One grid per step: True where a cell is alive."""
+    example = _example("game_of_life")
+    states: List[np.ndarray] = []
+
+    class Recorded(example.LifeModel):
+        def setup(self):
+            super().setup()
+            states.append(self.grid().copy())
+
+        def update(self):
+            states.append(self.grid().copy())
+
+    Recorded(_parameters("game_of_life", small)).run()
+    return states
+
+
+@functools.lru_cache(maxsize=None)
+def run_wolf_sheep(small: bool):
+    """Per step the grown grass and the cells of the sheep and of the wolves; and the counts."""
+    example = _example("wolf_sheep")
+    states: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+
+    class Recorded(example.WolfSheepModel):
+        def record(self):
+            cells = [
+                np.column_stack(self.agents.of_type(kind).numpy("x", "y"))
+                for kind in (example.Sheep, example.Wolf)
+            ]
+            states.append((self.regrow == 0, *cells))
+
+        def setup(self):
+            super().setup()
+            self.record()
+
+        def update(self):
+            super().update()
+            self.record()
+
+    Recorded(_parameters("wolf_sheep", small)).run()
+    counts = np.array([[len(sheep), len(wolves)] for _, sheep, wolves in states]).T
+    return states, counts
+
+
+@functools.lru_cache(maxsize=None)
+def run_sugarscape(small: bool):
+    """Per step the sugar of every cell and the cells of the living agents."""
+    example = _example("sugarscape")
+    states: List[Tuple[np.ndarray, np.ndarray]] = []
+
+    class Recorded(example.SugarscapeModel):
+        def record(self):
+            states.append(
+                (self.sugar.copy(), np.column_stack(self.agents.numpy("x", "y")))
+            )
+
+        def setup(self):
+            super().setup()
+            self.record()
+
+        def update(self):
+            super().update()
+            self.record()
+
+    Recorded(_parameters("sugarscape", small)).run()
+    return states
+
+
+@functools.lru_cache(maxsize=None)
+def run_virus_on_network(small: bool):
+    """The network, the state of every node per step, and the three counts."""
+    example = _example("virus_on_network")
+    states: List[np.ndarray] = []
+
+    class Recorded(example.VirusOnNetworkModel):
+        def setup(self):
+            super().setup()
+            states.append(self.agents.numpy("state").copy())
+
+        def update(self):
+            super().update()
+            states.append(self.agents.numpy("state").copy())
+
+    model = Recorded(_parameters("virus_on_network", small))
+    model.run()
+    codes = (example.SUSCEPTIBLE, example.INFECTED, example.RESISTANT)
+    counts = np.array([[(state == code).sum() for state in states] for code in codes])
+    return model.network.graph, states, counts
 
 
 # -- Drawing ------------------------------------------------------------------
@@ -420,6 +541,139 @@ def virus_spread_panels(ax_world, ax_counts, width, states, counts) -> Callable[
     def update(i: int) -> None:
         people.set_offsets(states[i][0])
         people.set_facecolors(colours(i))
+        for line, row in zip(lines, counts):
+            line.set_data(np.arange(i + 1), row[: i + 1])
+        step.set_text(f"step {i}")
+
+    return update
+
+
+def game_of_life_panel(ax, states) -> Callable[[int], None]:
+    colours = (_colours([EMPTY, BLUE]) * 255).astype(np.uint8)
+    image = ax.imshow(
+        colours[states[0].astype(np.int8)], interpolation="nearest", origin="lower"
+    )
+    _no_axes(ax)
+    step = _titles(ax, "Game of Life")
+    _key(ax, [("live cell", BLUE)])
+
+    def update(i: int) -> None:
+        image.set_data(colours[states[i].astype(np.int8)])
+        step.set_text(f"step {i}")
+
+    return update
+
+
+def _count_chart(ax, title: str, steps: int, top: float) -> None:
+    """Axes for the counts of a model at steps 0 to ``steps``."""
+    _chart_axes(ax)
+    ax.set_title(title, loc="left", fontsize=10, color=INK, pad=7)
+    ax.set_xlim(0, steps)
+    ax.set_ylim(0, top * 1.04)
+    ax.set_xlabel("step")
+
+
+def _dots(ax, cells, colour: str, size: float = 20):
+    """One dot per row of ``cells``, with a ring in the colour of the surface."""
+    return ax.scatter(
+        cells[:, 0], cells[:, 1], s=size, c=colour, edgecolors=SURFACE, linewidths=0.6
+    )
+
+
+def wolf_sheep_panels(ax_world, ax_counts, states, counts) -> Callable[[int], None]:
+    ground = (_colours([EMPTY, GRASS]) * 255).astype(np.uint8)
+    image = ax_world.imshow(
+        ground[states[0][0].astype(np.int8)], interpolation="nearest", origin="lower"
+    )
+    _no_axes(ax_world)
+    step = _titles(ax_world, "Wolf-sheep predation")
+    _key(ax_world, [("sheep", BLUE), ("wolf", ORANGE), ("grass", GRASS)])
+    sheep = _dots(ax_world, states[0][1], BLUE)
+    wolves = _dots(ax_world, states[0][2], ORANGE)
+
+    _count_chart(ax_counts, "Sheep and wolves", len(states) - 1, counts.max())
+    lines = [ax_counts.plot([], [], color=colour)[0] for colour in (BLUE, ORANGE)]
+
+    def update(i: int) -> None:
+        grass, sheep_cells, wolf_cells = states[i]
+        image.set_data(ground[grass.astype(np.int8)])
+        sheep.set_offsets(sheep_cells)
+        wolves.set_offsets(wolf_cells)
+        for line, row in zip(lines, counts):
+            line.set_data(np.arange(i + 1), row[: i + 1])
+        step.set_text(f"step {i}")
+
+    return update
+
+
+def sugarscape_panels(ax_world, ax_counts, states) -> Callable[[int], None]:
+    levels = (_colours(SUGAR) * 255).astype(np.uint8)
+    image = ax_world.imshow(
+        levels[np.minimum(states[0][0], len(SUGAR) - 1)], interpolation="nearest",
+        origin="lower",
+    )
+    _no_axes(ax_world)
+    step = _titles(ax_world, "Sugarscape")
+    _key(ax_world, [("agent", ORANGE), ("no sugar", SUGAR[0]), ("most sugar", SUGAR[-1])])
+    agents = _dots(ax_world, states[0][1], ORANGE, size=14)
+
+    alive = np.array([len(cells) for _, cells in states])
+    _count_chart(ax_counts, "Agents alive", len(states) - 1, alive.max())
+    line = ax_counts.plot([], [], color=ORANGE)[0]
+
+    def update(i: int) -> None:
+        sugar, cells = states[i]
+        image.set_data(levels[np.minimum(sugar, len(SUGAR) - 1)])
+        agents.set_offsets(cells)
+        line.set_data(np.arange(i + 1), alive[: i + 1])
+        step.set_text(f"step {i}")
+
+    return update
+
+
+NETWORK_STATES = (("susceptible", BLUE), ("infected", ORANGE), ("resistant", AQUA))
+
+
+def _network_layout(graph) -> dict:
+    """A place for every node: the largest cluster in the middle, the rest around it."""
+    import networkx as nx
+
+    clusters = sorted(nx.connected_components(graph), key=len, reverse=True)
+    layout = nx.spring_layout(graph.subgraph(clusters[0]), seed=4, k=0.3, iterations=300)
+    others = [node for cluster in clusters[1:] for node in sorted(cluster)]
+    reach = 1.08 * max(float(np.linalg.norm(list(layout.values()), axis=1).max()), 1e-9)
+    for place, node in enumerate(others):
+        angle = 2.0 * np.pi * place / max(len(others), 1)
+        layout[node] = np.array([reach * np.cos(angle), reach * np.sin(angle)])
+    return layout
+
+
+def virus_on_network_panels(ax_world, ax_counts, graph, states, counts) -> Callable[[int], None]:
+    from matplotlib.collections import LineCollection
+
+    colours = _colours([colour for _, colour in NETWORK_STATES])
+    layout = _network_layout(graph)
+    places = np.array([layout[node] for node in range(graph.number_of_nodes())])
+    _no_axes(ax_world)
+    ax_world.set_aspect("equal")
+    reach = 1.06 * float(np.abs(places).max())
+    ax_world.set_xlim(-reach, reach)
+    ax_world.set_ylim(-reach, reach)
+    step = _titles(ax_world, "Virus on a network")
+    _key(ax_world, NETWORK_STATES)
+    ax_world.add_collection(
+        LineCollection([(places[a], places[b]) for a, b in graph.edges], colors=AXIS, linewidths=0.7)
+    )
+    nodes = ax_world.scatter(
+        places[:, 0], places[:, 1], s=24, c=colours[states[0]], edgecolors=SURFACE,
+        linewidths=0.7, zorder=3,
+    )
+
+    _count_chart(ax_counts, "Nodes in each state", len(states) - 1, counts.sum(axis=0).max())
+    lines = [ax_counts.plot([], [], color=colour)[0] for _, colour in NETWORK_STATES]
+
+    def update(i: int) -> None:
+        nodes.set_facecolors(colours[states[i]])
         for line, row in zip(lines, counts):
             line.set_data(np.arange(i + 1), row[: i + 1])
         step.set_text(f"step {i}")
@@ -646,6 +900,46 @@ def render_button_network(path: Path, small: bool) -> None:
     figure.savefig(path, dpi=160)
 
 
+def render_game_of_life(path: Path, small: bool) -> None:
+    states = run_game_of_life(small)
+    figure, canvas = _figure(408, 450)
+    update = game_of_life_panel(_square(figure, 12, 38, 384), states)
+    _animate(path, canvas, update, range(len(states)), [EMPTY, BLUE], colours=15)
+
+
+def _world_and_chart(side: int):
+    """A figure with a square of ``side`` pixels for the world and a chart beside it."""
+    height = side + 76
+    figure, canvas = _figure(720, height)
+    world = _square(figure, 12, 44, side)
+    chart = figure.add_axes([0.535, 64 / height, 0.44, (side - 24) / height])
+    return canvas, world, chart
+
+
+def render_wolf_sheep(path: Path, small: bool) -> None:
+    states, counts = run_wolf_sheep(small)
+    canvas, world, chart = _world_and_chart(320)
+    update = wolf_sheep_panels(world, chart, states, counts)
+    shown = _spread(len(states), min(len(states), 8 if small else 61))
+    _animate(path, canvas, update, shown, [EMPTY, GRASS, BLUE, ORANGE], frame=140)
+
+
+def render_sugarscape(path: Path, small: bool) -> None:
+    states = run_sugarscape(small)
+    canvas, world, chart = _world_and_chart(300)
+    update = sugarscape_panels(world, chart, states)
+    shown = _spread(len(states), min(len(states), 8 if small else 51))
+    _animate(path, canvas, update, shown, [*SUGAR, ORANGE], frame=140)
+
+
+def render_virus_on_network(path: Path, small: bool) -> None:
+    graph, states, counts = run_virus_on_network(small)
+    canvas, world, chart = _world_and_chart(304)
+    update = virus_on_network_panels(world, chart, graph, states, counts)
+    shown = _spread(len(states), min(len(states), 8 if small else 51))
+    _animate(path, canvas, update, shown, [BLUE, ORANGE, AQUA], frame=150)
+
+
 def render_models(path: Path, small: bool) -> None:
     """Three models side by side, for the README and the docs home page."""
     forest = run_forest_fire(small)
@@ -735,6 +1029,32 @@ PICTURES: Tuple[Picture, ...] = (
             **_full("button_network")
         ),
         render_button_network,
+    ),
+    Picture(
+        "game_of_life", "game_of_life.gif", ("game_of_life.py",),
+        "A grid of {width} by {height} cells that wraps around at its edges; at the "
+        "start {density:.0%} of the cells are alive.".format(**_full("game_of_life")),
+        render_game_of_life,
+    ),
+    Picture(
+        "wolf_sheep", "wolf_sheep.gif", ("wolf_sheep.py",),
+        "{sheep} sheep and {wolves} wolves at the start, on a grid of {size} by {size} "
+        "cells; eaten grass is grown again after {grass_regrowth} steps.".format(
+            **_full("wolf_sheep")
+        ),
+        render_wolf_sheep,
+    ),
+    Picture(
+        "sugarscape", "sugarscape.gif", ("sugarscape.py",),
+        "{n} agents at the start, on a grid of {size} by {size} cells with two hills "
+        "of sugar.".format(**_full("sugarscape")),
+        render_sugarscape,
+    ),
+    Picture(
+        "virus_on_network", "virus_on_network.gif", ("virus_on_network.py",),
+        "{n} nodes with {avg_degree:.0f} links each on average; {initial_infected} "
+        "nodes are infected at the start.".format(**_full("virus_on_network")),
+        render_virus_on_network,
     ),
 )
 
