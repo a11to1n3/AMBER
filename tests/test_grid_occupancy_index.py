@@ -919,6 +919,68 @@ def loaded_twin():
     return twin
 
 
+def new_row(side, agent_id, **values):
+    side.model.population.add_agent(agent_id, **values)
+    side.model._bump_id_version()
+
+
+# Reads and changes of the table through the population.
+AFTER_A_HELPER_CALL = {
+    "a read": lambda side: side.model.population.data["score"].to_list(),
+    "a read of one value": lambda side: side.model.population.get_agent_value(1, "score"),
+    "a new value": lambda side: side.model.population.set_agent_value(1, "score", 9),
+    "a new column": lambda side: side.model.population.batch_update({"score": [9] * 6}),
+    "a new column where": lambda side: side.model.population.batch_update(
+        {"flag": False}, selector=pl.col("score") > 5),
+    "new values by id": lambda side: side.model.population.batch_update_by_ids(
+        [1, 2], {"score": [9, 10]}),
+    "a new table": lambda side: setattr(
+        side.model.population, "data", side.model.population.data.with_columns(score=pl.lit(3))),
+    "a new table through the model": lambda side: setattr(
+        side.model, "agents_df", side.model.population.data.with_columns(flag=pl.lit(False))),
+    "a row for an id with a write": lambda side: new_row(side, 50, score=9),
+    "a row that only the new values leave room for": lambda side: new_row(side, 60, load=2.5),
+    "rows that only the new values leave room for": lambda side: len(side.model.add_agents(
+        2, agent_class=Walker, load=2.5)),
+    "a copy": lambda side: copy.copy(side.model.population).data["score"].to_list(),
+}
+
+
+@pytest.mark.parametrize("name", sorted(AFTER_A_HELPER_CALL))
+def test_the_population_has_the_writes_made_before_a_helper_call(name):
+    twin = loaded_twin()
+    twin.same(lambda side: setattr(Walker(side.model, 50), "score", 4))
+    for agent_id in range(6):
+        twin.same(write(agent_id, "load", agent_id))
+    for agent_id in (1, 2, 3):
+        twin.same(write(agent_id, "score", 7))
+    twin.same(look)
+    twin.same(write(2, "score", 8))
+    assert twin.same(AFTER_A_HELPER_CALL[name])[0] == "returned"
+    twin.same(lambda side: side.model.population._data["score"].to_list())
+    twin.check(table=True)
+
+
+@pytest.mark.parametrize("agents", [10, 80])  # 80: the loop is a sweep that holds the columns
+def test_the_population_has_the_writes_a_loop_of_agents_made_before_a_helper_call(agents):
+    class Reader(am.Agent):
+        def step(self):
+            self.score = 7
+            self.model.grid.get_random_empty_cell()
+            self.score = 8
+            if self.id == 5:
+                self.model.seen = self.model.population.data["score"].to_list()
+                self.model.population.batch_update({"score": [9] * agents})
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Reader, score=0)
+    model.grid.add_agent_from_id(0, (0, 0))
+    model.agents.step()
+    assert model.seen == [8] * 5 + [7] + [0] * (agents - 6)
+    assert model.agents_df["score"].to_list() == [9] * 5 + [8] * (agents - 5)
+
+
 # Calls that end with a read of the table, which raises: the last write is refused.
 REFUSED = {
     "after placements": [
@@ -940,6 +1002,12 @@ REFUSED = {
         write(4, "grid_position", (0, 5)), write(1, "load", 2.5), read],
     "after a write to another agent of the column": [
         write(2, "load", 7), look, write(1, "load", 2.5), read],
+    "to a value that waited at an earlier lookup": [
+        write(1, "load", 7), look, write(1, "load", 8), look, write(1, "load", 2.5), read],
+    "of another kind to a value that waited at an earlier lookup": [
+        write(1, "flag", False), look, write(1, "flag", {"a": 1}), read],
+    "after a second write to another value": [
+        write(2, "score", 5), look, write(2, "score", 6), write(1, "load", 2.5), read],
     "of another kind": [
         lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(1, "flag", {"a": 1}), read],
     "after a read of one column": [
@@ -966,6 +1034,20 @@ def test_a_refused_write_leaves_what_a_grid_that_scans_leaves(name):
     twin.check(table=True)
     twin.same(lambda side: side.grid().add_agent_from_id(3, (1, 5)))
     twin.check(table=True)
+
+
+@pytest.mark.parametrize("calls", [1, 2])
+def test_a_write_that_the_values_before_a_helper_call_make_room_for_is_stored(calls):
+    twin = loaded_twin()
+    for agent_id in range(6):
+        twin.same(write(agent_id, "load", agent_id))
+    for _ in range(calls):
+        twin.same(look)
+        twin.same(write(calls, "load", 2.5))
+        twin.same(write(calls, "score", calls))
+    assert twin.same(read)[0] == "returned"
+    twin.check(table=True)
+    assert twin.fast.model.agents_df["load"].to_list()[calls] == 2.5
 
 
 def test_a_refused_write_is_the_only_one_lost_among_those_a_helper_call_left_waiting():
@@ -1007,6 +1089,27 @@ def test_a_refused_write_leaves_the_placements_and_the_waiting_writes_of_a_loop_
     assert model.grid.get_agent_at_pos((4, 10)) == 4
 
 
+@pytest.mark.parametrize("agents", [10, 80])
+def test_a_refused_write_leaves_the_value_that_a_loop_of_agents_wrote_before_it(agents):
+    class Porter(am.Agent):
+        def step(self):
+            self.score = self.id
+            if self.id == agents - 1:
+                self.load = 7
+            self.model.grid.add_agent_from_id(self.id, (self.id % 20, self.id // 20))
+            if self.id == agents - 1:
+                self.load = 2.5
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Porter, score=0, load=BIG)
+    model.agents.step()
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert model.agents_df["load"].to_list() == [BIG] * (agents - 1) + [7]
+    assert model.agents_df["score"].to_list() == list(range(agents))
+
+
 def test_a_table_that_refuses_many_writes_is_tried_a_limited_number_of_times(monkeypatch):
     model = GridModel({"show_progress": False, "seed": 1})
     grid = GridEnvironment(model, size=40)
@@ -1034,12 +1137,17 @@ def test_random_calls_with_refused_writes_match_table_scans(seed):
         if roll < 0.5:
             note, call = helper_call(rng, twin, 0)
         elif roll < 0.8:
-            column = rng.choice(["score", "kind"])
-            if agent_id in twin.fast.model._pending_writes.get(column, {}):
-                continue  # of two waiting writes of a value, the index's grid has the last
-            value = rng.randrange(9) if column == "score" else rng.choice("abc")
+            column = rng.choice(["score", "kind", "load"])
+            value = rng.choice("abc") if column == "kind" else rng.randrange(9)
             note, call = f"{agent_id}.{column} = {value}", write(agent_id, column, value)
-        elif roll < 0.9:
+        elif roll < 0.83:
+            value = rng.randrange(9)
+            note, call = f"population: {agent_id}.score = {value}", lambda side: (
+                side.model.population.set_agent_value(agent_id, "score", value))
+        elif roll < 0.86:
+            note, call = "a read of the population", lambda side: (
+                side.model.population.data["score"].to_list())
+        elif roll < 0.92:
             twin.same(write(agent_id, "load", 2.5), f"{agent_id}.load = 2.5")
             note, call = "a read that raises", read
         else:

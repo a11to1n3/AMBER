@@ -143,7 +143,9 @@ class _ColumnWrites(dict):
     changes them as a dict (see :class:`_DeferredColumnWrites`).
     """
 
-    __slots__ = ("column", "ids", "changed", "agent_ids", "base")
+    # ``fresh`` and ``replaced`` are set only while the writes are noted
+    # (see _NotedWrites).
+    __slots__ = ("column", "ids", "changed", "agent_ids", "base", "fresh", "replaced")
 
     def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series,
                  base: Optional[pl.DataFrame] = None) -> None:
@@ -192,6 +194,8 @@ class _ColumnWrites(dict):
 
     def __setitem__(self, key: Any, value: Any) -> None:
         self.changed = True
+        if getattr(self, "fresh", None) is not None:
+            _keep_replaced(self, key)
         super().__setitem__(key, value)
 
     def __delitem__(self, key: Any) -> None:
@@ -216,7 +220,11 @@ class _ColumnWrites(dict):
 
     def update(self, *args: Any, **kwargs: Any) -> None:
         self.changed = True
-        super().update(*args, **kwargs)
+        pairs = dict(*args, **kwargs)
+        if getattr(self, "fresh", None) is not None:
+            for key in pairs:
+                _keep_replaced(self, key)
+        super().update(pairs)
 
     def clear(self) -> None:
         self.changed = True
@@ -250,6 +258,77 @@ class _DeferredColumnWrites(_ColumnWrites):
 
     def __bool__(self) -> bool:
         return _DeferredColumnWrites.__len__(self) > 0
+
+
+class _NotedWrites(dict):
+    """Pending agent writes of a column that a call of a grid's helper left waiting.
+
+    The usual ``{agent_id: value}`` dict, which also keeps the values that
+    waited at the last such call, in case the table refuses one that is
+    written later (see :meth:`Model._apply_kept_writes`): ``fresh`` holds
+    the ids written since that call, and ``replaced`` the values that waited
+    at a call before another was written, as ``(agent_id, value)``, oldest
+    first. A :class:`_ColumnWrites` that waits keeps them too.
+    """
+
+    __slots__ = ("fresh", "replaced")
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        fresh = self.fresh
+        if key not in fresh:
+            fresh.add(key)
+            if key in self:
+                self.replaced.append((key, self[key]))
+        dict.__setitem__(self, key, value)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __reduce__(self) -> Any:
+        return dict, (dict(self),)
+
+
+def _noted(writes: Dict[Any, Any]) -> Any:
+    """A column's pending writes, noted as waiting at this call of a grid's helper."""
+    if type(writes) is dict:
+        writes = _NotedWrites(writes)
+    writes.fresh = set()
+    writes.replaced = []
+    return writes
+
+
+def _keep_replaced(writes: Any, key: Any) -> None:
+    """Keep the value of ``key`` that waited at the last call, before it is written again."""
+    if key not in writes.fresh:
+        writes.fresh.add(key)
+        if key in writes:
+            writes.replaced.append((key, writes[key]))
+
+
+def _kept_values(writes: Any) -> Tuple[List[Dict[Any, Any]], Dict[Any, Any]]:
+    """The values of noted writes that waited at a call, and the later ones.
+
+    The former are a list of ``{agent_id: value}``: each agent's first
+    value, then the second ones, and so on.
+    """
+    values: Dict[Any, List[Any]] = {agent_id: [] for agent_id in writes}
+    for agent_id, value in writes.replaced:
+        if agent_id in values:
+            values[agent_id].append(value)
+    last = {}
+    for agent_id, value in writes.items():
+        if agent_id in writes.fresh:
+            last[agent_id] = value
+        else:
+            values[agent_id].append(value)
+    kept: List[Dict[Any, Any]] = []
+    for agent_id, made in values.items():
+        for number, value in enumerate(made):
+            if number == len(kept):
+                kept.append({})
+            kept[number][agent_id] = value
+    return kept, last
 
 
 def _halves(pending: Dict[str, Dict[Any, Any]]) -> List[Dict[str, Dict[Any, Any]]]:
@@ -937,31 +1016,44 @@ class Model(BaseModel):
         selected = pending if columns is None else {
             name: pending[name] for name in columns if name in pending
         }
-        # How many of these writes, by column, the last call of a grid's
-        # helper left waiting (see Population._waiting_writes).
-        waited: Dict[str, int] = {}
-        waiting = getattr(population, "_waiting_writes", None)
-        if waiting is not None:
-            if waiting[0] is pending:
-                waited = {name: waiting[1].pop(name) for name in list(waiting[1]) if name in selected}
-            if columns is None:
-                population._waiting_writes = None
         if not selected:
             return
+        # The writes, by column, that the last call of a grid's helper left
+        # waiting (see Population._waiting_writes).
+        noted: Dict[str, Any] = {}
+        waiting = getattr(population, "_waiting_writes", None)
+        if waiting is not None:
+            # The reads of the table below leave those of other columns.
+            population._waiting_writes = None
+            if waiting[0] is pending:
+                noted = {name: waiting[1].pop(name) for name in list(waiting[1]) if name in selected}
+        try:
+            self._flush_selected_writes(population, pending, selected, noted, rewrites)
+        finally:
+            if columns is not None and waiting is not None and waiting[1]:
+                population._waiting_writes = waiting
+
+    def _flush_selected_writes(self, population, pending, selected, noted, rewrites) -> None:
+        """Take the ``selected`` columns' writes out of ``pending`` and apply them."""
+        execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             for name in selected.keys() & execution.dirty_columns:
                 sync_device_column_to_frame(self, name)
         # Clear before the write so an exception can't leave a stale buffer
         # that would double-apply on the next flush.
-        if columns is None:
+        if selected is pending:
             self._pending_writes = {}
         else:
             for name in selected:
                 del pending[name]
         try:
             written_whole = self._apply_pending_writes(selected, rewrites)
+        except (Exception, pl.exceptions.PanicException):
+            if not self._apply_kept_writes(selected, noted, rewrites):
+                raise
+            written_whole = ()
         except BaseException:
-            self._apply_kept_writes(selected, waited, rewrites)
+            self._apply_kept_writes(selected, noted, rewrites)
             raise
         for name in written_whole:
             selected[name].applied()
@@ -970,46 +1062,104 @@ class Model(BaseModel):
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
-    def _apply_kept_writes(self, pending, waited, rewrites=None) -> None:
+    def _flush_waiting_writes(self) -> None:
+        """Apply the agent writes that the last call of a grid's helper left waiting.
+
+        The writes made after that call stay queued. Code that reads or
+        changes the table through the population runs this first (see
+        ``Population._store_waiting``).
+        """
+        end_active_sweep()
+        population = self.population
+        waiting = population._waiting_writes
+        pending = self._pending_writes
+        population._waiting_writes = None
+        if waiting is None or waiting[0] is not pending:
+            return
+        noted: Dict[str, Any] = {}
+        later: Dict[str, Dict[Any, Any]] = {}
+        for name, writes in waiting[1].items():
+            current = pending.get(name)
+            if current is None:
+                continue
+            if current is not writes or writes.fresh:
+                kept, last = _kept_values(writes)
+                later[name] = last if current is writes else current
+                values: Dict[Any, Any] = {}
+                replaced = []
+                for part in kept:
+                    replaced.extend((key, values[key]) for key in part if key in values)
+                    values.update(part)
+                pending[name] = writes = _noted(values)
+                writes.replaced = replaced
+            noted[name] = writes
+        population._waiting_writes = (pending, noted, waiting[2])
+        try:
+            self._flush_pending_writes(columns=list(noted))
+        finally:
+            pending.update(later)
+
+    def _apply_kept_writes(self, pending, noted, rewrites=None) -> bool:
         """After a flush that raised, apply those of its writes that must stay.
 
         A flush that raises drops its writes (``pending``). When a grid's
         helpers read the agent table at each call, the call first applies
         every pending write, so a later flush that raises drops neither a
         placement nor a write made before the call. Those stay here too:
-        the placements, and of each column the first ``waited[column]``
-        writes, which the last call left waiting. Of these, only a write
-        that the table cannot take is dropped. The writes made after that
-        call are dropped, unless the write that raised is an earlier one.
+        the placements, and the values that waited at each call (``noted``,
+        by column; see :class:`_NotedWrites`), apart from the ones that the
+        table cannot take. The writes made after the last call are dropped,
+        unless the write that raised is an earlier one.
+
+        Returns True if the table took every write after all, as it can when
+        a value that waited at a call makes room for a later one.
         """
-        kept: Dict[str, Dict[Any, Any]] = {}
+        # An agent's first value of a column is in the first group, its
+        # second one in the next, and so on.
+        groups: List[Dict[str, Dict[Any, Any]]] = []
         later: Dict[str, Dict[Any, Any]] = {}
         for name, writes in pending.items():
             parts = writes.kept() if isinstance(writes, _ColumnWrites) else None
-            if parts is None:
-                count = waited.get(name, 0)
-                entries = list(writes.items()) if count else []
-                parts = dict(entries[:count]), dict(entries[count:]) if count else writes
-            for part, group in zip(parts, (kept, later)):
-                if part:
-                    group[name] = part
+            if parts is None and name not in noted:
+                later[name] = writes
+                continue
+            if parts is not None:
+                kept = [parts[0]]
+                last = parts[1]
+            else:
+                kept, last = _kept_values(noted[name])
+                if writes is not noted[name]:  # a batch wrote the column after the call
+                    last.update(writes)
+            for number, values in enumerate(kept):
+                if number == len(groups):
+                    groups.append({})
+                groups[number][name] = values
+            if last:
+                later[name] = last
+        if not groups:
+            return False
         errors = (Exception, pl.exceptions.PanicException)
-        groups = deque([kept] if kept else ())
-        refused = 0
-        # Halve the writes until the refused ones are alone. The limit bounds
-        # the time when the table takes none of many.
-        while groups and refused < 100:
-            group = groups.popleft()
-            try:
-                self._apply_pending_writes(group, rewrites)
-            except errors:
-                refused += 1
-                groups.extend(_halves(group))
-        if refused and later:
+        every = True
+        splits = 100  # bounds the time when the table takes none of many
+        for group in groups:
+            queue = [group]
+            while queue:
+                # Halve the writes, the earlier ones first, until the refused
+                # ones are alone.
+                part = queue.pop()
+                try:
+                    self._apply_pending_writes(part, rewrites)
+                except errors:
+                    every = False
+                    if splits:
+                        splits -= 1
+                        queue.extend(reversed(_halves(part)))
+        if later:
             try:
                 self._apply_pending_writes(later, rewrites)
             except errors:
-                pass
+                return False
+        return every
 
     def _apply_pending_writes(self, pending, rewrites=None) -> Iterable[str]:
         """Write ``pending`` (column -> {agent id: value}) into the agent table.
