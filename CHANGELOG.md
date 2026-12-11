@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AMBER has a logo: an ant carrying a drop of amber. The README shows it
+  beside the title, and the docs show it in the sidebar and the browser tab.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,
