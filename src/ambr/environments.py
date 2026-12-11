@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from types import MethodType
 from itertools import compress, product
 import operator
+import sys
 import weakref
 import polars as pl
 import numpy as np
@@ -14,6 +15,7 @@ import networkx as nx
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
+from . import base
 from ._deprecation import warn_deprecated
 from .agent import queue_agent_write
 from .base import end_active_sweep
@@ -72,8 +74,8 @@ class _GridWrites(_ColumnWrites):
     dict itself shows both, the other code's entry first, to the agents
     that read their position. The flush writes the moves as the Object
     column and then applies the other entries one by one, like any pending
-    writes (``parts``). The next helper call flushes them and builds the
-    index again.
+    writes (``parts``). The next helper call flushes them and takes the
+    positions they leave into the index.
 
     Code that reads the table from the ``Population`` itself, or changes
     positions, ids or rows there, finds each placement in the table, as
@@ -155,6 +157,12 @@ class _GridWrites(_ColumnWrites):
         if moved is None:
             return None
         return pl.Series(_GRID_POSITION, moved[1], dtype=pl.Object), self.others
+
+    def kept(self) -> Tuple[Dict[Any, Any], Dict[Any, Any]]:
+        """The helpers' moves, which a flush that raises keeps, and the entries of other code."""
+        if self.others is None:
+            return self, {}
+        return _GridWrites(self.moves), self.others
 
     def applied(self) -> None:
         self.flushed = True
@@ -311,6 +319,13 @@ def _cell_number(position: Tuple, sizes: Tuple[int, ...]) -> int:
     return number
 
 
+def _holds_positions(dtype: Any) -> bool:
+    """Whether a column of this type can hold tuples or lists; False for None, a missing column."""
+    return dtype is not None and (
+        dtype in (pl.Object, pl.Null) or dtype.base_type() in (pl.List, pl.Array)
+    )
+
+
 class _Unindexed(Exception):
     """The table's ids or positions are not ones the index holds."""
 
@@ -347,7 +362,10 @@ class _Occupancy:
     )
 
     def __init__(self, population: Population, dimensions: Tuple, hand_outs: int) -> None:
-        self.population = population
+        # Weak, as the index is kept in _INDEXES for as long as the grid
+        # lives: the population can hold the model (in its records of
+        # sweeps), and the model the grid.
+        self.population = weakref.ref(population)
         self.dimensions = dimensions
         self.sizes: Tuple[int, ...] = ()
         self.position_count = population._change_count(_GRID_POSITION)
@@ -450,9 +468,8 @@ class _Occupancy:
         if _GRID_POSITION not in frame.columns:
             return
         column = frame.get_column(_GRID_POSITION)
-        dtype = column.dtype
-        self.object_column = dtype == pl.Object
-        if not self.object_column and dtype != pl.Null and dtype.base_type() not in (pl.List, pl.Array):
+        self.object_column = column.dtype == pl.Object
+        if not _holds_positions(column.dtype):
             raise _Unindexed
         self.cells = cells = column.to_list()
         agents_at = self.agents_at
@@ -483,6 +500,47 @@ class _Occupancy:
         if _GRID_POSITION not in frame.columns:
             return self.cells is None
         return self.cells is not None and frame.get_column(_GRID_POSITION).to_list() == self.cells
+
+    def reread(self, population: Population, hand_outs: int) -> bool:
+        """Take over the cells of the table; False when the index must be built again.
+
+        That is when the table's rows are not those the index knows, or
+        when many agents, an eighth of a large table, have another position:
+        each of these costs more here than a row costs in a build.
+        """
+        if population._added:
+            population._write_added()
+        frame = population._data
+        kinds = self._kinds(frame)
+        if (
+            not self.regular or self.cells is None or frame.height != self.height
+            or kinds[0] != self.kinds[0] or not _holds_positions(kinds[1])
+        ):
+            return False
+        ids = frame.get_column("id").to_list()
+        if ids != list(self.rows):
+            return False
+        cells = frame.get_column(_GRID_POSITION).to_list()
+        positions = [tuple(cell) if type(cell) is list else cell for cell in cells]
+        known = map(self.cell_of.get, ids)
+        try:
+            changed = list(compress(zip(ids, positions), map(operator.ne, known, positions)))
+            if len(changed) * 8 > len(ids) + 64:
+                return False
+            for agent_id, position in changed:
+                if position is not None and type(position) is not tuple:
+                    return False
+                self.move(agent_id, position)
+        except (TypeError, ValueError):  # values that cannot be hashed or compared
+            return False
+        self.cells = cells
+        self.kinds = kinds
+        self.object_column = kinds[1] == pl.Object
+        self.position_count = population._change_count(_GRID_POSITION)
+        self.id_count = population._change_count("id")
+        self.hand_outs = hand_outs
+        self.queue = None
+        return True
 
     def first_at(self, position: Any) -> Optional[int]:
         """The agent at ``position``: the first in table order when several share it."""
@@ -623,6 +681,28 @@ def _queues_plainly(model: Any, state: Dict[str, Any]) -> bool:
         return False
     execution = state.get("_execution")
     return execution is None or not (execution.tracked_agents or execution.config.device != "cpu")
+
+
+# What the occupancy helpers use of the grid when they scan the agent table.
+_SCAN_PARTS = (
+    "df", "positions", "empty_positions", "get_agent_at_pos", "_normalize_pos",
+    "_ensure_grid_position_column",
+)
+
+
+def _scans_plainly(grid: "GridEnvironment") -> bool:
+    """Whether a scan of the agent table by ``grid``'s helpers gives what the index holds.
+
+    False when its class, or the grid itself, replaces something that the
+    scan uses: it may have other cells than the index (``positions``), or
+    other agents on them (``get_agent_at_pos``).
+    """
+    if not grid.__dict__.keys().isdisjoint(_SCAN_PARTS):
+        return False
+    kind = type(grid)
+    return kind is GridEnvironment or all(
+        getattr(kind, name) is getattr(GridEnvironment, name) for name in _SCAN_PARTS
+    )
 
 
 @dataclass
@@ -907,9 +987,12 @@ class GridEnvironment(Environment):
 
         None when the helpers must scan the table instead: the model does not
         keep its table and pending writes as :class:`~ambr.model.Model` does
-        (see ``_queues_plainly``), or the ``id`` or ``grid_position`` column
-        holds what the index does not.
+        (see ``_queues_plainly``), the grid's class replaces a method that
+        the scan uses (see ``_scans_plainly``), or the ``id`` or
+        ``grid_position`` column holds what the index does not.
         """
+        if not _scans_plainly(self):
+            return None
         model = self.model
         state = getattr(model, "__dict__", None)
         if type(state) is not dict:
@@ -929,7 +1012,7 @@ class GridEnvironment(Environment):
             return None
         if (
             occupancy is None
-            or occupancy.population is not population
+            or occupancy.population() is not population
             or occupancy.dimensions != dimensions
         ):
             return self._index(model, state, population, dimensions)
@@ -980,8 +1063,17 @@ class GridEnvironment(Environment):
         if bool(queued) if own is None else own.others is not None:
             # Other code queued position writes (``agent.grid_position =
             # ...``). The table takes them now, as with a call that reads
-            # the table, and the index is built from it.
+            # the table, and the index takes them from it.
             return self._index(model, state, population, dimensions)
+        sweep = base._active_sweep
+        if sweep is not None or len(pending) > (own is not None):
+            # Agent writes of other columns wait on: should the table refuse
+            # one at the next flush, those made before this call stay.
+            waiting = {name: len(writes) for name, writes in pending.items()}
+            if sweep is not None:
+                # Its writes join the queue when it ends.
+                waiting.update((held[0], sys.maxsize) for held in sweep.held)
+            population._waiting_writes = (pending, waiting)
         return occupancy
 
     @staticmethod
@@ -999,10 +1091,17 @@ class GridEnvironment(Environment):
 
     def _index(self, model: Any, state: Dict[str, Any], population: Population,
                dimensions: Tuple) -> Optional[_Occupancy]:
-        """Flush the pending writes and build the index from the agent table."""
+        """Flush the pending writes and bring the index in step with the agent table, or build it."""
         model._flush_pending_writes()
-        occupancy = _Occupancy(population, dimensions, state.get("_ambr_hand_outs", 0))
-        _INDEXES[self] = occupancy
+        hand_outs = state.get("_ambr_hand_outs", 0)
+        occupancy = _INDEXES.get(self)
+        if (
+            occupancy is None
+            or occupancy.population() is not population
+            or occupancy.dimensions != dimensions
+            or not occupancy.reread(population, hand_outs)
+        ):
+            occupancy = _INDEXES[self] = _Occupancy(population, dimensions, hand_outs)
         if not occupancy.regular:
             return None
         self._keep_table(state, population)
@@ -1019,7 +1118,7 @@ class GridEnvironment(Environment):
         if not occupancy.object_column or (queue is not None and queue.changed):
             return False
         if queue is None:
-            population = occupancy.population
+            population = occupancy.population()
             queue = _GridWrites(
                 (), population._change_counts, occupancy.cells, weakref.ref(self.model)
             )

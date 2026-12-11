@@ -65,10 +65,12 @@ the returned frame do not change the model. A loop that reads
 ``model.agents_df`` between helper calls therefore reads the two columns
 once per pass, and a loop that calls only the helpers does not read them.
 
-In a run with a contract mode other than ``'off'``, on a GPU run, and
-when the ``id`` column holds values that repeat or are not integers or
-``grid_position`` holds values that are not tuples or lists, each helper
-call reads the two columns of the agent table.
+In a run with a contract mode other than ``'off'``, on a GPU run, on a
+subclass of ``GridEnvironment`` that replaces ``positions``,
+``empty_positions``, ``get_agent_at_pos`` or ``df``, and when the ``id``
+column holds values that repeat or are not integers or ``grid_position``
+holds values that are not tuples or lists, each helper call reads the two
+columns of the agent table.
 
 Canonical Schelling pattern
 ---------------------------

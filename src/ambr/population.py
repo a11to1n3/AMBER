@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterable, List, Optional, Union, TYPE_CHECKING, Type
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union, TYPE_CHECKING, Type
 import warnings
 import polars as pl
 import numpy as np
@@ -81,6 +81,25 @@ class Population:
         # columns or the rows directly: ``held.settle(self)`` writes them
         # (a grid's queued placements, see ambr.environments).
         self._held_writes: Any = None
+        # The model's pending writes and, by column, how many waited there at
+        # the last call of a grid's helper, which leaves them waiting: a
+        # flush that raises keeps these (see Model._apply_kept_writes).
+        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None
+
+    def __getstate__(self) -> Dict[str, Any]:
+        """The state of a copy or a pickle: the table with the held writes in it.
+
+        The held writes stay queued in a model, which holds this population
+        and not the copy. The copy has its own list of held rows: a row
+        added to one is not added to the other.
+        """
+        held = self._held_writes
+        if held is not None:
+            held.settle(self)
+        return {
+            **self.__dict__, "_added": list(self._added),
+            "_held_writes": None, "_waiting_writes": None,
+        }
 
     def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
         """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
@@ -173,13 +192,6 @@ class Population:
     @property
     def size(self) -> int:
         return len(self._data) + len(self._added)
-
-    def __copy__(self) -> "Population":
-        """A copy with its own list of held rows: a row added to one is not added to the other."""
-        other = type(self).__new__(type(self))
-        other.__dict__.update(self.__dict__)
-        other._added = list(self._added)
-        return other
 
     def _fits(self, row: Dict[str, Any]) -> bool:
         """Whether ``_align_and_concat`` would append ``row`` to the table as it is.

@@ -9,10 +9,12 @@ random generator and the agent tables.
 """
 
 import copy
+import gc
 import importlib.util
 import pickle
 import random
 import warnings
+import weakref
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -157,11 +159,12 @@ def table_of(side):
 class Twin:
     """A ``GridEnvironment`` model and a ``ScanGrid`` model that get the same calls."""
 
-    def __init__(self, size=(5, 4), seed=0, agents=8, agent_class=Walker, torus=False, grids=1):
+    def __init__(self, size=(5, 4), seed=0, agents=8, agent_class=Walker, torus=False, grids=1,
+                 subclass=lambda grid_class: grid_class):
         self.size = size
         arguments = (size, seed, agents, agent_class, torus, grids)
-        self.fast = Side(GridEnvironment, *arguments)
-        self.scan = Side(ScanGrid, *arguments)
+        self.fast = Side(subclass(GridEnvironment), *arguments)
+        self.scan = Side(subclass(ScanGrid), *arguments)
         self.log: List[str] = []
 
     def same(self, call, note=""):
@@ -554,6 +557,63 @@ def test_a_whole_column_write_is_seen():
     twin.check(table=True)
 
 
+def test_positions_written_by_other_code_do_not_build_the_index_again(monkeypatch):
+    twin = placed_twin()
+    builds = count_calls(monkeypatch, environments._Occupancy, "__init__")
+    for agent_id in range(6):
+        twin.same(lambda side: setattr(side.model.agents.by_id(agent_id), "grid_position",
+                                       side.grid().get_random_empty_cell()))
+        twin.check(table=agent_id % 2 == 0)
+    twin.same(lambda side: setattr(side.model.agents.by_id(1), "grid_position", None))
+    twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 2))
+    twin.same(lambda side: side.model.agents.at[[2, 3]].set(grid_position=[(0, 0), (0, 0)]))
+    twin.check(table=True)
+    assert twin.indexed() and not builds
+
+
+CHANGED_CELLS = {
+    "a cell that another agent leaves": {1: (2, 2), 2: (1, 1)},
+    "a cell that two agents share": {5: (0, 0), 1: (0, 0)},
+    "no cell": {0: None, 5: None},
+    "a cell as floats": {1: (3.0, 5.0)},
+    "a cell outside the grid": {2: (9, 9), 3: (0.5, 0)},
+    "a list": {1: [0, 5]},
+    "a string": {1: "ab"},
+    "a position that cannot be hashed": {0: (0, 5), 1: ([1], 2)},
+    "a cell for every agent": {n: (n, 5 - n) for n in range(6)},
+}
+
+
+@pytest.mark.parametrize("name", sorted(CHANGED_CELLS))
+@pytest.mark.parametrize("agent_class", [Walker, None])
+def test_positions_of_any_kind_written_by_other_code_are_seen(name, agent_class):
+    twin = placed_twin(agent_class=agent_class)
+    twin.same(lambda side: side.grid().get_random_empty_cell())
+    cells = [CHANGED_CELLS[name].get(n, (n, n)) for n in range(6)]
+    def assign(side):
+        side.model.agents_df = side.model.agents_df.with_columns(object_column(cells))
+    twin.same(assign)
+    for _ in range(2):
+        twin.same(lambda side: [side.grid().get_agent_at_pos(c) for c in side.grid().positions])
+        twin.same(lambda side: side.grid().empty_positions())
+        twin.same(lambda side: side.grid().get_random_empty_cell())
+        twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 1))
+        twin.same(lambda side: side.grid().add_agent_from_id(4, (1, 3)))
+        twin.same(lambda side: side.grid().remove_agent_from_pos((0, 0)))
+        twin.same(table_of)
+
+
+def test_a_large_table_whose_positions_change_is_seen():
+    twin = Twin(size=(30, 30), agents=400)
+    cells = random.Random(1).sample(twin.fast.grid().positions, 400)
+    for count in (400, 30, 300):
+        cells[:count] = random.Random(count).sample(twin.fast.grid().positions, count)
+        twin.same(lambda side: side.model.agents.set(grid_position=cells))
+        twin.check(table=True)
+        twin.same(lambda side: side.grid().get_random_empty_cell())
+        twin.same(lambda side: side.grid().move_agent(7, Position((29, 29), "grid")))
+
+
 def test_added_agents_are_read_without_building_the_index_again(monkeypatch):
     twin = placed_twin()
     builds = count_calls(monkeypatch, environments._Occupancy, "__init__")
@@ -768,7 +828,24 @@ def test_the_table_read_from_the_population_has_the_queued_placements(monkeypatc
     assert model.population.data["grid_position"].to_list()[2:4] == [(0, 4), (3, 3)]
     assert model._pending_writes["grid_position"] == {3: (0, 5)}  # the agent's write stays queued
     assert grid.get_agent_at_pos((0, 5)) == 3 and grid.get_agent_at_pos((0, 4)) == 2
-    assert len(builds) == 1  # for the agent's write; the reads of the table kept the index
+    assert not builds  # the reads of the table, and the agent's write, kept the index
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_a_copy_of_the_population_has_the_queued_placements_and_the_model_keeps_them(copier):
+    twin = placed_twin(agents=3)
+    twin.same(lambda side: side.grid().add_agent_from_id(1, (0, 3)))
+    copies = {}
+
+    def take(side):
+        copies[id(side)] = copier(side.model.population)
+        return copies[id(side)].data["grid_position"].to_list()
+    assert twin.same(take) == ("returned", [(0, 0), (0, 3), (2, 2)])
+    twin.same(lambda side: side.grid().add_agent_from_id(2, (0, 4)))
+    twin.same(write(0, "kind", "mover"))
+    assert twin.same(lambda side: copies[id(side)].data["grid_position"].to_list()) == (
+        "returned", [(0, 0), (0, 3), (2, 2)])
+    twin.check(table=True)
 
 
 def test_a_helper_call_leaves_the_pending_writes_of_other_columns_pending():
@@ -780,6 +857,155 @@ def test_a_helper_call_leaves_the_pending_writes_of_other_columns_pending():
     assert twin.fast.grid().get_agent_at_pos((0, 3)) is None
     assert write_and_place(twin.fast) == {2: "mover"}
     assert write_and_place(twin.scan) is None  # the grid that scans has applied it
+    twin.check(table=True)
+
+
+BIG = 2 ** 60 + 1
+
+
+def write(agent_id, column, value):
+    return lambda side: setattr(side.model.agents.by_id(agent_id), column, value)
+
+
+def look(side):
+    return side.grid().get_agent_at_pos((0, 0))
+
+
+def read(side):
+    return side.model.agents_df.height
+
+
+def loaded_twin():
+    """A placed twin whose ``load`` column takes no fraction: no type holds both values exactly."""
+    twin = placed_twin()
+    twin.same(lambda side: side.model.agents.set(
+        load=[BIG] * 6, score=[0] * 6, flag=[True] * 6))
+    twin.same(look)
+    return twin
+
+
+# Calls that end with a read of the table, which raises: the last write is refused.
+REFUSED = {
+    "after placements": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)),
+        lambda side: side.grid().move_agent(2, Position((0, 4), "grid")),
+        lambda side: side.grid().remove_agent_from_pos((5, 5)),
+        write(1, "load", 2.5), read],
+    "after writes that a placement left waiting": [
+        write(2, "score", 5), write(3, "kind", "mover"),
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)),
+        write(1, "load", 2.5), read],
+    "after writes that a lookup left waiting": [
+        write(2, "score", 5), look, write(3, "score", 2.5), look, write(1, "load", 2.5), read],
+    "after writes since the last helper call": [
+        write(2, "score", 5), look, write(3, "score", 6), write(3, "kind", "mover"),
+        write(1, "load", 2.5), read],
+    "with a position that the agent wrote": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
+        write(4, "grid_position", (0, 5)), write(1, "load", 2.5), read],
+    "after a write to another agent of the column": [
+        write(2, "load", 7), look, write(1, "load", 2.5), read],
+    "of another kind": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(1, "flag", {"a": 1}), read],
+    "after a read of one column": [
+        write(2, "score", 5), write(2, "kind", "mover"), look,
+        lambda side: side.model.agents.score.to_list(),
+        write(3, "score", 6), write(1, "load", 2.5), read],
+    "at the next helper call": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
+        write(4, "grid_position", (0, 5)), write(1, "load", 2.5), look],
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUSED))
+def test_a_refused_write_leaves_what_a_grid_that_scans_leaves(name):
+    twin = loaded_twin()
+    *calls, last = REFUSED[name]
+    for call in calls:
+        twin.same(call)
+    assert twin.same(last)[0] != "returned"
+    twin.check(table=True)
+    twin.same(lambda side: side.grid().add_agent_from_id(3, (1, 5)))
+    twin.check(table=True)
+
+
+def test_a_refused_write_is_the_only_one_lost_among_those_a_helper_call_left_waiting():
+    twin = loaded_twin()
+    model, grid = twin.fast.model, twin.fast.grid()
+    for agent_id in range(6):
+        agent = model.agents.by_id(agent_id)
+        agent.load = 2.5 if agent_id == 3 else agent_id
+        agent.score = 10 + agent_id
+        grid.move_agent(agent_id, Position((0, agent_id), "grid"))
+    model.agents.by_id(5).kind = "mover"
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    frame = model.agents_df
+    assert frame["load"].to_list() == [0, 1, 2, BIG, 4, 5]
+    assert frame["score"].to_list() == [10, 11, 12, 13, 14, 15]
+    assert frame["grid_position"].to_list() == [(0, n) for n in range(6)]
+    # Written after the last helper call; the error is an earlier write's.
+    assert frame["kind"].to_list() == ["walker"] * 5 + ["mover"]
+
+
+@pytest.mark.parametrize("agents", [10, 80])  # 80: the loop is a sweep that holds the columns
+def test_a_refused_write_leaves_the_placements_and_the_waiting_writes_of_a_loop_of_agents(agents):
+    class Porter(am.Agent):
+        def step(self):
+            self.score = self.score + 1
+            self.model.grid.add_agent_from_id(self.id, (self.id % 20, 10 + self.id // 20))
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Porter, score=0, load=BIG)
+    model.agents.step()
+    model.agents.by_id(4).load = 2.5
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert model.agents_df["score"].to_list() == [1] * agents
+    assert model.agents_df["grid_position"].to_list() == [
+        (n % 20, 10 + n // 20) for n in range(agents)]
+    assert model.grid.get_agent_at_pos((4, 10)) == 4
+
+
+def test_a_table_that_refuses_many_writes_is_tried_a_limited_number_of_times(monkeypatch):
+    model = GridModel({"show_progress": False, "seed": 1})
+    grid = GridEnvironment(model, size=40)
+    model.add_agents(500, agent_class=Walker, load=BIG)
+    grid.add_agent_from_id(0, (0, 0))
+    assert grid.get_agent_at_pos((0, 0)) == 0
+    for agent in model.agents:
+        agent.load = 2.5
+    grid.add_agent_from_id(1, (0, 1))
+    applied = count_calls(monkeypatch, am.Model, "_apply_pending_writes")
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert len(applied) <= 110
+    assert model.agents_df["grid_position"].to_list()[:3] == [(0, 0), (0, 1), None]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_random_calls_with_refused_writes_match_table_scans(seed):
+    rng = random.Random(6000 + seed)
+    twin = Twin(seed=seed, agents=8)
+    twin.same(lambda side: side.model.agents.set(load=[BIG] * 8, score=[0] * 8))
+    for _ in range(120):
+        roll = rng.random()
+        agent_id = rng.randrange(8)
+        if roll < 0.5:
+            note, call = helper_call(rng, twin, 0)
+        elif roll < 0.8:
+            column = rng.choice(["score", "kind"])
+            if agent_id in twin.fast.model._pending_writes.get(column, {}):
+                continue  # of two waiting writes of a value, the index's grid has the last
+            value = rng.randrange(9) if column == "score" else rng.choice("abc")
+            note, call = f"{agent_id}.{column} = {value}", write(agent_id, column, value)
+        elif roll < 0.9:
+            twin.same(write(agent_id, "load", 2.5), f"{agent_id}.load = 2.5")
+            note, call = "a read that raises", read
+        else:
+            note, call = "a read", read
+        twin.same(call, note)
     twin.check(table=True)
 
 
@@ -902,6 +1128,114 @@ def test_a_grid_class_without_a_hash_scans_the_table():
     assert model.agents_df["grid_position"].to_list() == [None, (2, 2), None]
 
 
+def without_walls(grid_class):
+    class Walled(grid_class):
+        @property
+        def positions(self):
+            return [cell for cell in super().positions if sum(cell) % 3]
+    return Walled
+
+
+def with_closed_cells(grid_class):
+    class Closed(grid_class):
+        def empty_positions(self):
+            return [cell for cell in super().empty_positions() if cell[0] != 1]
+    return Closed
+
+
+def with_a_post(grid_class):
+    class Posted(grid_class):
+        def get_agent_at_pos(self, pos):
+            return 99 if tuple(pos or ()) == (1, 1) else super().get_agent_at_pos(pos)
+    return Posted
+
+
+def that_wraps(grid_class):
+    class Wrapped(grid_class):
+        def _normalize_pos(self, pos):
+            pos = super()._normalize_pos(pos)
+            return pos and tuple(value % 3 for value in pos)
+    return Wrapped
+
+
+def that_hides_an_agent(grid_class):
+    class Hiding(grid_class):
+        @property
+        def df(self):
+            return GridEnvironment.df.fget(self).filter(pl.col("id") != 2)
+
+        @df.setter
+        def df(self, frame):
+            GridEnvironment.df.fset(self, frame)
+    return Hiding
+
+
+def that_starts_at_the_origin(grid_class):
+    class Origin(grid_class):
+        def _ensure_grid_position_column(self):
+            if "grid_position" not in self.df.columns:
+                self.df = self.df.with_columns(object_column([(0, 0)] * self.df.height))
+    return Origin
+
+
+OVERRIDES = [without_walls, with_closed_cells, with_a_post, that_wraps, that_hides_an_agent,
+             that_starts_at_the_origin]
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("subclass", OVERRIDES)
+def test_a_grid_class_that_replaces_what_a_scan_uses_gets_what_it_says(subclass, seed):
+    rng = random.Random(seed)
+    twin = Twin(agents=6, seed=seed, subclass=subclass,
+                agent_class=None if subclass is that_hides_an_agent else Walker)
+    for agent_id in range(5):
+        twin.same(lambda side: side.grid().add_agent_from_id(agent_id, (agent_id, agent_id % 4)))
+    twin.same(lambda side: side.grid().get_random_empty_cell())
+    for _ in range(40):
+        note, call = helper_call(rng, twin, 0)
+        twin.same(call, note)
+    twin.same(table_of, "tables")
+    assert not twin.indexed()
+
+
+def test_a_grid_with_a_method_of_its_own_gets_what_it_says():
+    twin = placed_twin()
+    for side in (twin.fast, twin.scan):
+        side.grid().empty_positions = lambda: [(0, 5)]
+    assert twin.same(lambda side: side.grid().get_random_empty_cell()) == ("returned", (0, 5))
+    assert twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 1)) == ("returned", [])
+    for side in (twin.fast, twin.scan):
+        del side.grid().empty_positions
+    twin.check(table=True)
+    assert twin.indexed()
+
+
+def test_a_grid_class_that_replaces_other_methods_answers_from_the_index():
+    moves = []
+
+    class Counting(GridEnvironment):
+        def move_agent(self, agent_id, new_position):
+            moves.append(agent_id)
+            super().move_agent(agent_id, new_position)
+
+        def is_valid_position(self, position):
+            return super().is_valid_position(position) and position != (2, 2)
+
+        def get_random_empty_cell(self):
+            return super().get_random_empty_cell()
+
+    model = GridModel({"show_progress": False, "seed": 3})
+    model.add_agents(3, agent_class=Walker)
+    grid = Counting(model, size=3)
+    grid.add_agent_from_id(0, grid.get_random_empty_cell())
+    grid.move_agent(1, Position((1, 1), "grid"))
+    assert moves == [1] and grid.get_agent_at_pos((1, 1)) == 1
+    with pytest.raises(ValueError, match="invalid grid position"):
+        grid.add_agent_from_id(2, (2, 2))
+    assert grid._occupancy() is not None
+    assert model._pending_writes["grid_position"][1] == (1, 1)
+
+
 @pytest.mark.parametrize("size", [(4, 0), (3,), (2, 3, 2), 4])
 def test_grids_of_other_shapes_match_table_scans(size):
     rng = random.Random(7)
@@ -958,6 +1292,36 @@ def test_a_model_run_gives_the_table_of_a_run_with_table_scans(contract):
 
 
 # --- the pending writes of the helpers --------------------------------------------
+
+
+class Stopping(GridModel):
+    """A model whose agents rewrite an attribute in a sweep, and whose second step raises."""
+
+    class Rewriter(am.Agent):
+        def step(self):
+            self.score = self.score
+            self.model.grid.get_agent_at_pos((0, 0))
+
+    def setup(self):
+        self.grid = GridEnvironment(self, size=20)
+        self.add_agents(80, agent_class=self.Rewriter, score=1)
+        for agent in self.agents:
+            self.grid.add_agent_from_id(agent.id, (agent.id % 20, agent.id // 20))
+
+    def step(self):
+        self.agents.step()
+        if self.t:
+            raise RuntimeError("stop")
+
+
+def test_a_model_whose_run_raised_is_freed():
+    model = Stopping({"show_progress": False, "steps": 3})
+    with pytest.raises(RuntimeError, match="stop"):
+        model.run()
+    left = weakref.ref(model)
+    del model
+    gc.collect()
+    assert left() is None
 
 
 def test_other_code_changes_only_its_own_pending_entries():
@@ -1075,6 +1439,7 @@ def segregation_model(agents):
 WHOLE_COLUMN_WORK = [
     (environments._Occupancy, "__init__"),          # the index is built
     (environments._Occupancy, "matches"),           # the table is compared with it
+    (environments._Occupancy, "reread"),            # it takes over the table's positions
     (environments, "_with_object_values"),          # a placement is written at once
     (GridEnvironment, "_ensure_grid_position_column"),
     (GridEnvironment, "_keep_table"),
@@ -1127,7 +1492,7 @@ def test_whole_column_work_of_the_helpers_does_not_grow_with_the_agents(monkeypa
     # column. update() reads the table after each step: that writes the
     # queued placements (3 times), and the first helper call of the next
     # step compares the table and puts a copy in its place (2 times).
-    assert work[50] == [2, 2, 1, 1, 4, 3]
+    assert work[50] == [2, 2, 1, 1, 1, 4, 3]
 
 
 def test_the_segregation_example_builds_and_compares_the_index_no_more_often_with_more_agents(monkeypatch):

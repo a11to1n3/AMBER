@@ -267,6 +267,25 @@ class TestModelGetAgentDataAndRunStep:
         row = m.get_agent_data(999)
         assert row.height == 0
 
+    def test_get_agent_data_reads_an_agents_df_that_the_model_class_replaces(self):
+        class Ranked(Model):
+            def setup(self_m):
+                self_m.add_agents(3, wealth=[10, 30, 20])
+
+            @property
+            def agents_df(self_m):
+                return Model.agents_df.fget(self_m).with_columns(rich=pl.col("wealth") > 15)
+
+            @agents_df.setter
+            def agents_df(self_m, frame):
+                Model.agents_df.fset(self_m, frame)
+
+        m = Ranked({"show_progress": False})
+        m.setup()
+        row = m.get_agent_data(1)
+        assert row["wealth"].to_list() == [30]
+        assert row["rich"].to_list() == [True]
+
     def test_run_step_first_call_runs_setup(self):
         from ambr.agent import Agent
 
