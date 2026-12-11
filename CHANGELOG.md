@@ -183,6 +183,21 @@
   `benchmarks/run_mesa_style.py` with 10,000 agents take a median of 7.4 ms
   per step in steps 1–500 and 7.5 ms in steps 501–1,500; its own-field rule
   takes 4.3 ms and 4.4 ms.
+- Models can run in several threads of one process, each thread with its
+  own models, also when the models share agent classes: each run ends with
+  what it gives alone. A Python-loop call that holds columns belongs to the
+  thread that made it, and one call holds columns at a time in the process.
+  While it runs, a call in another thread holds no column and reads and
+  writes through the column descriptors, and another thread's reads and
+  writes of the agents of its own models leave the hold in place. Values
+  that a batch leaves to store on the agent instances are stored by one
+  thread at a time, and two threads that first write the same attribute of
+  an agent class give the class one column descriptor. Work on a model that
+  a step hands to another thread and waits for reads and writes what the
+  same work does in the step. After a `KeyboardInterrupt` while a
+  call takes or gives back its columns, the thread's next call gives them
+  back, and later calls hold their columns as before. Two threads that use
+  the same model at the same time are not supported.
 - `Agent.__init__` writes `model`, `id` and `p` into the instance dict when
   the agent class defines none of these names and does not override
   `__setattr__`, with the same effects as writing them through

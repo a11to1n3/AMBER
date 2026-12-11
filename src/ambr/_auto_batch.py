@@ -1186,12 +1186,12 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
 
 
 def try_batch(agents, method_name: str) -> int:
-    end_active_sweep()
     """Apply an equivalent batch and return the number of calls replaced.
 
     When the sweep stays in the Python loop, record why in the model's
     ``results.info["auto_batch"]["fallbacks"]``.
     """
+    end_active_sweep(getattr(agents, "model", None))
     count, reason = _batch(agents, method_name)
     if reason is not None:
         note_unbatched(agents, method_name, reason)

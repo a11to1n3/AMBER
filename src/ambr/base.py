@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Tuple
 import polars as pl
 import numpy as np
 import random
+import threading
 
 
 def _coerce_param(typ, value):
@@ -127,14 +128,45 @@ class BaseAgent:
 # The Python-loop sweep that holds agent column values, if one runs (see
 # ``ambr._sweep``). Code that reads pending agent writes or changes the agent
 # table, the agent list or an agent class calls ``end_active_sweep`` first.
+#
+# One sweep runs at a time in the process, because what it switches serves
+# every thread: the descriptors on the agent classes, ``_held_columns`` and
+# ``write_hooks``. The sweep belongs to the thread that began it, which has
+# the claim from before it checks the classes until all of that is put back:
+# ``sweep_claim`` is ``{0: the thread's ident}`` meanwhile and empty
+# otherwise. ``dict.setdefault`` takes the claim and tells whose it is in one
+# step, so a thread always knows whether the claim is its own, also after an
+# exception raised between two of its instructions, such as a
+# ``KeyboardInterrupt``; a claim that such an exception left behind is the
+# thread's own when it next begins a sweep. A call that would begin a sweep
+# while another thread has the claim holds no column.
+#
+# The sweep's thread ends it. Another thread ends it only through a call that
+# names the sweep's own model (``end_active_sweep``): the model's values are
+# the sweep's concern, and a model has one thread at a time, such as a helper
+# thread that a step hands work to and waits for. Calls for other models,
+# which the sweep's values do not concern, leave it running. Two threads that
+# use one model at the same time are not supported.
 _active_sweep: Any = None
+sweep_claim: Dict[int, int] = {}
 
 
-def end_active_sweep() -> None:
-    """Put the running sweep's values back as pending writes, if a sweep runs."""
+def end_active_sweep(part: Any = None) -> None:
+    """Put the running sweep's values back as pending writes.
+
+    The sweep's thread ends it whatever ``part`` is. Another thread ends it
+    only when ``part`` is the sweep's model, its population or its agent
+    list, which is what the caller is about to read or change.
+    """
     sweep = _active_sweep
     if sweep is not None:
-        sweep.end()
+        sweep.end(part)
+
+
+def claimed_by_another_thread() -> bool:
+    """Whether another thread runs a sweep or is about to begin one."""
+    owner = sweep_claim.get(0)
+    return owner is not None and owner != threading.get_ident()
 
 
 # A sweep queues a written value only when it is not the object that the
@@ -217,7 +249,19 @@ def queue_sweep_rewrites(records: List[Any], columns: Any = None) -> None:
 # only ask whether an instance value is callable may skip it: a batch writes
 # numbers, and it runs only while no agent holds a callable in the field.
 # The list object never changes.
+#
+# The list serves every model and every thread. An entry stays in it until
+# all of its values are stored, and ``defer_bindings`` and ``settle_bindings``
+# run under ``state_lock``, so a thread that finds the list empty reads
+# instance dicts that hold every value, and one that finds an entry waits
+# for the thread that is storing it.
 binding_debts: List[Tuple[List[Dict[str, Any]], str, Any]] = []
+
+# Held while a thread changes what serves every thread outside a sweep: the
+# list above and the agent classes' column registries and descriptors
+# (``ambr.agent``). One lock for both, taken again freely by the thread that
+# has it, so no two threads can each wait for what the other holds.
+state_lock = threading.RLock()
 
 # Non-empty while an agent attribute write must do more than store the value:
 # it holds "held" while a Python-loop sweep holds columns (``ambr._sweep``)
@@ -233,26 +277,33 @@ def defer_bindings(bindings: List[Dict[str, Any]], field: str, values: Any) -> N
     the earlier values; values of the field for other agents are stored now,
     so the list holds at most one entry per field.
     """
-    for index, (held, name, _) in enumerate(binding_debts):
-        if name == field:
-            if held is bindings:
-                del binding_debts[index]
-            else:
-                settle_bindings()
-            break
-    binding_debts.append((bindings, field, values))
-    if "debts" not in write_hooks:
-        write_hooks.append("debts")
+    with state_lock:
+        for index, (held, name, _) in enumerate(binding_debts):
+            if name == field:
+                if held is bindings:
+                    del binding_debts[index]
+                else:
+                    settle_bindings()
+                break
+        binding_debts.append((bindings, field, values))
+        if "debts" not in write_hooks:
+            write_hooks.append("debts")
 
 
 def settle_bindings() -> None:
     """Store the values that batches left to store on agent instances, oldest first."""
-    while binding_debts:
-        bindings, field, values = binding_debts.pop(0)
-        for attrs, value in zip(bindings, values.to_list()):
-            attrs[field] = value
-    if "debts" in write_hooks:
-        write_hooks.remove("debts")
+    with state_lock:
+        while binding_debts:
+            entry = binding_debts[0]
+            bindings, field, values = entry
+            for attrs, value in zip(bindings, values.to_list()):
+                attrs[field] = value
+            # Removed once stored; a call made while the values were being
+            # stored (from a finalizer, say) has stored and removed it already.
+            if binding_debts and binding_debts[0] is entry:
+                del binding_debts[0]
+        if "debts" in write_hooks:
+            write_hooks.remove("debts")
 
 
 _AGENT_DICT = BaseAgent.__dict__["__dict__"]

@@ -74,7 +74,8 @@ from .execution import (
 )
 from .memory import ensure_memory_columns, memories
 from .agent import (
-    Agent as _Agent, _Column, ensure_columns, note_instance_change, queue_agent_write,
+    Agent as _Agent, _Column, _SweepColumn, ensure_columns, note_instance_change,
+    queue_agent_write,
 )
 
 if TYPE_CHECKING:
@@ -826,7 +827,7 @@ class Model(BaseModel):
 
     @agents_df.setter
     def agents_df(self, value):
-        end_active_sweep()
+        end_active_sweep(self)
         sync_agent_writes(self)
         self._pending_writes = {}
         self._set_frame(value)
@@ -873,7 +874,7 @@ class Model(BaseModel):
         and scatter into Python lists (preserves ``None``; cheaper than a wide
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
-        end_active_sweep()
+        end_active_sweep(self)
         # The writes sweeps kept out of the queue for these columns (see
         # ambr.base): after this flush, they no longer matter.
         records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
@@ -2455,20 +2456,23 @@ class Model(BaseModel):
         only, so no user code runs. None for any other object.
 
         An agent class's column descriptor (``ambr.agent._Column``) counts as
-        plain: ``property`` is its base only for the state that a Python-loop
-        sweep gives it, and outside a sweep it keeps nothing in the property.
+        plain, with its name and its default as its state: ``property`` is
+        its base only for what a Python-loop sweep gives it, which may be a
+        sweep that another thread runs, and is not part of the state.
         """
         kind = type(value)
         if kind is types.SimpleNamespace:
             return raw_dict(value), ()
+        if kind is _Column or kind is _SweepColumn:
+            return None, tuple(
+                slot for slot in Model._replay_slots(_Column, cache) if slot[0] != "__doc__"
+            )
         if type(kind) not in _REPLAY_PLAIN_METACLASSES:
             return None
         mro = kind.__mro__
         if mro[-1] is not object:
             return None
         for klass in mro[:-1]:
-            if klass is property and kind is _Column:
-                continue
             if not Model._is_python_class(klass, cache):
                 return None
         instance_dict = None
@@ -4384,7 +4388,7 @@ class Model(BaseModel):
             "Model.update_agent_data(...)",
             "agent.<col> = value or agents.at[id].set(**cols)",
         )
-        end_active_sweep()
+        end_active_sweep(self)
         monitor = self._contract
         for key, value in data.items():
             self._queue_write(key, agent_id, value)

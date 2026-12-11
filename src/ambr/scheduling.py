@@ -83,7 +83,7 @@ def activate(
     mode = normalize_activation(mode)
     # A sweep running around this call (an agent method that activates
     # agents) puts its values back first, as for a nested agents.<method>().
-    end_active_sweep()
+    end_active_sweep(getattr(agents, "model", None))
     if mode == "sequential":
         from ._auto_batch import try_batch
 

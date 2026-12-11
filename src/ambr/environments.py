@@ -79,8 +79,8 @@ class Environment(ABC):
         ``unittest.mock.Mock`` auto-creates callables for missing attrs, so we
         require a true bound method rather than ``callable(...)``.
         """
-        end_active_sweep()
         model = self.model
+        end_active_sweep(model)
         set_frame = getattr(model, '_set_frame', None) if model is not None else None
         if isinstance(set_frame, MethodType):
             # Clear any pending OOP buffer -- environment writes are authoritative.

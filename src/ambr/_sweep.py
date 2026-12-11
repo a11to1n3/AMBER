@@ -31,8 +31,16 @@ the sweep, then reads and writes through the ``_Column`` descriptors.
 
 While a sweep runs, reading a held column's name on the class itself
 (``AgentClass.wealth``) returns the descriptor, then a ``_SweepColumn``,
-instead of raising AttributeError, and reads of held columns do not see
-in-place edits of a handed-out agent frame.
+instead of raising AttributeError, in every thread, and reads of held
+columns do not see in-place edits of a handed-out agent frame.
+
+One sweep runs at a time in the process, and it belongs to the thread that
+began it (see ``ambr.base.sweep_claim``). Models that run in other threads
+meanwhile hold no column: their agents read and write through the
+descriptors, a held one included, whose values do not have them, and what
+those threads do with their own models leaves the sweep running. A thread
+other than the sweep's ends it only by reading or changing the sweep's own
+model, as a helper thread does that a step hands work to and waits for.
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ import types
 import weakref
 from itertools import compress, repeat
 from operator import is_not
+from threading import get_ident
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
@@ -230,27 +239,47 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
 class _Sweep:
     """The columns one sweep holds, and how to put them back."""
 
-    __slots__ = ("model", "root", "restore", "held")
+    __slots__ = ("model", "root", "population", "thread", "restore", "held")
 
-    def __init__(self, model: Any, root: Any) -> None:
+    def __init__(self, model: Any, root: Any, population: Any) -> None:
         self.model = model
         self.root = root
+        self.population = population
+        # The thread that began the sweep and has ``base.sweep_claim``.
+        self.thread = get_ident()
         # The descriptors to give the class _Column back.
         self.restore: List[_Column] = []
         # (name, values, ids, snapshot, and when every row is held in order,
         # the table's ids and the table; the agents written, one per write)
         self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any, List[Any]]] = []
 
-    def end(self) -> None:
-        """Make the descriptors ``_Column`` again and queue the changed values."""
+    def end(self, part: Any = None) -> None:
+        """Make the descriptors ``_Column`` again and queue the changed values.
+
+        In a thread other than the sweep's own, only when ``part`` is the
+        sweep's model, population or agent list (``ambr.base.end_active_sweep``).
+        """
         if base._active_sweep is not self:
             return
-        base._active_sweep = None
-        _held_columns.clear()
-        if "held" in write_hooks:
-            write_hooks.remove("held")
-        for column in reversed(self.restore):
-            release_column(column)
+        if self.thread != get_ident() and (
+            part is None
+            or (part is not self.model and part is not self.population and part is not self.root)
+        ):
+            return
+        # The sweep stays the running one, with the claim, until all of it is
+        # put back: after an exception part-way, a KeyboardInterrupt say, the
+        # next call that ends the sweep does this again. Agent writes reach
+        # the held values until the descriptors are back, so none is lost.
+        try:
+            for column in reversed(self.restore):
+                release_column(column)
+            _held_columns.clear()
+            if "held" in write_hooks:
+                write_hooks.remove("held")
+            base._active_sweep = None
+        finally:
+            if base._active_sweep is not self:
+                base.sweep_claim.pop(0, None)
         from .model import _ColumnWrites
 
         pending = self.model.__dict__["_pending_writes"]
@@ -369,10 +398,10 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     changes nothing, unless that is at least ``_MIN_AGENTS`` and one
     ``_MIN_SHARE``-th of the model's agent list, the model runs on the CPU,
     queues writes with ``queue_agent_write``, keeps a ``Population`` whose
-    table has a row for each agent in its agent list, and the method names a
-    column of numbers, booleans or strings that ``_plan`` accepts. While the
-    model has no id-to-row index, only columns that every agent has a
-    pending write of are held.
+    table has a row for each agent in its agent list, the method names a
+    column of numbers, booleans or strings that ``_plan`` accepts, and no
+    sweep of another thread runs. While the model has no id-to-row index,
+    only columns that every agent has a pending write of are held.
     """
     state = getattr(model, "__dict__", None)
     if type(state) is not dict:
@@ -405,32 +434,55 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     names: set = set()
     for cls in classes:
         names |= _method_names(cls, method_name)
-    plans = []
-    for name in sorted(names):
-        if (
-            name in schema and name != "id" and not name.startswith("_")
-            and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
-            and _loadable(schema[name])
-        ):
+    columns = [
+        name for name in sorted(names)
+        if name in schema and name != "id" and not name.startswith("_")
+        and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
+        and _loadable(schema[name])
+    ]
+    if not columns:
+        return None
+
+    # The claim is taken before the classes are checked, so that a class made
+    # or an agent created in another thread from here on finds it taken (see
+    # ambr.agent._stand_apart), and kept until the sweep's end. Not waited
+    # for: the thread that has it may itself be waiting for this one. An
+    # exception at any point from here on, a KeyboardInterrupt included,
+    # leaves the columns and the claim free, or the sweep for this thread's
+    # next call to end.
+    me = get_ident()
+    claim = base.sweep_claim
+    sweep = None
+    kept = False
+    try:
+        # None too while a sweep of this thread still runs: the caller did
+        # not end it.
+        if claim.setdefault(0, me) != me or base._active_sweep is not None:
+            return None
+        plans = []
+        for name in columns:
             plan = _plan(classes, name)
             if plan is not None:
                 plans.append((name, *plan))
-    if not plans:
-        return None
+        if plans:
+            sweep = base._active_sweep = _Sweep(model, root, population)
+            for name, held, swaps in plans:
+                _hold(sweep, frame, name, held, swaps, classes, agents, dicts, ids, rows,
+                      in_order, root_attrs, stamp)
+        kept = sweep is not None and bool(sweep.held)
+        return sweep if kept else None
+    finally:
+        if not kept:
+            if sweep is not None:
+                sweep.end()
+            _give_up_claim(me)
 
-    sweep = _Sweep(model, root)
-    base._active_sweep = sweep
-    try:
-        for name, held, swaps in plans:
-            _hold(sweep, frame, name, held, swaps, classes, agents, dicts, ids, rows,
-                  in_order, root_attrs, stamp)
-    except BaseException:
-        sweep.end()
-        raise
-    if not sweep.held:
-        sweep.end()
-        return None
-    return sweep
+
+def _give_up_claim(me: int) -> None:
+    """Free the claim if it is this thread's and no sweep goes with it."""
+    claim = base.sweep_claim
+    if claim.get(0) == me and base._active_sweep is None:
+        del claim[0]
 
 
 def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],

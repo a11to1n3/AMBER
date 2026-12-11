@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any, ClassVar, Dict, FrozenSet, Iterable, Iter
 import polars as pl
 
 from .base import (
-    AttrDict, BaseAgent, binding_debts, end_active_sweep, instance_dict, set_instance_dict,
-    settle_bindings, write_hooks,
+    AttrDict, BaseAgent, binding_debts, claimed_by_another_thread, end_active_sweep,
+    instance_dict, set_instance_dict, settle_bindings, state_lock, sweep_claim, write_hooks,
 )
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_position
@@ -443,13 +443,16 @@ class _HeldValues(dict):
     An agent that the sweep did not load, such as a copy of a swept agent or
     an agent of another model, ends the sweep and reads through ``column``:
     the queue it reads holds the sweep's writes only after the sweep ends.
+    In a thread other than the sweep's the read leaves the sweep running
+    (``ambr.base.end_active_sweep``) unless the agent belongs to the sweep's
+    own model: the sweep does not write the queue of another model.
     """
 
     __slots__ = ("column",)
     column: "_Column"
 
     def __missing__(self, agent: Any) -> Any:
-        end_active_sweep()
+        end_active_sweep(instance_dict(agent).get("model"))
         return _Column.__get__(self.column, agent, type(agent))
 
 
@@ -502,8 +505,16 @@ def release_column(column: _Column) -> None:
 # The columns a running sweep holds (ambr._sweep): for each name, the held
 # values by agent, the classes of the agents the sweep loaded, and the
 # ``append`` of the list of agents written, one entry per write. Agents of
-# those classes hash and compare by identity (see ambr._sweep._plan).
+# those classes hash and compare by identity (see ambr._sweep._plan). Only
+# the sweep's thread changes the dict; an agent that another thread writes
+# is not among the held values and takes the ordinary way.
 _held_columns: Dict[str, Tuple[_HeldValues, FrozenSet[type], Any]] = {}
+
+# Held while a thread makes the registry of a class, gives the class a
+# descriptor or fills in a registry entry: two threads that first write the
+# same attribute of one class at the same time end with one descriptor, the
+# one the registry names.
+_columns_lock = state_lock
 
 
 # Marks a name the class does not define, so it can become a column descriptor.
@@ -522,29 +533,70 @@ def _registry(cls: type) -> Dict[str, Any]:
     entry = getattr(cls, "_ambr_columns", None)
     if entry is not None and entry[0] is cls:
         return entry[1]
-    registry: Dict[str, Any] = {}
-    # Writes take ``model`` and ``id`` from the instance unless the class
-    # defines either, for example as a property.
-    plain_identity = getattr(cls, "model", None) is None and getattr(cls, "id", None) is None
-    type.__setattr__(cls, "_ambr_columns", (cls, registry, plain_identity))
-    # A descriptor already in the dict of ``cls`` belongs to another class:
-    # ``cls`` was built from that class's namespace, as ``dataclass(slots=True)``
-    # and ``attrs.define`` build the class they return, or its body names the
-    # descriptor. ``cls`` gets a descriptor of its own, so that a sweep of
-    # one class's agents does not switch what the other's agents read through.
-    for name, value in list(vars(cls).items()):
-        if type(value) is _Column or type(value) is _SweepColumn:
-            type.__setattr__(cls, name, _Column(value.name, value.default))
-    for klass in cls.__mro__:
-        if klass is Agent or klass is BaseAgent or klass is object:
-            continue
-        for name in list(vars(klass)):
-            if (
-                type(name) is str and not name.startswith("_")
-                and name not in _AGENT_PROTECTED_ATTRS and name not in registry
-            ):
-                ensure_column(cls, name)
-    return registry
+    with _columns_lock:
+        # Another thread may have made the registry meanwhile; one that finds
+        # it while this thread fills it in waits here for each name it lacks
+        # (``_state``).
+        entry = getattr(cls, "_ambr_columns", None)
+        if entry is not None and entry[0] is cls:
+            return entry[1]
+        registry: Dict[str, Any] = {}
+        # Writes take ``model`` and ``id`` from the instance unless the class
+        # defines either, for example as a property.
+        plain_identity = getattr(cls, "model", None) is None and getattr(cls, "id", None) is None
+        type.__setattr__(cls, "_ambr_columns", (cls, registry, plain_identity))
+        # A descriptor already in the dict of ``cls`` belongs to another class:
+        # ``cls`` was built from that class's namespace, as ``dataclass(slots=True)``
+        # and ``attrs.define`` build the class they return, or its body names the
+        # descriptor. ``cls`` gets a descriptor of its own, so that a sweep of
+        # one class's agents does not switch what the other's agents read through.
+        for name, value in list(vars(cls).items()):
+            if type(value) is _Column or type(value) is _SweepColumn:
+                type.__setattr__(cls, name, _Column(value.name, value.default))
+        _stand_apart(cls, registry)
+        for klass in cls.__mro__:
+            if klass is Agent or klass is BaseAgent or klass is object:
+                continue
+            for name in list(vars(klass)):
+                if (
+                    type(name) is str and not name.startswith("_")
+                    and name not in _AGENT_PROTECTED_ATTRS and name not in registry
+                ):
+                    ensure_column(cls, name)
+        return registry
+
+
+def _stand_apart(cls: type, registry: Optional[Dict[str, Any]] = None) -> None:
+    """Give ``cls`` descriptors of its own while another thread's sweep could reach its agents.
+
+    Agents that compare by value or have no hash cannot be keys of a sweep's
+    held values, so no sweep holds a descriptor that such a class can reach
+    (``ambr._sweep._plan``). A sweep that another thread runs or is about to
+    begin may not have seen the class as it is now: the class was made after
+    the sweep's check, or got its ``__eq__`` or ``__hash__`` after the class
+    statement, as ``dataclass`` gives them. This thread cannot end that
+    sweep, so the class gets a descriptor of its own for each name that it
+    reads through a descriptor of one of its bases. Called when the registry
+    of a class is made and when an agent is created, with the registry in
+    the first case.
+    """
+    if (
+        cls.__hash__ is object.__hash__ and cls.__eq__ is object.__eq__
+    ) or not claimed_by_another_thread():
+        return
+    with _columns_lock:
+        if registry is None:
+            registry = _registry(cls)
+        defined = set(vars(cls))
+        for klass in cls.__mro__[1:]:
+            for name, value in list(vars(klass).items()):
+                if name not in defined:
+                    # The nearest class that defines the name decides.
+                    defined.add(name)
+                    if type(value) is _Column or type(value) is _SweepColumn:
+                        column = _Column(value.name, value.default)
+                        type.__setattr__(cls, name, column)
+                        registry[name] = column
 
 
 def class_values(cls: type, name: str) -> Iterator[Tuple[type, Any]]:
@@ -569,16 +621,20 @@ def _state(cls: type, name: str) -> Any:
     registry = _registry(cls)
     state = registry.get(name, _MISSING)
     if state is _MISSING:
-        found = next((value for _klass, value in class_values(cls, name)), _MISSING)
-        if type(found) is _Column or type(found) is _SweepColumn:
-            state = found
-        elif found is _MISSING or (name == "draw" and found is _AGENT_DRAW) or not (
-            isinstance(found, property) or hasattr(found, "__get__")
-        ):
-            state = _UNDEFINED
-        else:
-            state = None
-        registry[name] = state
+        with _columns_lock:
+            state = registry.get(name, _MISSING)
+            if state is not _MISSING:
+                return state
+            found = next((value for _klass, value in class_values(cls, name)), _MISSING)
+            if type(found) is _Column or type(found) is _SweepColumn:
+                state = found
+            elif found is _MISSING or (name == "draw" and found is _AGENT_DRAW) or not (
+                isinstance(found, property) or hasattr(found, "__get__")
+            ):
+                state = _UNDEFINED
+            else:
+                state = None
+            registry[name] = state
     return state
 
 
@@ -594,9 +650,14 @@ def ensure_column(cls: type, name: str) -> Optional[_Column]:
     state = _state(cls, name)
     if state is not _UNDEFINED:
         return state
-    column = _Column(name, cls.__dict__.get(name, _MISSING))
-    type.__setattr__(cls, name, column)
-    _registry(cls)[name] = column
+    with _columns_lock:
+        # Another thread may have made the descriptor meanwhile.
+        state = _state(cls, name)
+        if state is not _UNDEFINED:
+            return state
+        column = _Column(name, cls.__dict__.get(name, _MISSING))
+        type.__setattr__(cls, name, column)
+        _registry(cls)[name] = column
     return column
 
 
@@ -667,6 +728,8 @@ class Agent(BaseAgent):
     def __init__(self, model: Any, agent_id: int) -> None:
         global _id_assignments, _instance_changes
         cls = type(self)
+        if sweep_claim:
+            _stand_apart(cls)
         if (
             cls.__setattr__ is not _AGENT_SETATTR
             or getattr(cls, "model", None) is not None
@@ -681,7 +744,7 @@ class Agent(BaseAgent):
         # left to store belong to agents that existed then, not to this one,
         # so they stay pending.
         if _held_columns:
-            end_active_sweep()
+            end_active_sweep(model)
         attrs = instance_dict(self)
         attrs["model"] = model
         attrs["id"] = agent_id
@@ -767,7 +830,7 @@ class Agent(BaseAgent):
                 # queue; and another object under a held column's name, such
                 # as a copy of a swept agent, writes the queue that the sweep
                 # has not filled yet. Both go the exact way below.
-                end_active_sweep()
+                end_active_sweep(instance_dict(self).get("model"))
             # A sweep that holds columns starts with no values left to store.
             if binding_debts:
                 settle_bindings()
@@ -778,7 +841,7 @@ class Agent(BaseAgent):
         if type(column) is not _Column:
             if name in _AGENT_PROTECTED_ATTRS or name.startswith("_"):
                 if _held_columns and name in _SWEEP_ENDING_NAMES:
-                    end_active_sweep()
+                    end_active_sweep(value if name == "model" else attrs.get("model"))
                 # A new instance attribute can hide a method, and a callable
                 # value stops a batch; both make batched sweeps check the
                 # agents again.
@@ -851,7 +914,7 @@ class Agent(BaseAgent):
     def __delattr__(self, name: str) -> None:
         global _id_assignments, _instance_changes
         if _held_columns:
-            end_active_sweep()
+            end_active_sweep(instance_dict(self).get("model"))
         object.__delattr__(self, name)
         if name == "id":
             _id_assignments += 1

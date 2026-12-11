@@ -63,7 +63,7 @@ class Population:
         the columns it changes (all when None), so that the queued writes
         apply after the change, as when every agent write is queued.
         """
-        end_active_sweep()
+        end_active_sweep(self)
         records = self.__dict__.get("_sweep_rewrites")
         if records:
             queue_sweep_rewrites(records, None if columns is None else set(columns))

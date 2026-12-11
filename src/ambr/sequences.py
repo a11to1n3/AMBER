@@ -624,7 +624,7 @@ class _BaseView:
 
     def _call_agents(self, method_name, args, kwargs, *, optional):
         model = self.__dict__["model"]
-        end_active_sweep()
+        end_active_sweep(model)
         monitor = model._contract
         ordered = self
         if monitor.active:
@@ -1204,7 +1204,7 @@ class AgentList(_BaseView):
         """End a running sweep (ambr._sweep) whose agents this list holds."""
         sweep = _base._active_sweep
         if sweep is not None and sweep.root is self:
-            sweep.end()
+            sweep.end(self)
 
     def _track_agent(self, agent: Agent) -> None:
         if _base._active_sweep is not None:
