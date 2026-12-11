@@ -276,7 +276,10 @@ Speed
 -----
 
 Which framework is faster depends on how the rule is written. All times
-below are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4.
+below are from an Apple M2 Pro with Python 3.13, Mesa 3.5.4 and the
+development version of AMBER after 0.8.0: commit ``b6bbf5b`` for the same
+agent code, ``597db25`` for Schelling's model. On AMBER 0.8.0, rules in the
+Python loop are much slower, and the own-field rule below is one of them.
 
 **The same agent code.** ``benchmarks/run_mesa_style.py`` runs one agent
 class in both frameworks, activated in creation order, and checks that both
@@ -293,7 +296,7 @@ the protocol.
 
 **Schelling's segregation model.** ``benchmarks/run_schelling_examples.py``
 times a step of the Schelling example that ships with Mesa and of AMBER's two
-Schelling examples from :doc:`environments_schelling`. One of them moves all
+Schelling examples from :doc:`environments_schelling`. One of them moves the
 unhappy households with array operations, and the other calls a method per
 household. The grid is 80% occupied and a household wants half of its
 neighbours to be of its own group.

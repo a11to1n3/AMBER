@@ -588,6 +588,8 @@ def test_the_same_code_timings_are_the_benchmark_record():
     report, seconds = _mesa_style()
     assert report["environment"]["mesa"] == "3.5.4" and report["environment"]["cpu"] == "Apple M2 Pro"
     assert report["environment"]["python"].startswith("3.13") and report["protocol"]["steps"] == 50
+    commit = report["environment"]["revision"][:7]
+    assert f"commit ``{commit}`` for the same agent code" in FLAT
     sizes = [n for n in report["protocol"]["agents"] if n >= 10_000]
     ratios = [seconds[("decay", "mesa", n)] / seconds[("decay", "amber", n)] for n in sizes]
     assert f"{min(ratios):.1f}–{max(ratios):.1f} times faster" in FLAT
@@ -635,6 +637,7 @@ def test_the_schelling_table_is_the_benchmark_record():
     environment, protocol = report["environment"], report["protocol"]
     assert environment["mesa"] == "3.5.4" and environment["cpu"] == "Apple M2 Pro"
     assert environment["python"].startswith("3.13")
+    assert f"``{environment['revision'][:7]}`` for Schelling's model" in FLAT
     assert (protocol["density"], protocol["threshold"], protocol["steps"], protocol["runs"]) == (
         0.8, 0.5, 20, 5)
     assert "80% occupied" in FLAT and "half of its" in FLAT
