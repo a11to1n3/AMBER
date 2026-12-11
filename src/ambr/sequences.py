@@ -28,7 +28,7 @@ import polars as pl
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent, id_assignments
-from .base import end_active_sweep
+from .base import BaseAgent, end_active_sweep
 from . import _sweep
 from . import base as _base
 from .model import Model
@@ -194,6 +194,25 @@ def _commit_with_columns(
     )
 
 
+def _row_positions(model: Model, df: pl.DataFrame, ids: pl.Series) -> np.ndarray:
+    """The row of each of ``ids`` in the agent table ``df``.
+
+    KeyError names the first id that has no row.
+    """
+    try:
+        return resolve_positions(model, df, ids.to_numpy())
+    except KeyError:
+        rows = set(df["id"].to_list()) if "id" in df.columns else set()
+        for agent_id in ids.to_list():
+            if agent_id not in rows:
+                raise KeyError(
+                    f"agent id {agent_id!r} has no row in the agent table; "
+                    "model.add_agents(...), model.add_agent(agent) and "
+                    "AgentList(model, n, AgentClass) give agents their rows"
+                ) from None
+        raise
+
+
 def _ordinary_targets(model: Model, ids: pl.Series, df: pl.DataFrame):
     """Validate ordinary assignment targets before writing any columns."""
     full = _is_full_population(ids, df)
@@ -210,7 +229,7 @@ def _ordinary_targets(model: Model, ids: pl.Series, df: pl.DataFrame):
         raise ValueError(
             "Ordinary writes require unique target IDs. Use a scatter reduction for repeated targets."
         )
-    positions = resolve_positions(model, df, ids.to_numpy()) if len(ids) and not full else None
+    positions = _row_positions(model, df, ids) if len(ids) and not full else None
     return full, positions
 
 
@@ -306,7 +325,7 @@ class _BaseView:
         if resident:
             from .gpu import to_host
 
-            positions = resolve_positions(model, df, ids.to_numpy())
+            positions = _row_positions(model, df, ids)
             host = to_host(get_device_column(model, name)[positions])
             return pl.Series(name, host)
         ids_df = pl.DataFrame([ids.rename("id")])
@@ -953,7 +972,7 @@ class _BaseView:
                 model._set_frame(_ensure_columns(model.population.data, missing))
             return
 
-        positions = resolve_positions(model, df, ids.to_numpy())
+        positions = _row_positions(model, df, ids)
 
         if model_uses_device_columns(model) and all(
             col in device_column_names(model) for col in values
@@ -1032,6 +1051,8 @@ class _BaseView:
 
         # Reductions may commit repeatedly within a step.
         model._set_frame(df.with_columns(new_columns))
+        if model._listed_agents:
+            model._written_columns.update(values)
         for column in new_columns:
             if column.name in resident:
                 current = execution.device_columns[column.name]
@@ -1165,7 +1186,17 @@ class _Roster(list):
 
 
 class AgentList(_BaseView):
-    """Full view over a model's population. Lives at ``model.agents``."""
+    """Full view over a model's population. Lives at ``model.agents``.
+
+    ``AgentList(model, n, AgentClass)`` makes ``n`` new agents of the model:
+    it calls ``setup()`` on each and gives each a row in the agent table and
+    the next free id, as ``model.add_agents(n, agent_class=AgentClass)``
+    does, so the whole columns of the new list can be read and written at
+    once, and an agent reads the values written that way, also when the list
+    is not ``model.agents``. ``AgentClass`` can be a function of the model and
+    an id that makes an agent. ``AgentList(model, agents)`` lists agents that
+    exist already and adds no rows.
+    """
 
     def __init__(
         self,
@@ -1191,10 +1222,22 @@ class AgentList(_BaseView):
             if agent_type is None:
                 raise ValueError("agent_type is required when creating new agents")
             resolved_type = agent_type
-            for i in range(agents_or_n):
-                a = agent_type(model, i)
-                a.setup()
-                self._track_agent(a)
+            is_class = isinstance(agent_type, type)
+            if (
+                isinstance(model, Model) and agents_or_n > 0
+                and (not is_class or issubclass(agent_type, BaseAgent))
+            ):
+                # New agents of the model: each gets its row in the agent
+                # table and the next free id, as add_agents gives them.
+                object.__setattr__(self, "agent_type", agent_type)
+                model._add_agents(agents_or_n, agent_type, {}, self)
+                if not is_class:
+                    resolved_type = type(self._agent_objects[0])
+            else:
+                for i in range(agents_or_n):
+                    a = agent_type(model, i)
+                    a.setup()
+                    self._track_agent(a)
 
         object.__setattr__(self, "agent_type", resolved_type)
 

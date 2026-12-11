@@ -185,6 +185,14 @@ class Population:
 
     def batch_add_agents(self, count: int, step: int = 0, **attributes):
         """Adds multiple agents efficiently."""
+        self._append_agents(count, step, attributes)
+
+    def _append_agents(self, count: int, step: int, attributes: Dict[str, Any]) -> None:
+        """Append ``count`` new rows.
+
+        ``attributes`` holds the columns by name in a dict, so that one can be
+        named ``count`` or ``step``.
+        """
         start_id = self._data['id'].max() + 1 if not self._data.is_empty() else 0
         ids = range(start_id, start_id + count)
 

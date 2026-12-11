@@ -546,6 +546,12 @@ class Model(BaseModel):
         # Monotonic counter bumped whenever the id column changes. Views use
         # it to invalidate cached id→row-position lookups.
         self._id_version: int = 0
+        # The agents that ``AgentList(model, n, AgentClass)`` made, by id, and
+        # the columns that a write of a whole column has changed since. Such
+        # an agent reads these columns from the agent table also when its
+        # list is not ``model.agents`` (see ambr.agent._read).
+        self._listed_agents: Dict[Any, Any] = {}
+        self._written_columns: set = set()
 
         # Snapshot-view contract monitor (see contract.py). Mode 'off' adds
         # zero per-write overhead.
@@ -852,8 +858,11 @@ class Model(BaseModel):
         """
         self.population.replace_frame(df)
         refresh_tracked_device_columns(self, written_columns)
-        if written_columns is not None and self._contract.active:
-            self._contract.record_commit(written_columns, target_ids)
+        if written_columns is not None:
+            if self._listed_agents:
+                self._written_columns.update(written_columns)
+            if self._contract.active:
+                self._contract.record_commit(written_columns, target_ids)
 
     _queue_write = queue_agent_write
 
@@ -1954,6 +1963,7 @@ class Model(BaseModel):
         "_ids_arange_cache",
         "_keyed_seed",
         "_last_progress_time",
+        "_listed_agents",
         "_memories",
         "_model_data",
         "_pending_writes",
@@ -1967,6 +1977,7 @@ class Model(BaseModel):
         "_show_progress",
         "_start_time",
         "_step_observers",
+        "_written_columns",
     })
 
     def _is_replay_model_attr(self, name: str) -> bool:
@@ -4260,6 +4271,19 @@ class Model(BaseModel):
         When a ``setup()`` or the new rows raise, the model keeps the agents
         it had: the agents created by the call leave the agent list, with the
         writes their ``setup()`` queued, and the error propagates.
+
+        An attribute that only some of the new agents set in ``setup()`` is
+        null for the others.
+        """
+        return self._add_agents(n, agent_class, columns, None)
+
+    def _add_agents(self, n: int, agent_class: Optional[Type], columns: Dict[str, Any], into: Any):
+        """:meth:`add_agents`, with the new agents joining the agent list ``into``.
+
+        ``into`` is None for ``self.agents``. ``AgentList(model, n, agent_class)``
+        passes itself, so its agents get their rows as those of
+        :meth:`add_agents` do. ``agent_class`` can be any callable that makes
+        an agent from the model and an id, such as ``functools.partial``.
         """
         from .sequences import AgentList
 
@@ -4300,27 +4324,47 @@ class Model(BaseModel):
             extras: Dict[str, list] = {}
             first_names: Optional[set] = None
             first_columns: List[Tuple[str, list]] = []
-            listed = self.agents if isinstance(self.agents, AgentList) else None
+            # The columns of attributes that the first agent lacks.
+            later_columns: List[list] = []
+            if into is not None:
+                listed = into
+            else:
+                listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
+            made: List[Any] = []
             try:
                 with _collector_paused():
                     for i in range(n):
                         agent = agent_class(self, start_id + i)
+                        made.append(agent)
                         agent.setup()
                         state = instance_dict(agent) if plain_vars and type(agent) is agent_class else vars(agent)
                         if state.keys() == first_names:
                             for k, vals in first_columns:
                                 vals.append(state[k])
+                            for vals in later_columns:
+                                vals.append(None)
                         else:
                             # Forward non-internal Python attrs set in setup()
                             for k, v in state.items():
                                 if k in _AGENT_INTERNAL_NAMES or k.startswith("_"):
                                     continue
-                                extras.setdefault(k, []).append(v)
+                                vals = extras.get(k)
+                                if vals is None:
+                                    # No earlier agent has the attribute.
+                                    vals = extras[k] = [None] * i
+                                    if first_names is not None:
+                                        later_columns.append(vals)
+                                vals.append(v)
                             if first_names is None:
                                 first_names = set(state)
                                 first_columns = list(extras.items())
-                        agents = self.agents
+                            else:
+                                # An attribute this agent lacks is null for it.
+                                for vals in extras.values():
+                                    if len(vals) <= i:
+                                        vals.append(None)
+                        agents = self.agents if into is None else into
                         if isinstance(agents, AgentList):
                             agents.append(agent)
                             if agents.agent_type is None:
@@ -4329,7 +4373,7 @@ class Model(BaseModel):
                 for k, vals in extras.items():
                     if k not in agent_columns:
                         agent_columns[k] = vals
-                self.population.batch_add_agents(n, step=self.t, **agent_columns)
+                self.population._append_agents(n, self.t, agent_columns)
             except BaseException:
                 # A setup() or the new rows raised: the agent table has none
                 # of the new agents, so the agent list keeps none either.
@@ -4346,11 +4390,15 @@ class Model(BaseModel):
             self._bump_id_version()
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
-            ensure_columns(agent_class, self.population.data.columns)
+            for cls in (agent_class,) if isinstance(agent_class, type) else set(map(type, made)):
+                if issubclass(cls, BaseAgent):
+                    ensure_columns(cls, self.population.data.columns)
+            if into is not None:
+                self._listed_agents.update(zip(range(start_id, start_id + n), made))
             refresh_tracked_device_columns(self)
             return self.agents
 
-        self.population.batch_add_agents(n, step=self.t, **columns)
+        self.population._append_agents(n, self.t, columns)
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)

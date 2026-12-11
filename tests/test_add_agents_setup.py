@@ -278,12 +278,23 @@ class Late(am.Agent):
         made.append(self)
 
 
-@pytest.mark.parametrize("cls", [Partial, Late])
-def test_an_attribute_that_only_some_agents_had_after_their_setup_is_a_length_error(cls):
+def test_an_attribute_that_only_some_agents_set_is_null_for_the_others():
+    model = make_model()
+    model.add_agents(N, agent_class=Partial)
+    assert frame(model).columns == ["id", "step", "x", "y"]
+    assert frame(model)["x"].to_list() == [1.0] * N
+    assert frame(model)["y"].to_list() == [2.0 if i % 2 else None for i in range(N)]
+    assert [agent.y for agent in model.agents] == [2.0 if i % 2 else None for i in range(N)]
+
+
+def test_an_attribute_that_a_later_setup_gives_an_agent_is_queued_for_it():
     model = make_model()
     model.made = []
-    with pytest.raises(ValueError, match="y length mismatch"):
-        model.add_agents(N, agent_class=cls)
+    model.add_agents(N, agent_class=Late)
+    # Agent 0 had no ``y`` after its own setup(); the later write is queued.
+    assert frame(model)["y"].to_list() == [None] + [2.0] * (N - 1)
+    assert model._pending_writes["y"][0] == 2.0
+    assert model.agents_df["y"].to_list() == [2.0] * N
 
 
 class Neighbor(am.Agent):
