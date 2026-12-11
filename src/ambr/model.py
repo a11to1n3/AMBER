@@ -186,6 +186,10 @@ class _ColumnWrites(dict):
         """None; or a column for the flush to write first, and the entries to apply to it one by one."""
         return None
 
+    def kept(self) -> Optional[Tuple[Dict[Any, Any], Dict[Any, Any]]]:
+        """None; or the writes that a flush that raises keeps, and those it may drop."""
+        return None
+
     def __setitem__(self, key: Any, value: Any) -> None:
         self.changed = True
         super().__setitem__(key, value)
@@ -246,6 +250,20 @@ class _DeferredColumnWrites(_ColumnWrites):
 
     def __bool__(self) -> bool:
         return _DeferredColumnWrites.__len__(self) > 0
+
+
+def _halves(pending: Dict[str, Dict[Any, Any]]) -> List[Dict[str, Dict[Any, Any]]]:
+    """Pending writes (column -> {agent id: value}) in two halves; [] for a single write."""
+    names = list(pending)
+    if len(names) > 1:
+        middle = len(names) // 2
+        return [{name: pending[name] for name in half} for half in (names[:middle], names[middle:])]
+    name = names[0]
+    entries = list(pending[name].items())
+    if len(entries) < 2:
+        return []
+    middle = len(entries) // 2
+    return [{name: dict(entries[:middle])}, {name: dict(entries[middle:])}]
 
 
 def _filled(name: str) -> Any:
@@ -907,9 +925,10 @@ class Model(BaseModel):
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
         end_active_sweep()
+        population = self.__dict__.get("population")
         # The writes sweeps kept out of the queue for these columns (see
         # ambr.base): after this flush, they no longer matter.
-        records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
+        records = getattr(population, "_sweep_rewrites", None)
         rewrites = take_sweep_rewrites(records, columns) if records else None
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.exposed_frame is not None:
@@ -918,6 +937,15 @@ class Model(BaseModel):
         selected = pending if columns is None else {
             name: pending[name] for name in columns if name in pending
         }
+        # How many of these writes, by column, the last call of a grid's
+        # helper left waiting (see Population._waiting_writes).
+        waited: Dict[str, int] = {}
+        waiting = getattr(population, "_waiting_writes", None)
+        if waiting is not None:
+            if waiting[0] is pending:
+                waited = {name: waiting[1].pop(name) for name in list(waiting[1]) if name in selected}
+            if columns is None:
+                population._waiting_writes = None
         if not selected:
             return
         if execution is not None and execution.tracked_agents:
@@ -930,12 +958,58 @@ class Model(BaseModel):
         else:
             for name in selected:
                 del pending[name]
-        for name in self._apply_pending_writes(selected, rewrites):
+        try:
+            written_whole = self._apply_pending_writes(selected, rewrites)
+        except BaseException:
+            self._apply_kept_writes(selected, waited, rewrites)
+            raise
+        for name in written_whole:
             selected[name].applied()
         if selected.keys() & memories(self).keys():
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
+
+    def _apply_kept_writes(self, pending, waited, rewrites=None) -> None:
+        """After a flush that raised, apply those of its writes that must stay.
+
+        A flush that raises drops its writes (``pending``). When a grid's
+        helpers read the agent table at each call, the call first applies
+        every pending write, so a later flush that raises drops neither a
+        placement nor a write made before the call. Those stay here too:
+        the placements, and of each column the first ``waited[column]``
+        writes, which the last call left waiting. Of these, only a write
+        that the table cannot take is dropped. The writes made after that
+        call are dropped, unless the write that raised is an earlier one.
+        """
+        kept: Dict[str, Dict[Any, Any]] = {}
+        later: Dict[str, Dict[Any, Any]] = {}
+        for name, writes in pending.items():
+            parts = writes.kept() if isinstance(writes, _ColumnWrites) else None
+            if parts is None:
+                count = waited.get(name, 0)
+                entries = list(writes.items()) if count else []
+                parts = dict(entries[:count]), dict(entries[count:]) if count else writes
+            for part, group in zip(parts, (kept, later)):
+                if part:
+                    group[name] = part
+        errors = (Exception, pl.exceptions.PanicException)
+        groups = deque([kept] if kept else ())
+        refused = 0
+        # Halve the writes until the refused ones are alone. The limit bounds
+        # the time when the table takes none of many.
+        while groups and refused < 100:
+            group = groups.popleft()
+            try:
+                self._apply_pending_writes(group, rewrites)
+            except errors:
+                refused += 1
+                groups.extend(_halves(group))
+        if refused and later:
+            try:
+                self._apply_pending_writes(later, rewrites)
+            except errors:
+                pass
 
     def _apply_pending_writes(self, pending, rewrites=None) -> Iterable[str]:
         """Write ``pending`` (column -> {agent id: value}) into the agent table.

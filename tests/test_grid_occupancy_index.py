@@ -783,6 +783,155 @@ def test_a_helper_call_leaves_the_pending_writes_of_other_columns_pending():
     twin.check(table=True)
 
 
+BIG = 2 ** 60 + 1
+
+
+def write(agent_id, column, value):
+    return lambda side: setattr(side.model.agents.by_id(agent_id), column, value)
+
+
+def look(side):
+    return side.grid().get_agent_at_pos((0, 0))
+
+
+def read(side):
+    return side.model.agents_df.height
+
+
+def loaded_twin():
+    """A placed twin whose ``load`` column takes no fraction: no type holds both values exactly."""
+    twin = placed_twin()
+    twin.same(lambda side: side.model.agents.set(
+        load=[BIG] * 6, score=[0] * 6, flag=[True] * 6))
+    twin.same(look)
+    return twin
+
+
+# Calls that end with a read of the table, which raises: the last write is refused.
+REFUSED = {
+    "after placements": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)),
+        lambda side: side.grid().move_agent(2, Position((0, 4), "grid")),
+        lambda side: side.grid().remove_agent_from_pos((5, 5)),
+        write(1, "load", 2.5), read],
+    "after writes that a placement left waiting": [
+        write(2, "score", 5), write(3, "kind", "mover"),
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)),
+        write(1, "load", 2.5), read],
+    "after writes that a lookup left waiting": [
+        write(2, "score", 5), look, write(3, "score", 2.5), look, write(1, "load", 2.5), read],
+    "after writes since the last helper call": [
+        write(2, "score", 5), look, write(3, "score", 6), write(3, "kind", "mover"),
+        write(1, "load", 2.5), read],
+    "with a position that the agent wrote": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
+        write(4, "grid_position", (0, 5)), write(1, "load", 2.5), read],
+    "after a write to another agent of the column": [
+        write(2, "load", 7), look, write(1, "load", 2.5), read],
+    "of another kind": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(1, "flag", {"a": 1}), read],
+    "after a read of one column": [
+        write(2, "score", 5), write(2, "kind", "mover"), look,
+        lambda side: side.model.agents.score.to_list(),
+        write(3, "score", 6), write(1, "load", 2.5), read],
+    "at the next helper call": [
+        lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(2, "score", 5), look,
+        write(4, "grid_position", (0, 5)), write(1, "load", 2.5), look],
+}
+
+
+@pytest.mark.parametrize("name", sorted(REFUSED))
+def test_a_refused_write_leaves_what_a_grid_that_scans_leaves(name):
+    twin = loaded_twin()
+    *calls, last = REFUSED[name]
+    for call in calls:
+        twin.same(call)
+    assert twin.same(last)[0] != "returned"
+    twin.check(table=True)
+    twin.same(lambda side: side.grid().add_agent_from_id(3, (1, 5)))
+    twin.check(table=True)
+
+
+def test_a_refused_write_is_the_only_one_lost_among_those_a_helper_call_left_waiting():
+    twin = loaded_twin()
+    model, grid = twin.fast.model, twin.fast.grid()
+    for agent_id in range(6):
+        agent = model.agents.by_id(agent_id)
+        agent.load = 2.5 if agent_id == 3 else agent_id
+        agent.score = 10 + agent_id
+        grid.move_agent(agent_id, Position((0, agent_id), "grid"))
+    model.agents.by_id(5).kind = "mover"
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    frame = model.agents_df
+    assert frame["load"].to_list() == [0, 1, 2, BIG, 4, 5]
+    assert frame["score"].to_list() == [10, 11, 12, 13, 14, 15]
+    assert frame["grid_position"].to_list() == [(0, n) for n in range(6)]
+    # Written after the last helper call; the error is an earlier write's.
+    assert frame["kind"].to_list() == ["walker"] * 5 + ["mover"]
+
+
+@pytest.mark.parametrize("agents", [10, 80])  # 80: the loop is a sweep that holds the columns
+def test_a_refused_write_leaves_the_placements_and_the_waiting_writes_of_a_loop_of_agents(agents):
+    class Porter(am.Agent):
+        def step(self):
+            self.score = self.score + 1
+            self.model.grid.add_agent_from_id(self.id, (self.id % 20, 10 + self.id // 20))
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Porter, score=0, load=BIG)
+    model.agents.step()
+    model.agents.by_id(4).load = 2.5
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert model.agents_df["score"].to_list() == [1] * agents
+    assert model.agents_df["grid_position"].to_list() == [
+        (n % 20, 10 + n // 20) for n in range(agents)]
+    assert model.grid.get_agent_at_pos((4, 10)) == 4
+
+
+def test_a_table_that_refuses_many_writes_is_tried_a_limited_number_of_times(monkeypatch):
+    model = GridModel({"show_progress": False, "seed": 1})
+    grid = GridEnvironment(model, size=40)
+    model.add_agents(500, agent_class=Walker, load=BIG)
+    grid.add_agent_from_id(0, (0, 0))
+    assert grid.get_agent_at_pos((0, 0)) == 0
+    for agent in model.agents:
+        agent.load = 2.5
+    grid.add_agent_from_id(1, (0, 1))
+    applied = count_calls(monkeypatch, am.Model, "_apply_pending_writes")
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert len(applied) <= 110
+    assert model.agents_df["grid_position"].to_list()[:3] == [(0, 0), (0, 1), None]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_random_calls_with_refused_writes_match_table_scans(seed):
+    rng = random.Random(6000 + seed)
+    twin = Twin(seed=seed, agents=8)
+    twin.same(lambda side: side.model.agents.set(load=[BIG] * 8, score=[0] * 8))
+    for _ in range(120):
+        roll = rng.random()
+        agent_id = rng.randrange(8)
+        if roll < 0.5:
+            note, call = helper_call(rng, twin, 0)
+        elif roll < 0.8:
+            column = rng.choice(["score", "kind"])
+            if agent_id in twin.fast.model._pending_writes.get(column, {}):
+                continue  # of two waiting writes of a value, the index's grid has the last
+            value = rng.randrange(9) if column == "score" else rng.choice("abc")
+            note, call = f"{agent_id}.{column} = {value}", write(agent_id, column, value)
+        elif roll < 0.9:
+            twin.same(write(agent_id, "load", 2.5), f"{agent_id}.load = 2.5")
+            note, call = "a read that raises", read
+        else:
+            note, call = "a read", read
+        twin.same(call, note)
+    twin.check(table=True)
+
+
 def test_a_model_that_drops_its_pending_writes_drops_the_queued_placements():
     twin = placed_twin()
     def drop(side):

@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from types import MethodType
 from itertools import compress, product
 import operator
+import sys
 import weakref
 import polars as pl
 import numpy as np
@@ -14,6 +15,7 @@ import networkx as nx
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
+from . import base
 from ._deprecation import warn_deprecated
 from .agent import queue_agent_write
 from .base import end_active_sweep
@@ -155,6 +157,12 @@ class _GridWrites(_ColumnWrites):
         if moved is None:
             return None
         return pl.Series(_GRID_POSITION, moved[1], dtype=pl.Object), self.others
+
+    def kept(self) -> Tuple[Dict[Any, Any], Dict[Any, Any]]:
+        """The helpers' moves, which a flush that raises keeps, and the entries of other code."""
+        if self.others is None:
+            return self, {}
+        return _GridWrites(self.moves), self.others
 
     def applied(self) -> None:
         self.flushed = True
@@ -960,6 +968,15 @@ class GridEnvironment(Environment):
             # ...``). The table takes them now, as with a call that reads
             # the table, and the index is built from it.
             return self._index(model, state, population, dimensions)
+        sweep = base._active_sweep
+        if sweep is not None or len(pending) > (own is not None):
+            # Agent writes of other columns wait on: should the table refuse
+            # one at the next flush, those made before this call stay.
+            waiting = {name: len(writes) for name, writes in pending.items()}
+            if sweep is not None:
+                # Its writes join the queue when it ends.
+                waiting.update((held[0], sys.maxsize) for held in sweep.held)
+            population._waiting_writes = (pending, waiting)
         return occupancy
 
     @staticmethod
