@@ -170,15 +170,15 @@ In the right column, ``self`` is the model unless the entry names an agent.
      - ``am.Experiment(MoneyModel, am.Sample(parameters, n=4)).run()``; see
        :ref:`from-mesa-differences`
    * - ``mesa.discrete_space.OrthogonalMooreGrid``
-     - ``am.GridEnvironment``, or integer columns ``x`` and ``y`` as in
-       :doc:`environments_schelling`
+     - ``am.GridEnvironment``, with one agent per cell, or integer columns
+       ``x`` and ``y`` as in :doc:`environments_schelling`
    * - ``mesa.discrete_space.Network``
      - ``am.NetworkEnvironment``
    * - ``mesa.experimental.continuous_space.ContinuousSpace``
      - ``am.SpaceEnvironment``
    * - ``mesa.visualization.SolaraViz``
      - ``am.plot_timeseries(results)`` and ``am.plot_grid(results.agents)``,
-       which draw matplotlib figures
+       which draw matplotlib figures, the second from columns ``x`` and ``y``
 
 .. _from-mesa-differences:
 
@@ -211,6 +211,11 @@ removed.
 ``self.activate_agents(mode="random")`` draws the order from ``self.rng``, and
 Mesa's ``shuffle_do`` from ``self.random``. A model that shuffles its agents
 therefore does not repeat a Mesa run number for number.
+
+**An agent added during a step acts in it.** ``self.agents.step()`` also
+calls the agents that are added while it runs; Mesa's ``do`` does not.
+``self.activate_agents()`` calls the agents that exist when it starts, in
+the same order, so the new ones wait for the next step.
 
 **Results are Polars DataFrames.** ``results.model.to_pandas()`` converts one
 to pandas after ``pip install 'ambr[pandas]'``.

@@ -473,6 +473,71 @@ def test_random_order_draws_from_the_numpy_generator():
     assert model.agents.calls.to_list() == [2] * 20
 
 
+class _Parent(am.Agent):
+    def step(self):
+        self.model.called.append((self.model.t, self.id))
+        if self.model.t == 0 and self.id == 0:
+            self.model.add_agents(1, agent_class=_Parent)
+
+
+@pytest.mark.parametrize("call, first_step", [
+    ("self.agents.step()", [0, 1, 2]), ("self.activate_agents()", [0, 1]),
+])
+def test_agents_added_during_a_step(call, first_step):
+    class Family(am.Model):
+        def setup(self):
+            self.called = []
+            self.add_agents(2, agent_class=_Parent)
+
+        def step(self):
+            eval(call)
+
+    assert f"``{call}``" in PAGE
+    model = Family({"steps": 2, "seed": 0})
+    model.run()
+    assert [agent for t, agent in model.called if t == 0] == first_step
+    assert [agent for t, agent in model.called if t == 1] == [0, 1, 2]
+
+
+def test_mesa_calls_an_agent_added_during_a_step_at_the_next_one():
+    mesa = _mesa()
+    called = []
+
+    class Parent(mesa.Agent):
+        def step(self):
+            called.append((self.model.time, self.unique_id))
+            if self.model.time == 1 and self.unique_id == 1:
+                Parent(self.model)
+
+    class Family(mesa.Model):
+        def __init__(self, rng=None):
+            super().__init__(rng=rng)
+            Parent.create_agents(self, 2)
+
+        def step(self):
+            self.agents.do("step")
+
+    Family(rng=1).run_for(2)
+    assert called == [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3)]
+
+
+def test_a_grid_holds_one_agent_per_cell_and_plot_grid_needs_x_and_y():
+    class Town(am.Model):
+        def setup(self):
+            self.add_agents(2)
+            self.env = am.GridEnvironment(self, size=3)
+            self.env.add_agent(0, (1, 1))
+
+    model = Town({"steps": 1, "seed": 0})
+    results = model.run()
+    with pytest.raises(ValueError, match="already occupied"):
+        model.env.add_agent(1, (1, 1))
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    with pytest.raises(KeyError, match="requires column 'x'"):
+        am.plot_grid(results.agents)
+
+
 def test_results_convert_to_pandas():
     pandas = pytest.importorskip("pandas")
     pytest.importorskip("pyarrow")
