@@ -335,6 +335,10 @@ These scripts print their results and have no picture here.
    ``ArrayKernelModel``. See :doc:`../going_faster`.
 
    - Script: ``examples/gpu_quickstart.py``
+   - Notebook: `examples/gpu_quickstart.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`_,
+     where it asks for a T4 GPU). It runs a wealth model on the CPU and on
+     the GPU, compares the two results and times both.
    - Host verification: ``python scripts/run_gpu_claims.py --quick``
 
 **Ensemble / SMAC smoke**

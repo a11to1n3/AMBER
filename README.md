@@ -48,6 +48,8 @@ Every agent starts with 10 coins. At each step, every agent that has a coin
 gives one to a random agent. You can run it in the browser, without
 installing anything:
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb)
+A second notebook runs the model on one of Colab's GPUs:
+[![Open the GPU notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb)
 
 ```python
 import ambr as am
