@@ -259,10 +259,15 @@ class Player {
       this.msg.textContent = `Could not decode the recording: ${err.message}`;
       throw err;
     }
-    this.msg.remove();
     this.colorBytes = this.colorTable(data.color);
     this.cellBytes = data.cells ? this.colorTable(data.cells.color) : null;
-    this.buildScene();
+    try {
+      this.buildScene();
+    } catch (err) {
+      this.msg.textContent = `The player needs a browser with WebGL 2 and could not start. (${err.message})`;
+      throw err;
+    }
+    this.msg.remove();
     this.show(0);
     new ResizeObserver(() => this.resize()).observe(this.stage);
     this.resize();
@@ -389,6 +394,10 @@ class Player {
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
     this.scene.add(this.points);
+    // Hovering looks for agents inside this sphere, which three.js would otherwise fit to the
+    // agents of the first frame it draws. Every frame's agents are inside the bounds.
+    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...this.center),
+      Math.hypot(...this.extent) / 2 + data.offset * 2);
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = null;
@@ -465,7 +474,7 @@ class Player {
   show(index) {
     const { data } = this;
     const count = data.frames.length;
-    if (!count) return;
+    if (!count || !this.points) return;
     this.frame = Math.min(Math.max(index, 0), count - 1);
     const f = data.frames[this.frame];
     const n = f.n;

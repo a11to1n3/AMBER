@@ -627,6 +627,31 @@ def test_the_player_draws_what_was_recorded():
         assert colors[:3].tolist() == [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
 
 
+def test_hovering_names_agents_outside_the_area_of_the_first_frame():
+    class Spreading(am.Model):
+        def setup(self):
+            self.add_agents(3, x=[0.1, 0.2, 0.3], y=[0.1, 0.2, 0.1], kind=["a", "b", "c"])
+
+        def step(self):
+            self.agents.set(x=[-80.5, 0.2, 90.5], y=[70.5, 0.2, -60.5])
+
+    rec = view(Spreading({"seed": 1}), steps=1, color="kind")
+    played = play(rec, ["hover", 0.1, 0.1], ["show", 1], ["hover", -80.5, 70.5],
+                  ["hover", 90.5, -60.5], ["hover", 50.0, 50.0])
+    assert played["errors"] == []
+    tips = [s["tip"] for s in played["states"]]
+    assert tips[3] == "agent 0 · kind: a" and tips[4] == "agent 2 · kind: c"
+    assert tips[5] is None
+
+
+def test_the_page_says_when_the_player_cannot_draw():
+    rec = view(Walkers({"seed": 1}), steps=1)
+    played = play(rec, webgl=False)
+    assert "needs a browser with WebGL 2" in played["text"] and "Loading" not in played["text"]
+    played = play(rec)
+    assert "WebGL" not in played["text"] and "Loading" not in played["text"]
+
+
 @pytest.mark.parametrize("text", ["<!--<script>", "<!--", "</SCRIPT >"])
 def test_text_from_the_model_cannot_change_the_page(text):
     class Named(am.Model):
