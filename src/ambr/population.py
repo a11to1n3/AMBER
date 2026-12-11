@@ -201,13 +201,16 @@ class Population:
         """Adds multiple agents efficiently."""
         self._append_agents(count, step, attributes)
 
-    def _append_agents(self, count: int, step: int, attributes: Dict[str, Any]) -> None:
-        """Append ``count`` new rows.
+    def _append_agents(
+        self, count: int, step: int, attributes: Dict[str, Any], start_id: Optional[int] = None
+    ) -> None:
+        """Append ``count`` new rows, with ids from ``start_id`` or the next free id on.
 
         ``attributes`` holds the columns by name in a dict, so that one can be
         named ``count`` or ``step``.
         """
-        start_id = self._next_id()
+        if start_id is None:
+            start_id = self._next_id()
         ids = range(start_id, start_id + count)
 
         new_data = {

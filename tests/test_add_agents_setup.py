@@ -328,6 +328,89 @@ def test_each_setup_sees_the_agents_made_before_it():
     assert frame(model)["before"].to_list() == list(range(N))
 
 
+# --- a setup() that reads the table or makes agents ---
+
+
+def _create(model, how, n, cls):
+    if how == "list":
+        return list(am.AgentList(model, n, cls))
+    return list(model.add_agents(n, agent_class=cls))
+
+
+class Reader(am.Agent):
+    def setup(self):
+        self.w = 10 + self.id
+        assert self.model.agents_df is not None
+        if getattr(self.model, "fails", False) and self.id == 2:
+            raise RuntimeError("no setup for agent 2")
+
+
+@pytest.mark.parametrize("how", ["list", "add_agents"])
+def test_a_setup_that_reads_the_table_leaves_one_row_per_agent(how):
+    model = make_model()
+    agents = _create(model, how, 3, Reader)
+    more = _create(model, how, 2, Reader)
+    assert [agent.id for agent in agents + more] == [0, 1, 2, 3, 4]
+    assert model.agents_df["id"].to_list() == [0, 1, 2, 3, 4]
+    assert model.agents_df["step"].to_list() == [0] * 5
+    assert model.agents_df["w"].to_list() == [10, 11, 12, 13, 14]
+    agents[0].w = 99
+    assert model.agents_df["w"].to_list() == [99, 11, 12, 13, 14]
+
+
+@pytest.mark.parametrize("how", ["list", "add_agents"])
+def test_a_setup_that_reads_the_table_and_raises_leaves_no_row(how):
+    model = make_model()
+    model.fails = True
+    with pytest.raises(RuntimeError, match="no setup for agent 2"):
+        _create(model, how, 3, Reader)
+    assert model.agents_df.height == 0
+    assert len(model.agents) == 0
+    model.fails = False
+    agents = _create(model, how, 2, Reader)
+    assert [agent.id for agent in agents] == [0, 1]
+    assert model.agents_df["id"].to_list() == [0, 1]
+
+
+class Member(am.Agent):
+    def setup(self):
+        self.age = self.id
+
+
+@pytest.mark.parametrize("how", ["list", "add_agents"])
+@pytest.mark.parametrize("earlier", [0, 2])
+def test_agents_that_a_setup_makes_have_ids_of_their_own(how, earlier):
+    class House(am.Agent):
+        def setup(self):
+            self.rooms = 2
+            self._members = _create(self.model, how, 3, Member)
+
+    model = make_model()
+    if earlier:
+        _create(model, how, earlier, Member)
+    houses = _create(model, how, 2, House)
+    members = [member for house in houses for member in house._members]
+    assert [house.id for house in houses] == [earlier, earlier + 1]
+    assert [member.id for member in members] == list(range(earlier + 2, earlier + 8))
+    assert sorted(model.agents_df["id"].to_list()) == list(range(earlier + 8))
+    rows = {row["id"]: row for row in model.agents_df.iter_rows(named=True)}
+    assert [rows[house.id]["rooms"] for house in houses] == [2, 2]
+    assert [rows[member.id]["age"] for member in members] == [member.id for member in members]
+    members[0].age = 50
+    houses[0].rooms = 3
+    rows = {row["id"]: row for row in model.agents_df.iter_rows(named=True)}
+    assert rows[members[0].id]["age"] == 50 and rows[houses[0].id]["rooms"] == 3
+    assert [agent.id for agent in _create(model, how, 1, Member)] == [earlier + 8]
+
+
+def test_ids_after_a_new_table_follow_the_table():
+    model = make_model()
+    model.add_agents(5, agent_class=Member)
+    model.agents = am.AgentList(model)
+    model.agents_df = pl.DataFrame({"id": [0, 1], "age": [3, 4]})
+    assert model.add_agents(1, agent_class=Member).ids.to_list() == [2]
+
+
 def test_explicit_initial_values_win_over_setup_values():
     model = make_model()
     model.add_agents(N, agent_class=Rich, wealth=pl.Series([7.0] * N))

@@ -498,6 +498,20 @@ class _AgentsBefore:
             if (kept := {aid: writes[aid] for aid in ids if aid in writes})
         }
 
+    def drop_rows(self) -> None:
+        """Drop the rows that reading an empty agent table in a ``setup()`` gave new agents.
+
+        The table then takes the writes that are queued, in rows of their
+        agents' ids. ``add_agents`` gives the same agents their rows.
+        """
+        population = self.model.population
+        frame = population.data
+        if not frame.is_empty():
+            early = frame["id"].is_in(list(self.ids))
+            if early.any():
+                population.replace_frame(frame.filter(~early))
+                self.model._bump_id_version()
+
     def restore(self) -> None:
         agents = self.agents
         if agents is not None:
@@ -4606,6 +4620,10 @@ class Model(BaseModel):
                 listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
             made: List[Any] = []
+            # Agents that a setup() makes take the ids after those of this call.
+            population = self.population
+            no_rows = population.data.is_empty()
+            floor, population._id_floor = population._id_floor, start_id + n
             try:
                 with _collector_paused():
                     for i in range(n):
@@ -4647,12 +4665,19 @@ class Model(BaseModel):
                 for k, vals in extras.items():
                     if k not in agent_columns:
                         agent_columns[k] = vals
-                self.population._append_agents(n, self.t, agent_columns)
+                if no_rows:
+                    before.drop_rows()
+                population._append_agents(n, self.t, agent_columns, start_id)
             except BaseException:
                 # A setup() or the new rows raised: the agent table has none
                 # of the new agents, so the agent list keeps none either.
                 before.restore()
+                if no_rows:
+                    before.drop_rows()
                 raise
+            finally:
+                if population._id_floor == start_id + n:
+                    population._id_floor = floor
             # Explicit initial values take precedence over agent setup defaults.
             for column in columns:
                 pending = self._pending_writes.get(column)
