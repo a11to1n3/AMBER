@@ -84,10 +84,10 @@ along both axes after every four steps:
 as dead. The glider above then runs into the edge and ends as a block of
 four cells.
 
-**Change the density.** On the default grid, 280 to 390 cells are alive
-after 100 steps when 30% are alive at the start. With ``"density": 0.9`` no
-cell is alive after 100 steps, and with ``"density": 0.05`` at most 25 are
-(seeds 0 to 4 each).
+**Change the density.** On the default grid, 205 to 539 cells are alive
+after 100 steps when 30% are alive at the start (seeds 0 to 99). With
+``"density": 0.9`` no cell is alive after 98 of the 100 runs, and with
+``"density": 0.05`` at most 136 are alive.
 
 **Change the rule.** In the variant called HighLife a dead cell with six live
 neighbours becomes alive as well. Replace the last line of

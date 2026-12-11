@@ -113,7 +113,7 @@ def test_a_page_gives_the_caption_of_its_picture(name):
 
 # -- Game of Life -------------------------------------------------------------
 
-@pytest.mark.unit
+@pytest.mark.slow
 def test_the_life_page_states_what_its_runs_give():
     life = _example("game_of_life")
     words = _words("game_of_life")
@@ -122,16 +122,18 @@ def test_the_life_page_states_what_its_runs_give():
         return [
             int(life.LifeModel({**QUIET, "density": density, "seed": seed})
                 .run().model["alive"][-1])
-            for seed in range(5)
+            for seed in range(100)
         ]
 
-    usual = alive_after_100_steps(0.3)
-    assert 280 <= min(usual) and max(usual) <= 390
-    assert "280 to 390 cells are alive after 100 steps when 30% are alive at the start" in words
-    assert alive_after_100_steps(0.9) == [0] * 5
-    assert 'With ``"density": 0.9`` no cell is alive after 100 steps' in words
-    assert 0 < max(alive_after_100_steps(0.05)) <= 25
-    assert 'with ``"density": 0.05`` at most 25 are (seeds 0 to 4 each)' in words
+    assert (
+        f"{_span(alive_after_100_steps(0.3))} cells are alive after 100 steps when 30% "
+        "are alive at the start (seeds 0 to 99)."
+    ) in words
+    assert (
+        f'With ``"density": 0.9`` no cell is alive after '
+        f"{alive_after_100_steps(0.9).count(0)} of the 100 runs, and with "
+        f'``"density": 0.05`` at most {max(alive_after_100_steps(0.05))} are alive.'
+    ) in words
 
 
 @pytest.mark.unit
