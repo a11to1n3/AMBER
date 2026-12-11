@@ -71,6 +71,13 @@ master_doc = 'index'
 # a list of builtin themes.
 html_theme = 'sphinx_rtd_theme'
 
+# Page titles read "<page> — AMBER ABM documentation", without the version.
+html_title = 'AMBER ABM documentation'
+
+# One canonical URL per page, so search engines index a single copy instead
+# of one per version. Read the Docs sets the variable; other builds have none.
+html_baseurl = os.environ.get('READTHEDOCS_CANONICAL_URL', '')
+
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".

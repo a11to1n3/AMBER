@@ -356,7 +356,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - name: Checkout (tests / examples only — package comes from the wheel)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -386,7 +386,7 @@ jobs:
           WHEEL="$(ls dist/ambr-${VERSION}-*.whl | head -n1)"
           echo "Installing wheel: ${WHEEL}"
           # Wheel + optional extras used by the test suite. Never pip install -e .
-          python -m pip install "${WHEEL}[advanced,viz]"
+          python -m pip install "${WHEEL}[advanced,viz,pandas]"
           python -m pip install pytest pytest-cov pytest-mock
           python - <<'PY'
           import pathlib

@@ -1,7 +1,12 @@
 Quick Start Guide
 =================
 
+.. meta::
+   :description: Build a first agent-based model in Python with AMBER ABM: a small wealth model, its results, and a version that runs 100,000 agents with column operations.
+
 This guide builds one small model, runs it, and then makes it run faster.
+You can also `run it on Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
+without installing anything.
 
 Coming from AgentPy? See :doc:`from_agentpy`.
 
@@ -62,7 +67,9 @@ grows.
 * The dictionary holds the parameters. ``steps`` and ``seed`` set how long the
   model runs and make it repeatable; ``n`` is our own, read as ``self.p.n``.
 * ``results.model`` has one row per step, and ``results.agents`` one row per
-  agent, as it is at the end of the run.
+  agent, as it is at the end of the run. Both are Polars DataFrames; with
+  ``ambr[pandas]`` installed, ``results.model.to_pandas()`` gives a pandas
+  DataFrame.
 
 To plot the result, install ``ambr[viz]`` and add::
 
