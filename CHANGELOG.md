@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Python 3.14 is supported: the CI test matrix and the release wheel tests
+  run on it on Linux, macOS and Windows. Coverage runs of the test suite
+  measure with the trace function on every Python version
+  (`core = "ctrace"`). From Python 3.14 coverage.py measures with
+  `sys.monitoring` by default, and AMBER runs agent calls in the Python loop
+  while a monitoring tool is registered, as it does under a trace function.
+- `pip install "ambr[pandas]"` installs pandas and pyarrow, which
+  `results.model.to_pandas()` and `results.agents.to_pandas()` need. After a
+  plain `pip install ambr` these calls raised `ModuleNotFoundError` for
+  pyarrow. The oldest versions that convert results are pandas 1.3.5 and
+  pyarrow 7.0.0; the minimum-dependency CI job runs with them.
+- `examples/quickstart.ipynb` holds the wealth model of the README and the
+  quickstart, with a plot and the `step_vectorized()` version. The README,
+  the docs home page and the quickstart link to it on Colab. A test keeps its
+  code the same as the pages'.
+- The PyPI page links to the documentation, and its summary says what the
+  package is: "agent-based modeling in Python on Polars columns, with
+  optional GPU execution". The docs home page is titled "AMBER ABM:
+  agent-based modeling in Python", lists the features the README lists, and
+  no longer repeats the release notes. Docs pages on Read the Docs name one
+  canonical URL each, and their titles no longer carry the version.
 - `agents.random_agent()` returns a random agent of a view, drawn with
   `model.rng`, for rules that act on another agent:
   `self.model.agents.random_agent().wealth += 1`. It takes the place of

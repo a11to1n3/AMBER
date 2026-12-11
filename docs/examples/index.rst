@@ -6,10 +6,12 @@ This section describes the comprehensive examples demonstrating various features
 Getting Started Examples
 -------------------------
 
-**Wealth transfer (quickstart / README)**
-   Canonical dual-lane wealth model lives in the package README and
-   :doc:`../quickstart` (OOP + vectorized view API). Copy those samples
-   rather than a separate ``wealth_transfer.py`` script.
+**Wealth model (quickstart)**
+   The model from the README and :doc:`../quickstart`: agents give coins to
+   random agents, first one agent at a time and then with column operations.
+
+   - Notebook: ``examples/quickstart.ipynb``
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_)
 
 **Schelling (vectorized grid)**
    Canonical occupancy helpers + view-API Schelling (see

@@ -5,7 +5,7 @@ methods; run them as a Python loop, as batched column operations, or on an
 NVIDIA GPU.**
 
 [![PyPI](https://img.shields.io/pypi/v/ambr.svg)](https://pypi.org/project/ambr/)
-[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%20to%203.13-blue.svg)](https://pypi.org/project/ambr/)
+[![Python 3.10–3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](https://pypi.org/project/ambr/)
 [![CI](https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml/badge.svg)](https://github.com/a11to1n3/AMBER/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/a11to1n3/AMBER/graph/badge.svg)](https://codecov.io/gh/a11to1n3/AMBER)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3_Clause-blue.svg)](https://github.com/a11to1n3/AMBER/blob/main/LICENSE)
@@ -30,16 +30,18 @@ in which agents act. It is unrelated to the Amber molecular dynamics package.
 pip install ambr
 ```
 
-Python 3.10 to 3.13, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
+Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
 (pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba),
-`ambr[viz]` (matplotlib), and `ambr[advanced]` (SMAC calibration with a
-RandomForest surrogate).
+`ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames), and
+`ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 ## Example
 
 Every agent starts with 10 coins. At each step, every agent that has a coin
-gives one to a random agent.
+gives one to a random agent. You can run it in the browser, without
+installing anything:
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb)
 
 ```python
 import ambr as am
