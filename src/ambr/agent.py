@@ -320,19 +320,37 @@ def _no_column(attrs: Dict[str, Any], name: str) -> bool:
 # interpreter's attribute and method caches. A Python-loop sweep that holds
 # the column therefore changes the class of the descriptor, not the attribute
 # of the agent class (see ``_SweepColumn`` and ``ambr._sweep``). ``property``
-# is the base for that state only: a ``_Column`` leaves the property's getter,
-# setter and deleter unset and reads and writes through the methods below.
+# is the base for that state only: a ``_Column`` reads and writes through the
+# methods below. Code that walks a class for its properties finds the
+# descriptor all the same, so the property's getter, setter and deleter are
+# these methods, bound: ``fget(agent)`` is the read, and ``help()`` lists the
+# column with the data descriptors.
 #
 # ``property.__init__`` stores the getter's docstring on the instance, which
 # has no ``__dict__``; the ``__doc__`` slot takes it. A class with that slot
 # cannot have a docstring of its own, hence these comments.
+#
+# One descriptor serves one class and the classes that inherit from it: a
+# sweep switches the object, so every class that reads through it reads the
+# held values (see ``_registry`` for a class built from another's namespace).
 class _Column(property):
     __slots__ = ("name", "default", "__doc__")
 
     def __init__(self, name: str, default: Any = _MISSING) -> None:
         self.name = name
         self.default = default
+        property.__init__(self, self.__get__, self.__set__, self.__delete__)
         self.__doc__ = None
+
+    def __reduce__(self) -> Tuple[Any, ...]:
+        # A property is neither copied nor pickled by default. A column is
+        # its name and its default, also while a sweep holds it: the copy is
+        # an ordinary column. The class of a model defined in a script or a
+        # notebook is pickled with its descriptors when the model is sent to
+        # another process.
+        if self.default is _MISSING:
+            return _Column, (self.name,)
+        return _Column, (self.name, self.default)
 
     def __get__(self, agent: Any, owner: Optional[type] = None) -> Any:
         if agent is None:
@@ -467,17 +485,17 @@ def hold_column(column: _Column, values: _HeldValues) -> None:
     """Make reads of ``column`` lookups in ``values`` until ``release_column``."""
     if type(column) is not _Column:
         return
-    # While the class is still _Column: its setter and deleter, bound, are
-    # what the property calls, and its ``__doc__`` slot takes the getter's
+    # While the class is still _Column: the property keeps the setter and the
+    # deleter of a _Column, and the ``__doc__`` slot takes the getter's
     # docstring (see _Column).
-    property.__init__(column, values.__getitem__, column.__set__, column.__delete__)
+    property.__init__(column, values.__getitem__, column.fset, column.fdel)
     column.__class__ = _SweepColumn
 
 
 def release_column(column: _Column) -> None:
     """Make ``column`` read the agent table again, dropping the values it held."""
     column.__class__ = _Column
-    property.__init__(column)
+    property.__init__(column, column.__get__, column.fset, column.fdel)
     column.__doc__ = None
 
 
@@ -509,6 +527,14 @@ def _registry(cls: type) -> Dict[str, Any]:
     # defines either, for example as a property.
     plain_identity = getattr(cls, "model", None) is None and getattr(cls, "id", None) is None
     type.__setattr__(cls, "_ambr_columns", (cls, registry, plain_identity))
+    # A descriptor already in the dict of ``cls`` belongs to another class:
+    # ``cls`` was built from that class's namespace, as ``dataclass(slots=True)``
+    # and ``attrs.define`` build the class they return, or its body names the
+    # descriptor. ``cls`` gets a descriptor of its own, so that a sweep of
+    # one class's agents does not switch what the other's agents read through.
+    for name, value in list(vars(cls).items()):
+        if type(value) is _Column or type(value) is _SweepColumn:
+            type.__setattr__(cls, name, _Column(value.name, value.default))
     for klass in cls.__mro__:
         if klass is Agent or klass is BaseAgent or klass is object:
             continue

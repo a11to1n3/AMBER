@@ -513,7 +513,7 @@ def _hold(sweep: _Sweep, frame: Any, name: str, held: Dict[type, _Column],
     sweep.held.append((name, values, member_ids, snapshot, frame["id"] if whole else None,
                        frame if whole else None, written))
     # Listed before it is switched, so that an interrupt between the two
-    # still switches it back; one descriptor can sit in two classes.
+    # still switches it back.
     for column in swaps.values():
         sweep.restore.append(column)
         hold_column(column, values)

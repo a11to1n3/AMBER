@@ -8,6 +8,7 @@ descriptors and the write queue. The runs must leave the same agent table
 
 import copy
 import inspect
+import pickle
 
 import numpy as np
 import polars as pl
@@ -890,7 +891,7 @@ def test_a_sweep_writes_no_attribute_of_the_agent_class(monkeypatch, held):
     assert type(column) is _Column
     del during[:], kinds[:], held[:]
 
-    build(Watched, steps=steps)
+    model = build(Watched, steps=steps)
     assert held == [["wealth"]] * steps
     # The sweeps held the column through this descriptor ...
     assert kinds == [_SweepColumn] * steps
@@ -898,11 +899,16 @@ def test_a_sweep_writes_no_attribute_of_the_agent_class(monkeypatch, held):
     assert all(same_objects(before, seen) for seen in during)
     assert same_objects(before, namespaces(Watched))
     assert inspect.getattr_static(Watched, "wealth") is column and type(column) is _Column
-    assert column.fget is None and column.fset is None and column.fdel is None
+    # Its getter is the read of a _Column again, not the held values' lookup.
+    agent = model.agents.by_id(7)
+    assert column.fget.__self__ is column and column.fget(agent) == agent.wealth
+    assert column.fset.__self__ is column and column.fdel.__self__ is column
     assert base._active_sweep is None and not _held_columns
 
 
-def test_a_descriptor_that_two_classes_share_is_held_once(monkeypatch, held):
+def test_a_class_built_from_the_namespace_of_another_has_its_own_descriptors(monkeypatch, held):
+    # dataclass(slots=True) and attrs.define return a class built from the
+    # namespace of the class they are given.
     class First(am.Agent):
         def setup(self):
             self.wealth = 0.25 + self.id / 40
@@ -916,10 +922,12 @@ def test_a_descriptor_that_two_classes_share_is_held_once(monkeypatch, held):
             self.model.seen.append(self.wealth)
 
     build(First, steps=1)
-    # A class made from another's namespace holds the same descriptor.
     Second = type("Second", (am.Agent,), dict(vars(First)))
     column = vars(First)["wealth"]
-    assert vars(Second)["wealth"] is column
+    other = vars(Second)["wealth"]
+    assert type(other) is _Column and other is not column
+    assert (other.name, other.default) == (column.name, column.default)
+    assert Second._ambr_columns[1]["wealth"] is other
 
     class Model(am.Model):
         def setup(self):
@@ -938,8 +946,63 @@ def test_a_descriptor_that_two_classes_share_is_held_once(monkeypatch, held):
     del held[:]
     compare(monkeypatch, run)
     assert held == [["wealth"]] * STEPS
-    assert vars(First)["wealth"] is column and vars(Second)["wealth"] is column
-    assert type(column) is _Column and column.fget is None
+    assert vars(First)["wealth"] is column and vars(Second)["wealth"] is other
+    assert type(column) is _Column and type(other) is _Column
+
+
+def test_a_sweep_leaves_the_reads_of_a_class_built_from_the_same_namespace(monkeypatch, held):
+    # Agents of the second class cannot be keys of the held values: the class
+    # compares them by value and gives them no hash.
+    others = []
+
+    class First(am.Agent):
+        def setup(self):
+            self.wealth = 1.0 + self.id
+
+        def step(self):
+            self.wealth = self.wealth + 1
+            if self.id == 5 and others:
+                self.model.seen.append(others[3].wealth)
+
+    build(First, steps=1)
+    namespace = dict(vars(First))
+    assert type(namespace["wealth"]) is _Column
+    namespace["__eq__"] = lambda self, other: isinstance(other, am.Agent) and self.id == other.id
+    namespace["__hash__"] = None
+    Second = type("Second", (am.Agent,), namespace)
+
+    del held[:]
+    apart = build(Second, steps=1)
+    assert held == []
+    others.extend(apart.agents)
+    swept = compare(monkeypatch, lambda: build(First))
+    assert held == [["wealth"]] * STEPS
+    assert swept[2] == [5.0] * STEPS
+
+
+def test_a_descriptor_copied_or_pickled_mid_sweep_is_an_ordinary_column(monkeypatch, held):
+    made = []
+
+    class Watched(Wealth):
+        def step(self):
+            super().step()
+            if self.id == 0:
+                column = inspect.getattr_static(Watched, "wealth")
+                made.append((
+                    column, type(column), copy.copy(column), copy.deepcopy(column),
+                    pickle.loads(pickle.dumps(column)),
+                ))
+
+    model = build(Watched)
+    assert held == [["wealth"]] * STEPS and len(made) == STEPS
+    agent = model.agents.by_id(7)
+    for column, kind, *clones in made:
+        assert kind is _SweepColumn
+        for clone in clones:
+            assert type(clone) is _Column and clone is not column
+            assert (clone.name, clone.default) == (column.name, column.default)
+            # It reads the agent table, not the values the sweep held.
+            assert clone.fget.__self__ is clone and clone.fget(agent) == agent.wealth
 
 
 def test_a_descriptor_copied_under_another_name_is_not_held(monkeypatch, held):
