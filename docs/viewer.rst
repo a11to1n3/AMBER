@@ -65,6 +65,9 @@ categories, with a legend. Other numbers are drawn on a color map
 (``"viridis"``, ``"magma"``, ``"cividis"``, ``"coolwarm"`` or ``"grays"``) over
 ``[vmin, vmax]``, which defaults to the recorded range. Passing ``palette`` or
 ``labels`` makes a column categorical; passing ``cmap`` makes it numeric.
+Their keys match equal values: ``palette={0: "green"}`` colors ``0``, ``0.0``
+and ``False``, and not the text ``"0"``. Missing values (null or NaN) are
+drawn in gray and named "missing".
 
 ``size`` is a diameter in world units, or an agent column that scales each
 point between 0.35 and 1.65 times the default diameter. ``shape`` is

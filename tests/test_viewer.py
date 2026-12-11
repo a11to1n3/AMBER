@@ -171,6 +171,107 @@ def test_booleans_and_strings_are_categorical():
     assert doc["color"]["labels"] == ["a", "b"] and doc["color"]["name"] is None
 
 
+class Valued(am.Model):
+    """Four agents whose column ``v`` holds the parameter ``v``."""
+
+    def setup(self):
+        import polars as pl
+
+        self.add_agents(4, x=np.arange(4) * 2.5, y=np.zeros(4))
+        self.agents_df = self.agents_df.with_columns(pl.Series("v", self.p.v, strict=False))
+
+    def step(self):
+        pass
+
+
+def colored(values, **options):
+    """The legend, color names and colors per agent of a run colored by ``values``."""
+    rec = view(Valued({"seed": 1, "v": values}), steps=2, color="v", **options)
+    doc = rec.document
+    col = decode(doc, doc["frames"][-1]["col"]).tolist()
+    return rec, doc["color"], col
+
+
+@pytest.mark.parametrize("values, shown", [
+    ([0.0, 1.0, 0.0, 1.0], [0, 1, 0, 1]),
+    ([False, True, False, True], [0, 1, 0, 1]),
+    ([0, 1, 0, 1], [0, 1, 0, 1]),
+    ([0, 1, None, 1], [0, 1, 2, 1]),
+])
+def test_palette_and_label_keys_match_equal_values(values, shown):
+    _, spec, col = colored(values, palette={0: "green", 1: "red"}, labels={1: "ill", 0: "well"})
+    assert spec["colors"][:2] == ["green", "red"] and spec["labels"][:2] == ["well", "ill"]
+    assert col == shown
+    _, spec, col = colored(values, palette={True: "red", False: "green"})
+    assert spec["colors"][:2] == ["green", "red"] and col == shown
+
+
+def test_palette_keys_do_not_match_by_their_text():
+    _, spec, col = colored(["0", "1", "1", "0"], palette={0: "green", "1": "red"})
+    assert spec["labels"] == ["0", "0", "1"]  # the number 0 and the text "0"
+    assert [spec["colors"][c] for c in col][1:3] == ["red", "red"]
+    assert "green" not in [spec["colors"][c] for c in col]
+
+
+@pytest.mark.parametrize("values, options, labels, shown", [
+    ([1.0, np.nan, 2.0, np.nan], {"palette": {1: "red", 2: "tan"}}, ["1", "2", "missing"],
+     [0, 2, 1, 2]),
+    ([3, None, 5, None], {}, ["3", "5", "missing"], [0, 2, 1, 2]),
+    (["a", None, "b", "a"], {"palette": ["red", "tan"]}, ["a", "b", "missing"], [0, 2, 1, 0]),
+    ([True, None, False, True], {}, ["False", "True", "missing"], [1, 2, 0, 1]),
+    ([None] * 4, {}, ["missing"], [0, 0, 0, 0]),
+])
+def test_missing_categories_share_one_gray(values, options, labels, shown):
+    rec, spec, col = colored(values, **options)
+    assert spec["kind"] == "categorical" and spec["labels"] == labels
+    assert spec["colors"][-1] == "#BDBDBD" and spec["colors"].count("#BDBDBD") == 1
+    assert col == shown
+    played = play(rec)
+    drawn = np.reshape(played["states"][0]["colors"], (4, 3)).tolist()
+    for value, color in zip(values, drawn):
+        assert (color == [0xBD] * 3) == (value is None or value != value)
+    assert played["text"].count("missing") == 1
+
+
+@pytest.mark.parametrize("values, options", [
+    ([0.0, np.nan, 5.0, 10.0], {}),
+    ([0.0, None, 5.0, 10.0], {"cmap": "magma"}),
+    ([0, None, 5, 10], {"cmap": "cividis"}),
+])
+def test_missing_numbers_are_not_drawn_as_the_smallest(values, options):
+    rec, spec, col = colored(values, **options)
+    assert spec["kind"] == "continuous" and (spec["vmin"], spec["vmax"]) == (0.0, 10.0)
+    assert col == [0, 255, 127, 254] and len(spec["lut"]) == 255
+    played = play(rec, ["hover", 2.5, 0.0], ["hover", 5.0, 0.0], ["hover", 7.5, 0.0])
+    drawn = np.reshape(played["states"][0]["colors"], (4, 3)).tolist()
+    assert drawn[1] == [0xBD] * 3 and [0xBD] * 3 not in (drawn[0], drawn[2], drawn[3])
+    assert [s["tip"] for s in played["states"]] == [
+        None, "agent 1 · v: missing", "agent 2 · v: ≈5", "agent 3 · v: ≈10"]
+    assert played["text"].count("missing") == 1
+
+
+def test_integers_with_nulls_stay_integers():
+    class Many(am.Model):
+        def setup(self):
+            import polars as pl
+
+            self.add_agents(30, x=np.linspace(0, 1, 30), y=np.zeros(30))
+            values = [None if i == 7 else i for i in range(30)]
+            self.agents_df = self.agents_df.with_columns(v=pl.Series(values))
+
+    doc = view(Many({"seed": 1}), steps=1, color="v").document
+    assert doc["color"]["kind"] == "continuous"  # more than 10 values
+    assert (doc["color"]["vmin"], doc["color"]["vmax"]) == (0.0, 29.0)
+
+
+def test_missing_cells_are_gray():
+    rec = view(Valued({"seed": 1, "v": [1] * 4}), steps=1,
+               cells=lambda m: np.array([[0.0, np.nan], [1.0, 2.0]]))
+    cells = rec.document["cells"]["color"]
+    assert cells["missing"] == "#BDBDBD" and cells["vmax"] == 2.0
+    assert decode(rec.document, rec.document["frames"][0]["cells"]).tolist() == [0, 255, 127, 254]
+
+
 def test_float_columns_use_a_color_map():
     doc = view(Walkers({"seed": 1}), steps=1, color="w").document
     spec = doc["color"]

@@ -240,6 +240,11 @@ class Player {
         for (let i = 0; i <= 8; i++) stops.push(spec.lut[Math.round((i / 8) * (spec.lut.length - 1))]);
         grad.style.background = `linear-gradient(to right, ${stops.join(',')})`;
         el('span', null, box, formatValue(spec.vmax));
+        if (spec.missing) {
+          const key = el('span', 'amb-key', box);
+          el('span', 'amb-sw', key).style.background = cssOf(paletteBytes([spec.missing]), 0);
+          el('span', null, key, 'missing');
+        }
       }
     };
     add(data.color);
@@ -278,7 +283,7 @@ class Player {
 
   colorTable(spec) {
     if (!spec) return null;
-    if (spec.kind === 'continuous') return paletteBytes(spec.lut);
+    if (spec.kind === 'continuous') return paletteBytes(spec.missing ? [...spec.lut, spec.missing] : spec.lut);
     return paletteBytes(spec.colors);
   }
 
@@ -479,7 +484,8 @@ class Player {
     }
     this.positionAttr.needsUpdate = true;
 
-    // Colors: one byte per agent indexing the palette or the 256-entry LUT.
+    // Colors: one byte per agent, an index into the palette or the color map. The index
+    // after the color map's last color is a missing value.
     const spec = data.color;
     if (spec.kind === 'constant') {
       for (let i = 0; i < n; i++) {
@@ -601,8 +607,9 @@ class Player {
     if (spec.kind === 'categorical') {
       text += ` · ${spec.name || 'color'}: ${spec.labels[this.blob(f.col)[hit.index]]}`;
     } else if (spec.kind === 'continuous') {
-      const v = spec.vmin + (this.blob(f.col)[hit.index] / 255) * (spec.vmax - spec.vmin);
-      text += ` · ${spec.name || 'color'}: ≈${formatValue(v)}`;
+      const k = this.blob(f.col)[hit.index];
+      const v = spec.vmin + (k / (spec.lut.length - 1)) * (spec.vmax - spec.vmin);
+      text += ` · ${spec.name || 'color'}: ${k < spec.lut.length ? `≈${formatValue(v)}` : 'missing'}`;
     }
     this.tip.textContent = text;
     this.tip.style.left = `${p.x}px`;

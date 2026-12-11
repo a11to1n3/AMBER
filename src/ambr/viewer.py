@@ -51,6 +51,8 @@ DEFAULT_PALETTE = [
     "#F0E442", "#999999", "#882255", "#44AA99", "#117733", "#DDCC77",
 ]
 DEFAULT_COLOR = "#0072B2"
+#: Color of agents and cells whose value is missing: null or NaN.
+MISSING_COLOR = "#BDBDBD"
 
 #: The color names of CSS, which the player knows. It also reads #rgb, #rrggbb, rgb() and hsl().
 _COLOR_NAMES = frozenset("""
@@ -241,7 +243,8 @@ def view(
             ``"#rrggbb"``, ``"rgb(r, g, b)"`` or ``"hsl(h, s%, l%)"``.
         palette: Colors for category values: a mapping ``value -> color`` or
             a list in category order. Giving a palette makes ``color``
-            categorical.
+            categorical. Missing values (null or NaN) are drawn in gray and
+            named "missing".
         labels: Legend names for category values, ``value -> name``.
         cmap: Color map for numeric values (``"viridis"``, ``"magma"``,
             ``"cividis"``, ``"coolwarm"``, ``"grays"``). Giving a map makes
@@ -358,6 +361,8 @@ def _column(frame: Any, name: str) -> np.ndarray:
     import polars as pl
 
     series = frame[name]
+    if series.dtype.is_integer() and series.null_count():
+        return np.asarray(series.to_list(), dtype=object)  # to_numpy() returns floats
     if series.dtype.is_numeric() or series.dtype == pl.Boolean:
         return series.to_numpy()
     return np.asarray(series.to_list(), dtype=object)
@@ -520,12 +525,12 @@ class _Field:
         return self.ref
 
 
-def _lut(name: str) -> List[str]:
+def _lut(name: str, size: int = 256) -> List[str]:
     if name not in COLORMAPS:
         raise ValueError(f"unknown color map {name!r}; choose from {sorted(COLORMAPS)}")
     anchors = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in COLORMAPS[name]], float)
     pos = np.linspace(0.0, 1.0, len(anchors))
-    steps = np.linspace(0.0, 1.0, 256)
+    steps = np.linspace(0.0, 1.0, size)
     rgb = np.column_stack([np.interp(steps, pos, anchors[:, k]) for k in range(3)])
     return ["#%02x%02x%02x" % tuple(int(round(v)) for v in row) for row in rgb]
 
@@ -544,33 +549,49 @@ def _label(value: Any) -> str:
     return str(value)
 
 
+def _missing(values: np.ndarray) -> np.ndarray:
+    """A mask of the missing values, null or NaN."""
+    if values.dtype.kind == "f":
+        return np.isnan(values)
+    if values.dtype.kind == "O":
+        return np.asarray([v is None or (isinstance(v, (float, np.floating)) and v != v)
+                           for v in values], dtype=bool)
+    return np.zeros(len(values), dtype=bool)
+
+
 def _color_spec(arrays: List[np.ndarray], *, name: Optional[str], palette: Any, cmap: Optional[str],
                 vmin: Optional[float], vmax: Optional[float],
                 labels: Optional[Mapping[Any, str]] = None) -> Tuple[Dict[str, Any], Callable]:
     """Return the legend/color spec and an encoder from values to bytes."""
     values = [a for a in arrays if a is not None and len(a)]
     sample = np.concatenate(values) if values else np.zeros(0)
+    absent = _missing(sample)
+    any_missing = bool(absent.any())
+    sample = sample[~absent]
+    if sample.dtype.kind == "O" and {type(v) for v in sample} <= {int, float}:
+        sample = np.asarray(sample.tolist())  # numbers of a column with nulls
     kind = "continuous"
     if palette is not None or labels is not None:
         kind = "categorical"
     elif cmap is None:
-        if sample.dtype.kind in "bOUS":
+        if sample.dtype.kind in "bOUS" or (any_missing and not len(sample)):
             kind = "categorical"
         elif sample.dtype.kind in "iu" and len(np.unique(sample)) <= _CATEGORICAL_INT_LIMIT:
             kind = "categorical"
 
     if kind == "categorical":
-        cats = sorted({v.item() if isinstance(v, np.generic) else v for v in sample.tolist()},
-                      key=_sort_key)
-        if isinstance(palette, Mapping):
-            given = {_label(k): c for k, c in palette.items()}
-            cats = sorted(set(cats) | set(palette.keys()), key=_sort_key)
-        if len(cats) > 256:
+        found = set(sample.tolist()) if sample.dtype.kind == "O" else np.unique(sample).tolist()
+        given = dict(palette) if isinstance(palette, Mapping) else {}
+        names = dict(labels or {})
+        missing_color, missing_name = given.pop(None, MISSING_COLOR), names.pop(None, "missing")
+        # Equal values, such as 1, 1.0 and True, are one category, named as in the palette.
+        cats = sorted({**dict.fromkeys(given), **dict.fromkeys(found)}, key=_sort_key)
+        if len(cats) + any_missing > 256:
             raise ValueError(f"{name or 'color'} has {len(cats)} categories; at most 256 can be "
                              "drawn. Pass cmap= to draw the values on a color map.")
         if isinstance(palette, Mapping):
-            defaults = iter(c for c in DEFAULT_PALETTE if c not in palette.values())
-            colors = [given.get(_label(c)) or next(defaults, "#999999") for c in cats]
+            defaults = iter(c for c in DEFAULT_PALETTE if c not in given.values())
+            colors = [given[c] if c in given else next(defaults, "#999999") for c in cats]
         elif palette is not None:
             colors = [palette[i % len(palette)] for i in range(len(cats))]
         elif len(cats) <= len(DEFAULT_PALETTE):
@@ -578,40 +599,45 @@ def _color_spec(arrays: List[np.ndarray], *, name: Optional[str], palette: Any, 
         else:
             lut = _lut("viridis")
             colors = [lut[int(round(i * 255 / max(len(cats) - 1, 1)))] for i in range(len(cats))]
-        index = {_label(c): i for i, c in enumerate(cats)}
-        numeric_cats = all(isinstance(c, (bool, int, float, np.generic)) for c in cats)
-        cat_values = np.asarray([float(c) for c in cats]) if numeric_cats else None
-
-        order = np.argsort(cat_values, kind="stable") if cat_values is not None else None
+        legend = [str(names[c]) if c in names else _label(c) for c in cats]
+        if any_missing:
+            colors, legend = colors + [missing_color], legend + [str(missing_name)]
+        codes = {c: i for i, c in enumerate(cats)}
 
         def encode_cat(a: np.ndarray) -> np.ndarray:
-            if order is not None and np.asarray(a).dtype.kind in "biuf":
-                v = np.asarray(a, dtype=float)
-                known = cat_values[order]  # type: ignore[index]
-                at = np.searchsorted(known, v).clip(0, len(cats) - 1)
-                if np.array_equal(known[at], v):
-                    return order[at].astype(np.uint8)
-            return np.asarray([index[_label(v)] for v in np.asarray(a).tolist()], dtype=np.uint8)
+            out = np.zeros(len(a), dtype=np.uint8)
+            gone = _missing(a)
+            if gone.any():
+                out[gone] = len(cats)
+            known = a[~gone]
+            if known.dtype.kind == "O":
+                out[~gone] = [codes[v] for v in known.tolist()]
+            else:
+                distinct, at = np.unique(known, return_inverse=True)
+                out[~gone] = np.asarray([codes[v] for v in distinct.tolist()], dtype=np.uint8)[at]
+            return out
 
-        names = {_label(k): str(v) for k, v in (labels or {}).items()}
         spec: Dict[str, Any] = {"kind": "categorical", "name": name, "colors": colors,
-                "labels": [names.get(_label(c), _label(c)) for c in cats]}
+                                "labels": legend}
         return spec, encode_cat
 
-    numeric = sample.astype(float) if sample.size else sample
-    finite = numeric[np.isfinite(numeric)] if numeric.size else numeric
+    numeric = sample.astype(float)
+    finite = numeric[np.isfinite(numeric)]
     lo = float(vmin) if vmin is not None else (float(finite.min()) if finite.size else 0.0)
     hi = float(vmax) if vmax is not None else (float(finite.max()) if finite.size else 1.0)
     if hi <= lo:
         hi = lo + 1.0
+    top = 254 if any_missing else 255  # the byte after the last color is a missing value
 
     def encode_num(a: np.ndarray) -> np.ndarray:
         v = np.asarray(a, dtype=float)
-        q = np.clip(np.round((v - lo) / (hi - lo) * 255.0), 0, 255)
-        return np.where(np.isfinite(q), q, 0).astype(np.uint8)
+        q = np.clip(np.round((v - lo) / (hi - lo) * top), 0, top)
+        return np.where(np.isnan(v), top + 1, q).astype(np.uint8)
 
-    spec = {"kind": "continuous", "name": name, "lut": _lut(cmap or "viridis"), "vmin": lo,
-            "vmax": hi}
+    spec = {"kind": "continuous", "name": name, "lut": _lut(cmap or "viridis", top + 1),
+            "vmin": lo, "vmax": hi}
+    if any_missing:
+        spec["missing"] = MISSING_COLOR
     return spec, encode_num
 
 
