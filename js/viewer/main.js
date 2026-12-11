@@ -335,17 +335,18 @@ class Player {
     }
     this.scene.add(outline);
 
-    // Cell layer: a texture over the grid, indexed [x, y].
+    // Cell layer: a texture over its own bounds, indexed [x, y].
     if (data.cells) {
       const { width, height } = data.cells;
+      const [[left, right], [bottom, top]] = data.cells.bounds;
       this.cellData = new Uint8Array(width * height * 4);
       this.cellTexture = new THREE.DataTexture(this.cellData, width, height, THREE.RGBAFormat);
       this.cellTexture.magFilter = THREE.NearestFilter;
       this.cellTexture.minFilter = THREE.NearestFilter;
       this.cellTexture.colorSpace = THREE.SRGBColorSpace;
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0),
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(right - left, top - bottom),
         new THREE.MeshBasicMaterial({ map: this.cellTexture }));
-      plane.position.set((x0 + x1) / 2, (y0 + y1) / 2, -0.05);
+      plane.position.set((left + right) / 2, (bottom + top) / 2, -0.05);
       this.scene.add(plane);
     }
 

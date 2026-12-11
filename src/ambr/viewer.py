@@ -217,10 +217,13 @@ def view(
             Defaults to ``"spring"`` up to 2,000 agents, else ``"circle"``.
         cells: A function of the model returning a 2D array indexed
             ``[x, y]``, drawn under the agents (for example a property layer).
+            It covers the model's grid or space, else ``bounds``; without
+            them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``.
         cells_palette, cells_cmap: As ``palette`` and ``cmap``, for ``cells``.
         grid: ``(width, height)`` of a grid, ``False`` for none. Defaults to
-            the model's :class:`~ambr.GridEnvironment` or the ``cells`` shape.
-            On a grid, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``.
+            the model's :class:`~ambr.GridEnvironment`, or to a grid around
+            integer coordinates. On a grid, cell ``(i, j)`` spans
+            ``[i, i+1] x [j, j+1]``.
         bounds: ``[(xmin, xmax), (ymin, ymax)[, (zmin, zmax)]]``. Defaults to
             the grid, the model's space, or the recorded range.
         every: Record every ``every``-th step.
@@ -564,12 +567,16 @@ def _color_spec(arrays: List[np.ndarray], *, name: Optional[str], palette: Any, 
 def _lattice(frames: List[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
     """``(width, height)`` when every recorded coordinate is a non-negative integer."""
     stacked = [f["pos"] for f in frames if f["pos"] is not None and len(f["pos"])]
-    if not stacked:
+    if not stacked or not _whole(frames) or min(float(p.min()) for p in stacked) < 0:
         return None
-    pos = np.concatenate(stacked)
-    if pos.min() < 0 or not np.array_equal(pos, np.round(pos)):
-        return None
-    return int(pos[:, 0].max()) + 1, int(pos[:, 1].max()) + 1
+    width, height = np.max([p.max(axis=0) for p in stacked], axis=0)
+    return int(width) + 1, int(height) + 1
+
+
+def _whole(frames: List[Dict[str, Any]]) -> bool:
+    """Whether every recorded coordinate is a whole number, as positions on a grid are."""
+    return all(np.array_equal(f["pos"], np.round(f["pos"])) for f in frames
+               if f["pos"] is not None)
 
 
 def _layout_positions(frames: List[Dict[str, Any]], layout: Any) -> Dict[int, Tuple[float, float]]:
@@ -644,25 +651,43 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
 
     dims = 3 if (rec.z or source == "space3") else 2
 
-    # Grid: explicit, the model's GridEnvironment, or the cell layer's shape.
-    cell_shape = None
+    # Grid: explicit, the model's GridEnvironment, or integer coordinates.
+    cell_shape: Optional[Tuple[int, int]] = None
     if rec.cells is not None:
         shapes = {tuple(f["cells"].shape) for f in frames}
         if len(shapes) != 1 or len(next(iter(shapes))) != 2:
             raise ValueError(f"cells must return one 2D shape for every frame; got {sorted(shapes)}")
-        cell_shape = next(iter(shapes))
+        if dims != 2:
+            raise ValueError("cells draws a 2D layer, and this view is 3D")
+        width, height_ = next(iter(shapes))
+        cell_shape = (int(width), int(height_))
     grid_size: Optional[Tuple[int, int]] = None
     if grid not in (None, False, True):
         grid_size = (int(grid[0]), int(grid[1]))  # type: ignore[index]
     elif grid is not False and "grid" in rec.envs and dims == 2:
         env_grid = rec.envs["grid"]
         grid_size = (int(env_grid.width), int(env_grid.height))
-    elif grid is not False and cell_shape is not None:
-        grid_size = (int(cell_shape[0]), int(cell_shape[1]))
-    elif grid is None and source == "columns" and dims == 2 and bounds is None:
-        grid_size = _lattice(frames)
-    if cell_shape is not None and grid_size is not None and tuple(cell_shape) != grid_size:
+    if cell_shape is not None and grid_size is not None and cell_shape != grid_size:
         raise ValueError(f"cells shape {cell_shape} does not match the grid {grid_size}")
+    given_grid = grid_size is not None
+    if grid is None and grid_size is None and source == "columns" and dims == 2 and bounds is None:
+        grid_size = _lattice(frames)
+    # Agents on a grid are drawn in the middle of their cells. Cells given with cells= do not
+    # make a grid: they are drawn under the agents, which stay where they are.
+    offset = 0.5 if grid_size is not None and _whole(frames) else 0.0
+
+    # The area the cells cover.
+    area: Optional[List[Tuple[float, float]]] = None
+    if cell_shape is not None:
+        space = rec.envs.get("space")
+        if not given_grid and space is not None and len(space.bounds) == 2:
+            area = [(float(a), float(b)) for a, b in space.bounds]
+        elif grid_size is None and bounds is not None:
+            area = [(float(a), float(b)) for a, b in bounds][:2]
+        else:  # cell (i, j) spans [i, i+1] x [j, j+1]
+            area = [(0.0, float(cell_shape[0])), (0.0, float(cell_shape[1]))]
+            if grid_size is not None:
+                grid_size = (max(grid_size[0], cell_shape[0]), max(grid_size[1], cell_shape[1]))
 
     # World bounds.
     if bounds is not None:
@@ -685,7 +710,8 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             a, b = float(lo[d]), float(hi[d])
             pad = (b - a) * 0.02 if b > a else 0.5
             world.append((a - pad, b + pad))
-    offset = 0.5 if grid_size is not None else 0.0
+    if area is not None and bounds is None:
+        world = [(min(a, c), max(b, d)) for (a, b), (c, d) in zip(world, area)]
 
     blobs = _Blobs()
     pos_field, col_field = _Field(blobs, "u16"), _Field(blobs, "u8")
@@ -708,7 +734,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
     n_max = max((len(f["ids"]) for f in frames), default=1) or 1
     if isinstance(size, (int, float)) and not isinstance(size, bool):
         base = float(size)
-    elif grid_size is not None:
+    elif offset:
         base = 0.86
     else:
         spans = [b - a for a, b in world]
@@ -732,8 +758,9 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
         color_cells, encode_cells = _color_spec([f["cells"].ravel() for f in frames], name="cells",
                                                 palette=cells_palette, cmap=cells_cmap,
                                                 vmin=None, vmax=None)
-        cells_spec = {"width": int(cell_shape[0]), "height": int(cell_shape[1]),
-                      "color": color_cells}
+        assert area is not None
+        cells_spec = {"width": cell_shape[0], "height": cell_shape[1],
+                      "bounds": [list(b) for b in area], "color": color_cells}
 
     ids_fit = all(len(f["ids"]) == 0 or (f["ids"].min() >= -2**31 and f["ids"].max() < 2**31)
                   for f in frames)
@@ -771,7 +798,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
         out_frames.append(entry)
 
     if shape is None:
-        shape = "sphere" if dims == 3 else ("square" if grid_size is not None else "circle")
+        shape = "sphere" if dims == 3 else ("square" if offset else "circle")
     if shape not in ("circle", "square", "sphere"):
         raise ValueError("shape must be 'circle', 'square' or 'sphere'")
 

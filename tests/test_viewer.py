@@ -4,12 +4,12 @@ import base64
 import html
 import json
 import re
+import runpy
+import shutil
 import subprocess
 import sys
 import zlib
 from importlib import resources
-
-import runpy
 from pathlib import Path
 
 import networkx as nx
@@ -38,6 +38,20 @@ def positions(doc, frame):
     for d, (lo, hi) in enumerate(doc["bounds"]):
         out[:, d] = lo + q[:, d] * (hi - lo) / 65535.0
     return out
+
+
+def play(recording, *actions, webgl=True):
+    """What the browser player holds at the start and after each action, from Node.js."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs Node.js")
+    job = {"player": str(resources.files("ambr").joinpath("_viewer/player.js")),
+           "document": recording.document, "webgl": webgl, "actions": actions}
+    run = subprocess.run([node, str(Path(__file__).with_name("viewer_player.js"))],
+                         input=json.dumps(job), capture_output=True, encoding="utf-8",
+                         timeout=60)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
 
 
 class Walkers(am.Model):
@@ -256,6 +270,7 @@ class Arrivals(am.Model):
 @pytest.mark.parametrize("options", [
     {}, {"color": "kind"}, {"color": "w", "size": "w"}, {"color": "tomato"},
     {"color": lambda df: df["w"].to_numpy() > 1}, {"edges": lambda m: m.graph},
+    {"cells": lambda m: np.zeros((2, 2))},
 ], ids=lambda o: "-".join(o) or "plain")
 def test_agents_that_appear_after_setup(options):
     doc = view(Arrivals({"seed": 1}), steps=3, **options).document
@@ -372,6 +387,69 @@ def test_cell_layer_is_indexed_x_then_y():
         view(Field({"seed": 1}), steps=1, cells=cells, grid=(4, 4))
 
 
+class Placed(am.Model):
+    """Agents that stay at the parameter ``at``, in columns or in the space ``space``."""
+
+    def setup(self):
+        at = np.asarray(self.p.at)
+        if "space" in self.p:
+            self.add_agents(len(at))
+            self.space = am.SpaceEnvironment(self, bounds=self.p.space)
+            self.space.set_position(list(range(len(at))), at.tolist())
+        else:
+            self.add_agents(len(at), x=at[:, 0], y=at[:, 1])
+        if "size" in self.p:
+            self.grid = am.GridEnvironment(self, size=self.p.size)
+
+    def step(self):
+        pass
+
+
+@pytest.mark.parametrize("params, area, options", [
+    # Continuous coordinates, and integer ones below zero, are drawn as they are.
+    ({"at": [[0.2, 0.1], [1.9, 0.2], [2.5, 0.9]]}, [[0, 3], [0, 4]], {}),
+    ({"at": [[0.2, 0.1], [9.5, 8.5]]}, [[0, 3], [0, 4]], {}),
+    ({"at": [[-2, 0], [1, 1]]}, [[0, 3], [0, 4]], {}),
+    # Integer coordinates are grid cells.
+    ({"at": [[0, 0], [2, 3]]}, [[0, 3], [0, 4]], {}),
+    ({"at": [[0, 0], [6, 1]]}, [[0, 3], [0, 4]], {}),
+    ({"at": [[0, 0], [2, 3]], "size": (3, 4)}, [[0, 3], [0, 4]], {}),
+    ({"at": [[0.2, 0.9], [2.5, 3.5]], "size": (3, 4)}, [[0, 3], [0, 4]], {}),
+    # The cells cover the model's space, or the bounds.
+    ({"at": [[-9.0, -9.0], [0.0, 0.0], [9.0, 9.0]], "space": [(-10, 10), (-10, 10)]},
+     [[-10, 10], [-10, 10]], {}),
+    ({"at": [[0.2, 0.1], [9.5, 8.5]]}, [[0, 10], [-5, 10]], {"bounds": [(0, 10), (-5, 10)]}),
+])
+def test_cells_are_drawn_under_the_agents_without_moving_them(params, area, options):
+    params = {"seed": 1, **params}
+    at = np.asarray(params["at"], dtype=float)
+    on_cells = bool((at == np.round(at)).all() and at.min() >= 0 and "space" not in params)
+    if on_cells:
+        at = at + 0.5
+    cells = {"cells": lambda m: np.arange(12).reshape(3, 4)}
+    for extra in ({}, cells):
+        rec = view(Placed(params), steps=1, **options, **extra)
+        doc = rec.document
+        np.testing.assert_allclose(positions(doc, doc["frames"][0]) + doc["offset"], at,
+                                   atol=1e-3)
+        assert doc["shape"] == ("square" if on_cells else "circle")
+    assert doc["cells"]["bounds"] == area
+    for (lo, hi), (a, b) in zip(doc["bounds"], area):  # all cells are in view
+        assert lo <= a and b <= hi
+    drawn = play(rec)["states"][0]["cells"]
+    assert drawn["center"][:2] == pytest.approx(np.mean(area, axis=1))
+    assert drawn["size"] == pytest.approx(np.diff(area, axis=1)[:, 0])
+
+
+def test_cells_need_a_2d_view():
+    class Cube(am.Model):
+        def setup(self):
+            self.add_agents(2, x=[0.0, 1.0], y=[0.0, 1.0], z=[0.0, 2.0])
+
+    with pytest.raises(ValueError, match="this view is 3D"):
+        view(Cube({"seed": 1}), steps=1, z="z", cells=lambda m: np.zeros((2, 2)))
+
+
 def test_chart_lists_numeric_model_reporters():
     rec = view(Walkers({"seed": 1}), steps=3)
     chart = rec.document["chart"]
@@ -394,6 +472,18 @@ def test_html_embeds_the_player_and_escapes_the_data():
     assert frame.startswith("<iframe srcdoc=") and 'height:602px' in frame
     assert html.unescape(re.search(r'srcdoc="(.*?)"', frame, re.S).group(1)) == page
     assert "Recording 2 frames" in repr(rec)
+
+
+def test_the_player_draws_what_was_recorded():
+    rec = view(Walkers({"seed": 1}), steps=2, color="kind", palette=["#ff0000", "lime", "blue"])
+    played = play(rec, ["show", 2])
+    assert played["errors"] == [] and len(played["states"]) == 2
+    for state, shift in zip(played["states"], (0, 2)):
+        at = np.reshape(state["positions"], (6, 3))
+        np.testing.assert_allclose(at[:, 0], np.linspace(0.0, 5.0, 6) + shift, atol=2e-4)
+        np.testing.assert_allclose(at[:, 1], np.linspace(1.0, 2.0, 6), atol=2e-4)
+        colors = np.reshape(state["colors"], (6, 3))
+        assert colors[:3].tolist() == [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
 
 
 @pytest.mark.parametrize("text", ["<!--<script>", "<!--", "</SCRIPT >"])

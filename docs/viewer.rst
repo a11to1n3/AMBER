@@ -88,7 +88,8 @@ placed by ``layout``: ``"spring"`` (default up to 2,000 agents), ``"circle"``,
 ``cells`` draws a 2D array indexed ``[x, y]`` under the agents, for example a
 resource layer. It takes a function of the model, read at every recorded
 frame, and colors values as ``color`` does (``cells_palette``,
-``cells_cmap``):
+``cells_cmap``). The cells cover the model's grid or space, or ``bounds``;
+without any of these, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``:
 
 .. code-block:: python
 
