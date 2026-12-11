@@ -37,6 +37,25 @@
   the agent table as held by other code: agent attribute reads keep their
   cached columns after it, and the grid helpers do not compare the table
   again.
+- `Model.add_agent` and `Population.add_agent` hold back a row whose values
+  fit the columns of the agent table as they are: an `int` for an Int64
+  column, a `float` for a Float64 column, a `str` for a string column, a
+  `bool` for a Boolean column, or None for a column of numbers, booleans or
+  strings. The held rows are appended together, as one chunk of each column,
+  when the table is next read or changed; before, each call appended its row
+  and added a chunk to each column. A row of other values, a row with a new
+  column, a row without an id and the first row of an empty table are
+  appended in the call, with the column types, warnings and errors they gave
+  before. `model.agents_df`, `model.population.data`, `population.size`,
+  agent attributes, `agents.ids`, the grid helpers, `add_agents` and calls
+  on all agents include an added agent at once: tests give a model that
+  holds rows back and a model that appends each row in the call the same
+  random calls and compare every answer, error, warning and agent table. On
+  an Apple M2 Pro, `setup()` of the `SegregationModel` of
+  `examples/smac_calibration_advanced.py`, which adds its agents and places
+  them on the grid one at a time, takes 0.015, 0.029, 0.057 and 0.113
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 7.6 times the time for 8
+  times the agents (before: 0.19, 0.48, 1.29 and 3.78 seconds, 19 times).
 - On Polars 1.18, reading the agent table raised `SchemaError` when the
   pending agent attribute writes held values of one column for agents in
   another order than their rows (agent 4, then agent 2) together with a

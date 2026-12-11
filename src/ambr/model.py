@@ -4269,7 +4269,14 @@ class Model(BaseModel):
 
     # --- Agent Management Delegates ---
     def add_agent(self, agent: Agent):
-        """Add a single agent. Prefer :meth:`add_agents` for bulk creation."""
+        """Add a single agent. Prefer :meth:`add_agents` for bulk creation.
+
+        A row whose values fit the columns of the agent table as they are
+        joins the table when the table is next read or changed, together
+        with the rows of the agents added until then (see
+        :meth:`ambr.population.Population.add_agent`). ``agents_df``, agent
+        attributes and the helpers of a grid include the agent at once.
+        """
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             sync_all_device_columns(self, dirty_only=True)
