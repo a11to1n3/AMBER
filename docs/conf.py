@@ -83,6 +83,9 @@ html_baseurl = os.environ.get('READTHEDOCS_CANONICAL_URL', '')
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ['_static']
 
+# The picture grid of the examples page.
+html_css_files = ['gallery.css']
+
 # -- Extension configuration -------------------------------------------------
 
 # Napoleon settings

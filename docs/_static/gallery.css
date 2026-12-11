@@ -1,0 +1,37 @@
+/* The picture grid at the top of the examples page. */
+
+.gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 20px 16px;
+    margin: 0 0 28px;
+}
+
+.gallery figure {
+    margin: 0;
+}
+
+.gallery figure img {
+    display: block;
+    width: 100%;
+    height: 170px;
+    object-fit: contain;
+    background: #ffffff;
+    border: 1px solid #e1e4e5;
+    border-radius: 4px;
+}
+
+.gallery figure a:hover img,
+.gallery figure a:focus img {
+    border-color: #2980b9;
+}
+
+.gallery figcaption {
+    margin-top: 6px;
+    text-align: center;
+}
+
+.gallery figcaption p {
+    margin: 0;
+    font-size: 90%;
+}

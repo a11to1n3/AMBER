@@ -12,7 +12,7 @@ NVIDIA GPU.**
 
 [Documentation](https://ambr.readthedocs.io/) ·
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
-[Examples](https://github.com/a11to1n3/AMBER/tree/main/examples) ·
+[Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
@@ -23,6 +23,11 @@ row. The same model can therefore run agent by agent, as whole-column
 operations on CPU, or on an NVIDIA GPU through CuPy. AMBER batches supported
 agent rules automatically and can check whether a step depends on the order
 in which agents act. It is unrelated to the Amber molecular dynamics package.
+
+[![A forest fire spreading, two groups of households sorting into clusters, and boids forming flocks](https://raw.githubusercontent.com/a11to1n3/AMBER/main/docs/examples/images/models.gif)](https://ambr.readthedocs.io/en/latest/examples/index.html)
+
+Three of the [example models](https://ambr.readthedocs.io/en/latest/examples/index.html), each drawn from the states
+that AMBER recorded.
 
 ## Install
 

@@ -9,6 +9,16 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* The README and the docs home page show three example models running: a
+  forest fire, Schelling segregation and flocking. The examples page of the
+  docs is a gallery with a picture of each model (wealth, forest fire,
+  segregation, flocking, virus spread, button network), what the model
+  does, which parts of AMBER it uses, and links to its script and notebook.
+* ``docs/make_gallery.py`` (``make gallery``) draws the pictures by running the
+  example scripts and recording the state of each model after every step.
+  Tests check that the script's list of pictures, the picture files and the
+  page agree, that the page lists every file in ``examples/``, and that the
+  script draws every picture.
 * Python 3.14 is supported: the CI test matrix and the release wheel tests
   run on it on Linux, macOS and Windows. Coverage runs of the test suite
   measure with the trace function on every Python version
