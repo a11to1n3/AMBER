@@ -4271,7 +4271,8 @@ class Model(BaseModel):
 
         ``into`` is None for ``self.agents``. ``AgentList(model, n, agent_class)``
         passes itself, so its agents get their rows as those of
-        :meth:`add_agents` do.
+        :meth:`add_agents` do. ``agent_class`` can be any callable that makes
+        an agent from the model and an id, such as ``functools.partial``.
         """
         from .sequences import AgentList
 
@@ -4319,10 +4320,12 @@ class Model(BaseModel):
             else:
                 listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
+            made: List[Any] = []
             try:
                 with _collector_paused():
                     for i in range(n):
                         agent = agent_class(self, start_id + i)
+                        made.append(agent)
                         agent.setup()
                         state = instance_dict(agent) if plain_vars and type(agent) is agent_class else vars(agent)
                         if state.keys() == first_names:
@@ -4359,7 +4362,7 @@ class Model(BaseModel):
                 for k, vals in extras.items():
                     if k not in agent_columns:
                         agent_columns[k] = vals
-                self.population.batch_add_agents(n, step=self.t, **agent_columns)
+                self.population._append_agents(n, self.t, agent_columns)
             except BaseException:
                 # A setup() or the new rows raised: the agent table has none
                 # of the new agents, so the agent list keeps none either.
@@ -4376,11 +4379,13 @@ class Model(BaseModel):
             self._bump_id_version()
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
-            ensure_columns(agent_class, self.population.data.columns)
+            for cls in (agent_class,) if isinstance(agent_class, type) else set(map(type, made)):
+                if issubclass(cls, BaseAgent):
+                    ensure_columns(cls, self.population.data.columns)
             refresh_tracked_device_columns(self)
             return self.agents
 
-        self.population.batch_add_agents(n, step=self.t, **columns)
+        self.population._append_agents(n, self.t, columns)
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)

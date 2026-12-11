@@ -5,6 +5,7 @@ and writes of whole columns work on the new list, and the table equals the
 one that ``add_agents(n, agent_class=AgentClass)`` makes.
 """
 
+import functools
 from unittest.mock import Mock
 
 import numpy as np
@@ -295,6 +296,73 @@ def test_a_list_made_after_add_agents_continues_the_ids():
     assert [agent.id for agent in more] == [3, 4]
     assert len(model.agents) == 3
     assert model.agents_df["x"].to_list() == [1, 1, 1, None, None]
+
+
+# --- attribute names and agent factories ---
+
+
+@pytest.mark.parametrize("create", ["list", "add_agents"])
+@pytest.mark.parametrize("name", ["count", "step", "n", "columns"])
+def test_an_attribute_can_have_the_name_of_a_parameter(create, name):
+    class Named(am.Agent):
+        def setup(self):
+            setattr(self, name, 10 + self.id)
+
+    model = make_model()
+    if create == "list":
+        model.agents = am.AgentList(model, N, Named)
+    else:
+        model.add_agents(N, agent_class=Named)
+    assert model.agents_df[name].to_list() == [10, 11, 12, 13]
+    assert [getattr(agent, name) for agent in model.agents] == [10, 11, 12, 13]
+
+
+def test_a_column_of_add_agents_can_be_called_count():
+    model = make_model()
+    model.add_agents(N, count=[1, 2, 3, 4])
+    assert model.agents_df["count"].to_list() == [1, 2, 3, 4]
+
+
+class Kind(am.Agent):
+    def __init__(self, model, agent_id, kind="plain"):
+        super().__init__(model, agent_id)
+        self.kind = kind
+
+    def setup(self):
+        self.wealth = 1
+
+    def earn(self):
+        self.wealth += 1
+
+
+@pytest.mark.parametrize(
+    "make",
+    [functools.partial(Kind, kind="rich"), lambda model, agent_id: Kind(model, agent_id, "rich")],
+    ids=["partial", "lambda"],
+)
+def test_a_function_can_make_the_agents(make):
+    model = make_model()
+    people = am.AgentList(model, N, make)
+    people.earn()
+    assert people.agent_type is Kind
+    assert model.agents_df["id"].to_list() == [0, 1, 2, 3]
+    assert model.agents_df["kind"].to_list() == ["rich"] * N
+    assert model.agents_df["wealth"].to_list() == [2] * N
+
+
+def test_a_class_that_is_not_an_agent_class_makes_objects_without_rows():
+    class Thing:
+        def __init__(self, model, number):
+            self.number = number
+
+        def setup(self):
+            self.ready = True
+
+    model = make_model()
+    things = am.AgentList(model, 3, Thing)
+    assert [thing.number for thing in things] == [0, 1, 2]
+    assert all(thing.ready for thing in things)
+    assert model.agents_df.height == 0
 
 
 # --- errors ---
