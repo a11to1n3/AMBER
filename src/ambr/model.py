@@ -4260,6 +4260,18 @@ class Model(BaseModel):
         When a ``setup()`` or the new rows raise, the model keeps the agents
         it had: the agents created by the call leave the agent list, with the
         writes their ``setup()`` queued, and the error propagates.
+
+        An attribute that only some of the new agents set in ``setup()`` is
+        null for the others.
+        """
+        return self._add_agents(n, agent_class, columns, None)
+
+    def _add_agents(self, n: int, agent_class: Optional[Type], columns: Dict[str, Any], into: Any):
+        """:meth:`add_agents`, with the new agents joining the agent list ``into``.
+
+        ``into`` is None for ``self.agents``. ``AgentList(model, n, agent_class)``
+        passes itself, so its agents get their rows as those of
+        :meth:`add_agents` do.
         """
         from .sequences import AgentList
 
@@ -4300,7 +4312,12 @@ class Model(BaseModel):
             extras: Dict[str, list] = {}
             first_names: Optional[set] = None
             first_columns: List[Tuple[str, list]] = []
-            listed = self.agents if isinstance(self.agents, AgentList) else None
+            # The columns of attributes that the first agent lacks.
+            later_columns: List[list] = []
+            if into is not None:
+                listed = into
+            else:
+                listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
             try:
                 with _collector_paused():
@@ -4311,16 +4328,29 @@ class Model(BaseModel):
                         if state.keys() == first_names:
                             for k, vals in first_columns:
                                 vals.append(state[k])
+                            for vals in later_columns:
+                                vals.append(None)
                         else:
                             # Forward non-internal Python attrs set in setup()
                             for k, v in state.items():
                                 if k in _AGENT_INTERNAL_NAMES or k.startswith("_"):
                                     continue
-                                extras.setdefault(k, []).append(v)
+                                vals = extras.get(k)
+                                if vals is None:
+                                    # No earlier agent has the attribute.
+                                    vals = extras[k] = [None] * i
+                                    if first_names is not None:
+                                        later_columns.append(vals)
+                                vals.append(v)
                             if first_names is None:
                                 first_names = set(state)
                                 first_columns = list(extras.items())
-                        agents = self.agents
+                            else:
+                                # An attribute this agent lacks is null for it.
+                                for vals in extras.values():
+                                    if len(vals) <= i:
+                                        vals.append(None)
+                        agents = self.agents if into is None else into
                         if isinstance(agents, AgentList):
                             agents.append(agent)
                             if agents.agent_type is None:

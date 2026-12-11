@@ -109,6 +109,9 @@ Notes on the mapping
 
 * ``self.p`` / ``self.t`` / ``setup`` / ``step`` / ``update`` / ``run`` — same roles.
 * ``AgentList(model, n, AgentType)`` — supported; attribute and method broadcast work.
+  The new agents have their rows in the agent table at once, as after
+  ``add_agents(n, agent_class=AgentType)``, so ``self.agents.set(x=values)`` or
+  ``self.agents.x = values`` can follow it in ``setup()``.
 * ``self.agents.step()`` also broadcasts after ``add_agents(..., agent_class=...)``.
   Read the creation step from ``agents.frame["step"]`` or ``agents.numpy("step")``.
 * ``agents.random_agent()`` returns a random agent. ``agents.random()``, which

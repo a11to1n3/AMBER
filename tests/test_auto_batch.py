@@ -76,7 +76,8 @@ class WithPending(Counters):
     def step(self):
         self.activate_agents()
         assert self.agents.by_id(0).age == self.t + 1
-        assert self.population.data.is_empty()
+        # The batches leave their writes pending: the table holds the values of setup().
+        assert self.population.data["age"].to_list() == list(range(N))
 
 
 def test_batch_preserves_pending_writes_and_flush_boundary():

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- `am.AgentList(model, n, AgentClass)` gives each new agent a row in the agent
+  table, as `model.add_agents(n, agent_class=AgentClass)` does, and both make
+  the same table: `id`, `step` (the step at which the agents were made) and a
+  column for each attribute set in `setup()`. Before, the agents of a new
+  list had rows only after a write of a single agent's attribute, such as
+  `self.wealth = 1` in `setup()`, had reached the table. On a list of agents
+  that had set nothing, `agents.set(x=values)`, `agents.x = values` and
+  `agents.at[ids].scatter_add(...)` raised `KeyError`,
+  `agents.where(expression)` selected no agent, and `model.agents_df` and
+  `results.agents` had no rows; when only some agents had set an attribute,
+  the table had rows for those agents only. The new agents take the ids after
+  the highest id in the table, 0 to n - 1 in an empty one; before, each list
+  numbered its agents from 0, so a second list wrote to the rows of the
+  first.
+- An attribute that only some agents set in `setup()` is null for the other
+  agents created by the same call. `add_agents(n, agent_class=...)` raised
+  `ValueError: Attribute ... length mismatch` for such a class.
+- A column write or a `scatter_add` to an id that has no row in the agent
+  table raises a `KeyError` that names the id and the calls that give agents
+  their rows. Before, the message was the id alone or "target ID is outside
+  the population".
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,
