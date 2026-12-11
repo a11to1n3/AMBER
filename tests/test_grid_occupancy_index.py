@@ -940,6 +940,12 @@ REFUSED = {
         write(4, "grid_position", (0, 5)), write(1, "load", 2.5), read],
     "after a write to another agent of the column": [
         write(2, "load", 7), look, write(1, "load", 2.5), read],
+    "to a value that waited at an earlier lookup": [
+        write(1, "load", 7), look, write(1, "load", 8), look, write(1, "load", 2.5), read],
+    "of another kind to a value that waited at an earlier lookup": [
+        write(1, "flag", False), look, write(1, "flag", {"a": 1}), read],
+    "after a second write to another value": [
+        write(2, "score", 5), look, write(2, "score", 6), write(1, "load", 2.5), read],
     "of another kind": [
         lambda side: side.grid().add_agent_from_id(1, (0, 3)), write(1, "flag", {"a": 1}), read],
     "after a read of one column": [
@@ -966,6 +972,20 @@ def test_a_refused_write_leaves_what_a_grid_that_scans_leaves(name):
     twin.check(table=True)
     twin.same(lambda side: side.grid().add_agent_from_id(3, (1, 5)))
     twin.check(table=True)
+
+
+@pytest.mark.parametrize("calls", [1, 2])
+def test_a_write_that_the_values_before_a_helper_call_make_room_for_is_stored(calls):
+    twin = loaded_twin()
+    for agent_id in range(6):
+        twin.same(write(agent_id, "load", agent_id))
+    for _ in range(calls):
+        twin.same(look)
+        twin.same(write(calls, "load", 2.5))
+        twin.same(write(calls, "score", calls))
+    assert twin.same(read)[0] == "returned"
+    twin.check(table=True)
+    assert twin.fast.model.agents_df["load"].to_list()[calls] == 2.5
 
 
 def test_a_refused_write_is_the_only_one_lost_among_those_a_helper_call_left_waiting():
@@ -1007,6 +1027,27 @@ def test_a_refused_write_leaves_the_placements_and_the_waiting_writes_of_a_loop_
     assert model.grid.get_agent_at_pos((4, 10)) == 4
 
 
+@pytest.mark.parametrize("agents", [10, 80])
+def test_a_refused_write_leaves_the_value_that_a_loop_of_agents_wrote_before_it(agents):
+    class Porter(am.Agent):
+        def step(self):
+            self.score = self.id
+            if self.id == agents - 1:
+                self.load = 7
+            self.model.grid.add_agent_from_id(self.id, (self.id % 20, self.id // 20))
+            if self.id == agents - 1:
+                self.load = 2.5
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Porter, score=0, load=BIG)
+    model.agents.step()
+    with pytest.raises(TypeError, match="load"):
+        model.agents_df
+    assert model.agents_df["load"].to_list() == [BIG] * (agents - 1) + [7]
+    assert model.agents_df["score"].to_list() == list(range(agents))
+
+
 def test_a_table_that_refuses_many_writes_is_tried_a_limited_number_of_times(monkeypatch):
     model = GridModel({"show_progress": False, "seed": 1})
     grid = GridEnvironment(model, size=40)
@@ -1034,10 +1075,8 @@ def test_random_calls_with_refused_writes_match_table_scans(seed):
         if roll < 0.5:
             note, call = helper_call(rng, twin, 0)
         elif roll < 0.8:
-            column = rng.choice(["score", "kind"])
-            if agent_id in twin.fast.model._pending_writes.get(column, {}):
-                continue  # of two waiting writes of a value, the index's grid has the last
-            value = rng.randrange(9) if column == "score" else rng.choice("abc")
+            column = rng.choice(["score", "kind", "load"])
+            value = rng.choice("abc") if column == "kind" else rng.randrange(9)
             note, call = f"{agent_id}.{column} = {value}", write(agent_id, column, value)
         elif roll < 0.9:
             twin.same(write(agent_id, "load", 2.5), f"{agent_id}.load = 2.5")

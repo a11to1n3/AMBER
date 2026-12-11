@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from types import MethodType
 from itertools import compress, product
 import operator
-import sys
 import weakref
 import polars as pl
 import numpy as np
@@ -19,7 +18,7 @@ from . import base
 from ._deprecation import warn_deprecated
 from .agent import queue_agent_write
 from .base import end_active_sweep
-from .model import Model, _ColumnWrites
+from .model import Model, _ColumnWrites, _noted
 from .population import Population
 
 try:  # optional fast path for large-N neighbour queries
@@ -322,6 +321,34 @@ def _holds_positions(dtype: Any) -> bool:
     return dtype is not None and (
         dtype in (pl.Object, pl.Null) or dtype.base_type() in (pl.List, pl.Array)
     )
+
+
+def _note_writes(population: Population, pending: Dict[str, Any]) -> bool:
+    """Note the agent writes that a helper call leaves waiting (see Population._waiting_writes).
+
+    False when the call must apply them instead, as a call that reads the
+    table does: for a column that the table does not have yet, which agents
+    without a value of it then read as None; and when a batch, or many
+    single writes, replaced values that waited.
+    """
+    waiting = population._waiting_writes
+    if waiting is None or waiting[0] is not pending:
+        waiting = population._waiting_writes = (pending, {})
+    noted = waiting[1]
+    for name, writes in pending.items():
+        if name == _GRID_POSITION:
+            continue
+        if name not in noted:
+            if name not in population._data.columns:
+                return False
+            pending[name] = noted[name] = _noted(writes)
+        elif noted[name] is not writes:
+            return False
+        elif writes.fresh:
+            writes.fresh.clear()
+            if len(writes.replaced) > 1000 + 2 * len(writes):
+                return False
+    return True
 
 
 class _Unindexed(Exception):
@@ -986,15 +1013,6 @@ class GridEnvironment(Environment):
             or not _queues_plainly(model, state)
         ):
             return None
-        noted = population._waiting_writes
-        known = noted[1] if noted is not None and noted[0] is pending else ()
-        for name in pending:
-            if name not in known and name != _GRID_POSITION and name not in population._data.columns:
-                # The table takes a new column now, as with a call that reads
-                # the table: agents without a value of it read as None.
-                model._flush_pending_writes()
-                pending = state["_pending_writes"]
-                break
         try:
             dimensions = tuple(self.dimensions)
             occupancy = _INDEXES.get(self)
@@ -1050,16 +1068,14 @@ class GridEnvironment(Environment):
             # ...``). The table takes them now, as with a call that reads
             # the table, and the index takes them from it.
             return self._index(model, state, population, dimensions)
+        # Agent writes of other columns wait on: should the table refuse one
+        # at the next flush, those made before this call stay.
         sweep = base._active_sweep
-        if sweep is not None or len(pending) > (own is not None):
-            # Agent writes of other columns wait on: should the table refuse
-            # one at the next flush, those made before this call stay.
-            waiting = {name: len(writes) for name, writes in pending.items()
-                       if name != _GRID_POSITION}
-            if sweep is not None:
-                # Its writes join the queue when it ends.
-                waiting.update((held[0], sys.maxsize) for held in sweep.held)
-            population._waiting_writes = (pending, waiting)
+        if sweep is not None:
+            sweep.note()  # its writes join the queue when it ends
+        if len(pending) > (own is not None) and not _note_writes(population, pending):
+            model._flush_pending_writes()
+            return self._occupancy()
         return occupancy
 
     @staticmethod

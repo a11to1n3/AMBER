@@ -64,10 +64,10 @@ class Population:
         # columns or the rows directly: ``held.settle(self)`` writes them
         # (a grid's queued placements, see ambr.environments).
         self._held_writes: Any = None
-        # The model's pending writes and, by column, how many waited there at
-        # the last call of a grid's helper, which leaves them waiting: a
-        # flush that raises keeps these (see Model._apply_kept_writes).
-        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None
+        # The model's pending writes and, by column, those that the last call
+        # of a grid's helper left waiting there: a flush that raises keeps
+        # these (see Model._apply_kept_writes).
+        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
 
     def __getstate__(self) -> Dict[str, Any]:
         """The state of a copy or a pickle: the table with the held writes in it.
