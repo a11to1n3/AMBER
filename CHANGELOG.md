@@ -54,14 +54,17 @@
   it stood for the whole agent table, as a list that never held an agent
   object still does, and as `model.agents` does after `pop` or `clear` took
   its last agent.
-- While a method call on a list's agents runs, an agent taken out of the
-  list before its turn is not called and no other agent loses its turn, and
-  an agent put into the list is called after the others in the same call,
-  unless the call reached it before it was taken out of the list: an agent
-  that moves itself to the end of the list is called once.
-  Before, taking an agent out of `model.agents` during `agents.step()` made
-  the next agent lose its turn. `sort` and `reverse` on the list during the
-  call set the order of the next call.
+- A method call on a list's agents, such as `agents.step()`, calls the
+  agents that the list holds when it starts, in their order then. An agent
+  taken out of the list before its turn is not called and no other agent
+  loses its turn; an agent put back before its turn keeps that turn. An
+  agent new to the list, such as one that `model.add_agents` makes during
+  the call, is called from the next call on, as with Mesa's `do`,
+  `where(...).step()` and `activate_agents()`. Before, taking an agent out
+  of `model.agents` during `agents.step()` made the next agent lose its
+  turn, and an agent added during the call was called in it after the
+  others. `sort` and `reverse` on the list during the call set the order of
+  the next call.
 - `agents.of_type(AgentClass)` returns a view of the agents that are
   instances of a class, subclasses included, in list order. It is a view like
   the one `where` returns, and `view.of_type(AgentClass)` narrows a view. The

@@ -205,11 +205,12 @@ list of the model and the agent table. On a list that is not
 A list whose agents have all left it is empty: its columns have no values and
 a column write to it changes no agent.
 
-While a method call on a list's agents runs, such as ``agents.step()``, an
-agent taken out of the list before its turn is not called and no other agent
-loses its turn; an agent put into the list, for example by
-``model.add_agents``, is called after the others in the same call, unless the
-call reached it before it was taken out of the list.
+A method call on a list's agents, such as ``agents.step()``, calls the
+agents that the list holds when it starts, in their order then. An agent
+taken out of the list before its turn is not called and no other agent loses
+its turn; an agent put back before its turn keeps that turn. An agent new to
+the list, for example one that ``model.add_agents`` makes during the call, is
+called from the next call on.
 ``model.activate_agents(...)`` and ``model.stage_agents(...)`` call the
 agents that the model has when they start, without those removed before
 their turn.

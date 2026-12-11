@@ -117,6 +117,10 @@ Mesa calls and their AMBER counterparts
 
 In the right column, ``self`` is the model unless the entry names an agent.
 
+As Mesa's ``do`` does, ``self.agents.step()`` and ``self.activate_agents()``
+call the agents that exist when they start, in their order then: an agent
+added while they run acts from the next step.
+
 .. list-table::
    :header-rows: 1
    :widths: 46 54
@@ -176,8 +180,10 @@ In the right column, ``self`` is the model unless the entry names an agent.
    * - ``mesa.experimental.continuous_space.ContinuousSpace``
      - ``am.SpaceEnvironment``
    * - ``mesa.visualization.SolaraViz``
-     - ``am.plot_timeseries(results)`` and ``am.plot_grid(results.agents)``,
-       which draw matplotlib figures, the second from columns ``x`` and ``y``
+     - ``am.animate(model, steps=100)``, which records a run and plays it in
+       a browser (:doc:`viewer`), or ``am.plot_timeseries(results)`` and
+       ``am.plot_grid(results.agents)``, which draw matplotlib figures, the
+       second from columns ``x`` and ``y``
 
 .. _from-mesa-differences:
 
@@ -216,11 +222,6 @@ its id. A ``for`` loop that removes agents iterates a copy of the list,
 ``self.activate_agents(mode="random")`` draws the order from ``self.rng``, and
 Mesa's ``shuffle_do`` from ``self.random``. A model that shuffles its agents
 therefore does not repeat a Mesa run number for number.
-
-**An agent added during a step acts in it.** ``self.agents.step()`` also
-calls the agents that are added while it runs; Mesa's ``do`` does not.
-``self.activate_agents()`` calls the agents that exist when it starts, in
-the same order, so the new ones wait for the next step.
 
 **Results are Polars DataFrames.** ``results.model.to_pandas()`` converts one
 to pandas after ``pip install 'ambr[pandas]'``.

@@ -533,10 +533,8 @@ class _Parent(am.Agent):
             self.model.add_agents(1, agent_class=_Parent)
 
 
-@pytest.mark.parametrize("call, first_step", [
-    ("self.agents.step()", [0, 1, 2]), ("self.activate_agents()", [0, 1]),
-])
-def test_agents_added_during_a_step(call, first_step):
+@pytest.mark.parametrize("call", ["self.agents.step()", "self.activate_agents()"])
+def test_agents_added_during_a_step(call):
     class Family(am.Model):
         def setup(self):
             self.called = []
@@ -548,7 +546,7 @@ def test_agents_added_during_a_step(call, first_step):
     assert f"``{call}``" in PAGE
     model = Family({"steps": 2, "seed": 0})
     model.run()
-    assert [agent for t, agent in model.called if t == 0] == first_step
+    assert [agent for t, agent in model.called if t == 0] == [0, 1]
     assert [agent for t, agent in model.called if t == 1] == [0, 1, 2]
 
 

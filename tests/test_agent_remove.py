@@ -781,13 +781,13 @@ def test_a_method_call_on_a_view_passes_over_a_removed_agent():
     assert results.agents["id"].to_list() == [2, 4]
 
 
-def test_agents_born_during_a_method_call_are_called_in_it():
+def test_agents_born_during_a_method_call_are_called_from_the_next_one():
     class Parent(am.Agent):
         def step(self):
             CALLED.append((self.model.t, self.id))
-            if self.id == 0:
+            if self.model.t == 0 and self.id == 0:
                 self.model.add_agents(2, agent_class=Parent)
-            if self.id == 1:
+            if self.model.t == 0 and self.id == 1:
                 self.model.agents.by_id(3).remove()
 
     class Model(am.Model):
@@ -798,9 +798,11 @@ def test_agents_born_during_a_method_call_are_called_in_it():
             self.agents.step()
 
     CALLED.clear()
-    _run(Model, steps=1)
-    # Agent 2 was born in the call; agent 3 was too, and left before its turn.
-    assert _steps(0) == [0, 1, 2]
+    model, _results = _run(Model, steps=2)
+    # Agents 2 and 3 were born in the first call; agent 3 left in it.
+    assert _steps(0) == [0, 1]
+    assert _steps(1) == [0, 1, 2]
+    assert [a.id for a in model.agents] == [0, 1, 2]
 
 
 def test_a_list_only_removal_during_a_method_call_on_that_list():
@@ -832,7 +834,7 @@ def test_other_list_changes_during_a_method_call_on_that_list():
             CALLED.append((0, self.id))
             if self.id == 0:
                 roster = HELD[0].agents
-                # Agent 4 joins the call, after the others.
+                # Agent 4 is new to the list: the next call reaches it.
                 roster.insert(0, self.model.agents.by_id(4))
                 # Agent 2 leaves before its turn.
                 roster[:] = [agent for agent in roster if agent.id != 2]
@@ -849,14 +851,14 @@ def test_other_list_changes_during_a_method_call_on_that_list():
     model._ensure_setup()
     HELD.append(am.AgentList(model, list(model.agents)[:4]))
     HELD[0].poke()
-    assert _steps(0) == [0, 1, 3, 4]
+    assert _steps(0) == [0, 1, 3]
     assert [a.id for a in HELD[0]] == [3, 1, 0, 4]
     CALLED.clear()
     HELD[0].call("poke")
     assert _steps(0)[:1] == [3]
 
 
-def test_agents_put_into_a_list_after_a_removal_join_the_running_call():
+def test_agents_put_into_a_list_after_a_removal_wait_for_the_next_call():
     class Poker(am.Agent):
         def poke(self):
             CALLED.append((0, self.id))
@@ -878,11 +880,12 @@ def test_agents_put_into_a_list_after_a_removal_join_the_running_call():
     model._ensure_setup()
     HELD.append(am.AgentList(model, list(model.agents)[:3]))
     HELD[0].poke()
-    assert _steps(0) == [0, 2, 3, 4]
+    assert _steps(0) == [0, 2]
+    assert [a.id for a in HELD[0]] == [0, 2, 3, 4]
     assert [a.id for a in model.agents] == [0, 1, 2, 3, 4, 6]
 
 
-def test_an_agent_born_after_a_removal_joins_the_running_call():
+def test_an_agent_born_after_a_removal_waits_for_the_next_call():
     class Parent(am.Agent):
         def step(self):
             CALLED.append((self.model.t, self.id))
@@ -903,7 +906,7 @@ def test_an_agent_born_after_a_removal_joins_the_running_call():
 
     CALLED.clear()
     model, _results = _run(Model, steps=1)
-    assert _steps(0) == [0, 2, 3, 5]
+    assert _steps(0) == [0, 2, 3]
     assert [a.id for a in model.agents] == [0, 2, 3, 5]
 
 
@@ -934,8 +937,9 @@ def _last_to_back_then_self(agent):
         (_to_back, [0, 1, 2, 3], [0, 1, 2, 3]),
         (_to_front, [0, 1, 2, 3], [3, 2, 1, 0]),
         (_out_and_back, [0, 1, 2, 3], [0, 1, 2, 3]),
-        # Agent 2 moves behind agent 3 before its turn.
-        (_last_to_back_then_self, [0, 1, 3, 2], [0, 1, 3, 2]),
+        # Agent 2 is moved behind agent 3 before its turn and keeps the
+        # turn: the new order is that of the next call.
+        (_last_to_back_then_self, [0, 1, 2, 3], [0, 1, 2, 3]),
     ],
     ids=["back", "front", "removed and added", "another agent first"],
 )

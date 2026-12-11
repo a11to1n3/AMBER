@@ -725,17 +725,14 @@ class _BaseView:
         # runs (ambr._sweep), so reads and writes skip the column descriptors
         # and the write queue.
         sweep = None if traced else _sweep.begin(model, method_name, len(self))
-        # The calls go through a copy of the agents. An agent taken out of
-        # the list during the sweep is replaced there by a stand-in: it is
-        # not called if its turn had not come, and no other agent loses its
-        # turn. An agent appended to the list during a sweep of the list
-        # itself is called after the others, unless its turn came before it
-        # was taken out of the list.
+        # The calls go through a copy of the agents, in their order when the
+        # sweep starts. An agent taken out of the list during the sweep is
+        # replaced there by a stand-in: it is not called if its turn had not
+        # come, and no other agent loses its turn. Put back before its turn,
+        # it gets the turn back. An agent new to the list is called from the
+        # next sweep on.
         root = self._root()
-        calls = Calls(
-            list(ordered), getattr(root, "__dict__", {}).get("_agent_objects"),
-            grows=self is root and not monitor._in_replay,
-        )
+        calls = Calls(list(ordered), getattr(root, "__dict__", {}).get("_agent_objects"))
         ordered = calls.start()
         running_calls.append(calls)
         results = []
@@ -1212,8 +1209,9 @@ class _Roster(list):
     ids of its agents only after a change.
 
     While a method call on the list's agents runs, such as
-    ``agents.step()``, an agent put into the list joins the call and an
-    agent taken out is passed over (``ambr.base.Calls``). A new order of
+    ``agents.step()``, an agent taken out of the list is passed over, and
+    one put back before its turn keeps that turn; an agent new to the list
+    is called from the next call on (``ambr.base.Calls``). A new order of
     the list, from ``sort`` or ``reverse``, is that of the next call.
     """
 

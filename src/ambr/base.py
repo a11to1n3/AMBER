@@ -358,15 +358,16 @@ class Calls:
 
     ``source`` is the list of agent objects that the sweep's agent list
     holds, if any: an agent taken out of that list during the sweep is
-    dropped too, and with ``grows`` an agent appended to it joins the sweep
-    (:func:`roster_added`, :func:`roster_removed`). An agent that is dropped
-    after its turn came and then appended again has had its call: such a
-    sweep is iterated through :meth:`start`, which shows whose turn came.
+    dropped too (:func:`roster_removed`), and an agent put back into it
+    before its turn came gets that turn back (:func:`roster_added`). An agent
+    new to the list is not called: a sweep calls the agents it started with,
+    in their order then. Such a sweep is iterated through :meth:`start`,
+    which shows whose turn came.
     """
 
-    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "grows", "turns", "called")
+    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "turns", "dropped")
 
-    def __init__(self, agents: List[Any], source: Any = None, grows: bool = False) -> None:
+    def __init__(self, agents: List[Any], source: Any = None) -> None:
         self.agents = agents
         # The place of each agent in ``agents``, once an agent was dropped,
         # and whether ``agents`` holds an agent at more than one place.
@@ -374,26 +375,29 @@ class Calls:
         self.repeated = False
         self.skipped: List[int] = []
         self.source = source
-        self.grows = grows
         self.turns: Any = None
-        # The agents that were dropped after their turn came, by object id.
-        self.called: Dict[int, Any] = {}
+        # The places of agents that were dropped before their turn came, by
+        # object id: an agent put back into the list gets them back.
+        self.dropped: Dict[int, List[int]] = {}
 
     def start(self) -> Any:
         """The iterator over ``agents`` that makes the calls."""
         self.turns = iter(self.agents)
         return self.turns
 
-    def add(self, agent: Any) -> None:
-        """Call ``agent`` after the agents the sweep already has."""
-        if id(agent) in self.called:
+    def restore(self, agent: Any) -> None:
+        """Give ``agent`` back the turns it lost when it was dropped, if they have not come."""
+        places = self.dropped.pop(id(agent), None)
+        if places is None:
             return
         agents = self.agents
-        positions = self.positions
-        if positions is not None:
-            self.repeated = self.repeated or id(agent) in positions
-            positions[id(agent)] = len(agents)
-        agents.append(agent)
+        begun = len(agents) - self.turns.__length_hint__()
+        places = [index for index in places if index >= begun]
+        if not places:
+            return
+        for index in places:
+            agents[index] = agent
+        self.positions[id(agent)] = places[0]
 
     def drop(self, agent: Any) -> None:
         """Do not call ``agent`` if its turn has not come."""
@@ -410,9 +414,10 @@ class Calls:
             places = [index for index, item in enumerate(agents) if item is agent]
         # The number of agents whose turn has come.
         begun = 0 if self.turns is None else len(agents) - self.turns.__length_hint__()
+        waiting = [index for index in places if index >= begun]
+        if waiting and self.turns is not None:
+            self.dropped[id(agent)] = waiting
         for index in places:
-            if index < begun:
-                self.called[id(agent)] = agent
             agents[index] = SkippedAgent(self, index)
 
     def results(self, results: List[Any]) -> List[Any]:
@@ -429,11 +434,11 @@ running_calls: List[Calls] = []
 
 
 def roster_added(roster: Any, agents: Any) -> None:
-    """Agents were appended to ``roster``: they join the running sweeps of its list."""
+    """Agents were put into ``roster``: those that its running sweeps dropped get their turns back."""
     for calls in tuple(running_calls):
-        if calls.source is roster and calls.grows:
+        if calls.source is roster and calls.dropped:
             for agent in agents:
-                calls.add(agent)
+                calls.restore(agent)
 
 
 def roster_removed(roster: Any, agents: Any) -> None:
