@@ -9,10 +9,12 @@ random generator and the agent tables.
 """
 
 import copy
+import gc
 import importlib.util
 import pickle
 import random
 import warnings
+import weakref
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -1216,6 +1218,36 @@ def test_a_model_run_gives_the_table_of_a_run_with_table_scans(contract):
 
 
 # --- the pending writes of the helpers --------------------------------------------
+
+
+class Stopping(GridModel):
+    """A model whose agents rewrite an attribute in a sweep, and whose second step raises."""
+
+    class Rewriter(am.Agent):
+        def step(self):
+            self.score = self.score
+            self.model.grid.get_agent_at_pos((0, 0))
+
+    def setup(self):
+        self.grid = GridEnvironment(self, size=20)
+        self.add_agents(80, agent_class=self.Rewriter, score=1)
+        for agent in self.agents:
+            self.grid.add_agent_from_id(agent.id, (agent.id % 20, agent.id // 20))
+
+    def step(self):
+        self.agents.step()
+        if self.t:
+            raise RuntimeError("stop")
+
+
+def test_a_model_whose_run_raised_is_freed():
+    model = Stopping({"show_progress": False, "steps": 3})
+    with pytest.raises(RuntimeError, match="stop"):
+        model.run()
+    left = weakref.ref(model)
+    del model
+    gc.collect()
+    assert left() is None
 
 
 def test_other_code_changes_only_its_own_pending_entries():

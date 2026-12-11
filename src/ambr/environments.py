@@ -353,7 +353,10 @@ class _Occupancy:
     )
 
     def __init__(self, population: Population, dimensions: Tuple, hand_outs: int) -> None:
-        self.population = population
+        # Weak, as the index is kept in _INDEXES for as long as the grid
+        # lives: the population can hold the model (in its records of
+        # sweeps), and the model the grid.
+        self.population = weakref.ref(population)
         self.dimensions = dimensions
         self.sizes: Tuple[int, ...] = ()
         self.position_count = population._change_count(_GRID_POSITION)
@@ -945,7 +948,7 @@ class GridEnvironment(Environment):
             return None
         if (
             occupancy is None
-            or occupancy.population is not population
+            or occupancy.population() is not population
             or occupancy.dimensions != dimensions
         ):
             return self._index(model, state, population, dimensions)
@@ -1039,7 +1042,7 @@ class GridEnvironment(Environment):
         if not occupancy.object_column or (queue is not None and queue.changed):
             return False
         if queue is None:
-            population = occupancy.population
+            population = occupancy.population()
             queue = _GridWrites(
                 (), population._change_counts, occupancy.cells, weakref.ref(self.model)
             )
