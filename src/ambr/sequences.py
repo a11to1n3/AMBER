@@ -1050,7 +1050,10 @@ class _BaseView:
             new_columns.append(folded)
 
         # Reductions may commit repeatedly within a step.
-        model._set_frame(df.with_columns(new_columns))
+        model._set_frame(
+            df.with_columns(new_columns),
+            changed_columns=[column.name for column in new_columns],
+        )
         if model._listed_agents:
             model._written_columns.update(values)
         for column in new_columns:

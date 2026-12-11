@@ -1,8 +1,9 @@
-from typing import Any, Dict, Iterable, List, Optional, Union, TYPE_CHECKING, Type
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union, TYPE_CHECKING, Type
 import warnings
 import polars as pl
 import numpy as np
 
+from . import base
 from ._deprecation import warn_deprecated
 from .base import end_active_sweep, queue_sweep_rewrites
 from .gpu import host_value
@@ -56,6 +57,48 @@ class Population:
         # queue, until the next flush (see ambr.base).
         self._sweep_rewrites: List[Any] = []
 
+        # Change counts of the columns that code keeps an index of (see
+        # _change_count). The dict object never changes.
+        self._change_counts: Dict[str, int] = {}
+        # Writes of ``held.columns`` that their owner queued and that belong
+        # in the table before code reads it from here or changes those
+        # columns or the rows directly: ``held.settle(self)`` writes them
+        # (a grid's queued placements, see ambr.environments).
+        self._held_writes: Any = None
+        # The model's pending writes; by column, those that the last call of
+        # a grid's helper left waiting there; and a weak reference to the
+        # model. Code that reads the table from here, or changes it, finds
+        # them in it (see _store_waiting), and a flush that raises keeps
+        # them (see Model._apply_kept_writes).
+        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, Any], Any]] = None
+
+    def __getstate__(self) -> Dict[str, Any]:
+        """The state of a copy or a pickle: the table with the held writes in it.
+
+        The held writes stay queued in a model, which holds this population
+        and not the copy.
+        """
+        self._store_waiting()
+        held = self._held_writes
+        if held is not None:
+            held.settle(self)
+        return {**self.__dict__, "_held_writes": None, "_waiting_writes": None}
+
+    def _store_waiting(self) -> None:
+        """Write the agent writes that a call of a grid's helper left waiting into the table.
+
+        The reads and changes of the table here come after that call, which
+        applies every pending write when the grid reads the table.
+        """
+        sweep = base._active_sweep
+        if sweep is not None and sweep.noted is not None:
+            end_active_sweep()  # its writes join the queue
+        waiting = self._waiting_writes
+        if waiting is not None:
+            model = waiting[2]()
+            if model is not None:
+                model._flush_waiting_writes()
+
     def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
         """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
 
@@ -64,13 +107,47 @@ class Population:
         apply after the change, as when every agent write is queued.
         """
         end_active_sweep()
+        names = None if columns is None else set(columns)
+        held = self._held_writes
+        if held is not None and (names is None or not held.columns.isdisjoint(names)):
+            held.settle(self)
         records = self.__dict__.get("_sweep_rewrites")
         if records:
-            queue_sweep_rewrites(records, None if columns is None else set(columns))
+            queue_sweep_rewrites(records, names)
+
+    def _change_count(self, column: str) -> int:
+        """A count that rises whenever the rows of the table may hold other values of ``column``.
+
+        Every change of the table through this class or the model counts
+        when it may change the column's values in the rows the table has,
+        remove rows or change their order. Rows added at the end
+        (:meth:`add_agent`, :meth:`batch_add_agents`) do not count: the
+        earlier rows keep their values unless the column's type changes. An
+        index built from the column is therefore right for the rows it has
+        read while the count and the column's type stay the same. The first
+        call for a column starts its count. A table object edited in place
+        (``frame.replace_column(...)``) is not counted.
+        """
+        return self._change_counts.setdefault(column, 0)
+
+    def _count_change(self, columns: Optional[Iterable[str]] = None) -> None:
+        """Count a change of ``columns``; of the rows, or of any column, when None."""
+        counts = self._change_counts
+        if columns is None:
+            for name in counts:
+                counts[name] += 1
+        else:
+            for name in columns:
+                if name in counts:
+                    counts[name] += 1
 
     @property
     def data(self) -> pl.DataFrame:
         """Read the agent table (single system of record)."""
+        self._store_waiting()
+        held = self._held_writes
+        if held is not None:
+            held.settle(self)
         return self._data
 
     @data.setter
@@ -81,15 +158,31 @@ class Population:
             "agents.set(**cols) / agents.col = values (or Model agents_df)",
             stacklevel=3,
         )
+        self._store_waiting()
         self._before_edit()
         self._data = value
+        if self._change_counts:
+            self._count_change()
 
-    def replace_frame(self, df: pl.DataFrame, columns: Optional[Iterable[str]] = None) -> None:
+    def replace_frame(
+        self,
+        df: pl.DataFrame,
+        columns: Optional[Iterable[str]] = None,
+        *,
+        changed: Optional[Iterable[str]] = None,
+    ) -> None:
         """Replace the table without deprecation (Model write path only).
 
         ``columns`` names the columns whose values may change; None means any.
+        ``changed`` names them for the change counts alone, for a caller
+        that leaves ``columns`` None: the new table then has the rows of the
+        old one, in their order.
         """
         self._before_edit(columns)
+        if self._change_counts:
+            named = columns if changed is None else changed
+            # A table of another height has other rows, whatever was named.
+            self._count_change(None if df.height != self._data.height else named)
         self._data = df
 
     @property
@@ -112,6 +205,11 @@ class Population:
         data = self._data
         if data.is_empty():
             return new_df
+        if any(data.schema.get(name, dtype) != dtype != pl.Null
+               for name, dtype in new_df.schema.items()):
+            # The values decide the type of such a column.
+            self._store_waiting()
+            data = self._data
 
         # The table's columns in order, then the new ones in the order given,
         # so the column order does not depend on string hashing.
@@ -173,6 +271,18 @@ class Population:
 
     def add_agent(self, agent_id: int, step: int = 0, **attributes):
         """Adds a single agent to the population."""
+        waiting = self._waiting_writes
+        if waiting is not None and any(
+            agent_id in writes and agent_id not in writes.fresh for writes in waiting[1].values()
+        ):
+            # These writes belong to the rows the table has, not the new one.
+            self._store_waiting()
+        held = self._held_writes
+        if held is not None:
+            # Held writes belong to the rows the table has: one for this id
+            # is not for the new row, and a value that the new row has for
+            # a held column is aligned with the values of that column.
+            held.settle(self, (agent_id,) if held.columns.isdisjoint(attributes) else None)
         row = {'id': agent_id, 'step': step, **attributes}
 
         # Ensure all schema columns are present
@@ -193,6 +303,11 @@ class Population:
         ``attributes`` holds the columns by name in a dict, so that one can be
         named ``count`` or ``step``.
         """
+        self._store_waiting()
+        held = self._held_writes
+        if held is not None and not held.columns.isdisjoint(attributes):
+            # The new values are aligned with the values of the column.
+            held.settle(self)
         start_id = self._data['id'].max() + 1 if not self._data.is_empty() else 0
         ids = range(start_id, start_id + count)
 
@@ -227,7 +342,7 @@ class Population:
         self._data = self._align_and_concat(new_df)
 
     def get_agent_value(self, agent_id: int, column: str) -> Any:
-        res = self._data.filter(pl.col("id") == agent_id).select(column)
+        res = self.data.filter(pl.col("id") == agent_id).select(column)
         if res.is_empty():
             raise KeyError(f"Agent {agent_id} not found")
         return res.item(0, 0)
@@ -242,6 +357,7 @@ class Population:
 
     def _set_agent_value(self, agent_id: int, column: str, value: Any) -> None:
         """Internal single-cell write (no deprecation warning)."""
+        self._store_waiting()
         self._before_edit((column,))
         if hasattr(value, 'dtype'):  # Handle numpy scalars
             if np.issubdtype(value.dtype, np.integer):
@@ -262,6 +378,8 @@ class Population:
             .otherwise(pl.col(column))
             .alias(column)
         )
+        if self._change_counts:
+            self._count_change((column,))
 
     def batch_update(self, updates: Dict[str, Union[np.ndarray, list]], selector: Optional[pl.Expr] = None):
         """Deprecated: use ``agents.set(**cols)`` or ``agents.where(...).set(...)``."""
@@ -276,7 +394,11 @@ class Population:
         updates: Dict[str, Union[np.ndarray, list]],
         selector: Optional[pl.Expr] = None,
     ) -> None:
+        self._store_waiting()
         self._before_edit(updates)
+        held = self._held_writes
+        if held is not None and selector is not None:
+            held.settle(self)  # the selector may read a held column
         if selector is None:
             self._data = self._data.with_columns([
                 pl.Series(k, v) for k, v in updates.items()
@@ -291,6 +413,8 @@ class Population:
                     .alias(col)
                 )
             self._data = self._data.with_columns(cols)
+        if self._change_counts:
+            self._count_change(updates)
 
     def batch_update_by_ids(self, ids: Union[list, np.ndarray], data: Dict[str, Union[list, np.ndarray, Any]]):
         """Deprecated: use ``agents.at[ids].set(**data)``."""
@@ -305,7 +429,11 @@ class Population:
         ids: Union[list, np.ndarray],
         data: Dict[str, Union[list, np.ndarray, Any]],
     ) -> None:
+        self._store_waiting()
         self._before_edit(data)
+        held = self._held_writes
+        if held is not None:
+            held.settle(self)  # the join below may repeat rows
         id_series = pl.Series("id", ids)
         count = len(ids)
 
@@ -334,6 +462,9 @@ class Population:
             )
 
         self._data = self._data.with_columns(cols).drop([f"{col}_new" for col in data.keys()])
+        if self._change_counts:
+            # The join may have changed the rows or their order.
+            self._count_change()
 
     def create_batch_context(self):
         """Legacy batched-update context manager.

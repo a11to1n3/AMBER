@@ -3,16 +3,23 @@ Environment implementations for AMBER framework.
 Supports different types of spatial and network topologies.
 """
 
-from typing import List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from types import MethodType
+from itertools import compress, product
+import operator
+import weakref
 import polars as pl
 import numpy as np
 import networkx as nx
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
+from . import base
 from ._deprecation import warn_deprecated
+from .agent import queue_agent_write
 from .base import end_active_sweep
+from .model import Model, _ColumnWrites, _noted
+from .population import Population
 
 try:  # optional fast path for large-N neighbour queries
     from scipy.spatial import cKDTree as _cKDTree
@@ -44,6 +51,667 @@ def _with_object_values(df: pl.DataFrame, column: str, updates: dict) -> pl.Data
     current = _object_values(df, column)
     values = [updates[i] if i in updates else v for i, v in zip(ids, current)]
     return df.with_columns(pl.Series(column, values, dtype=pl.Object))
+
+_GRID_POSITION = "grid_position"
+
+
+class _GridWrites(_ColumnWrites):
+    """The pending ``grid_position`` writes of a grid's occupancy helpers.
+
+    The occupancy helpers queue each placement here, in
+    ``model._pending_writes``, instead of rewriting the column at once: an
+    agent reads its new position as a pending write, and the next read of
+    the agent table writes the column. While only the helpers wrote here,
+    the flush writes the column whole, as an Object column that holds the
+    queued tuples (``whole_column``): the column that a rewrite at each
+    placement gives.
+
+    A write by other code (``agent.grid_position = ...``) comes after the
+    helpers' moves, as if each move were in the table already: from then on
+    ``moves`` holds the helpers' moves and ``others`` the entries of other
+    code, which are all that the dict methods of other code change. The
+    dict itself shows both, the other code's entry first, to the agents
+    that read their position. The flush writes the moves as the Object
+    column and then applies the other entries one by one, like any pending
+    writes (``parts``). The next helper call flushes them and takes the
+    positions they leave into the index.
+
+    Code that reads the table from the ``Population`` itself, or changes
+    positions, ids or rows there, finds each placement in the table, as
+    after a rewrite at each placement: the population calls ``settle``
+    first (see ``Population._held_writes``), which writes the moves at once
+    and leaves the entries of other code queued.
+
+    ``expected`` holds the table's cells as the index last saw them.
+    ``written`` holds the cells the flush or ``settle`` wrote, when the
+    table still had the expected ones; ``flushed`` says that the table took
+    them, ``settled`` that ``settle`` wrote them while the queue stayed in
+    ``model._pending_writes``, and ``count`` is the column's change count
+    after that (``counts`` holds the counts). ``model`` is a weak reference
+    to the model whose queue this is.
+    """
+
+    __slots__ = ("moves", "others", "expected", "written", "flushed", "settled", "counts",
+                 "count", "model")
+
+    # The columns whose direct changes come after the queued moves.
+    columns = frozenset((_GRID_POSITION, "id"))
+
+    def __init__(self, entries: Any = (), counts: Optional[Dict[str, int]] = None,
+                 expected: Optional[list] = None, model: Any = None) -> None:
+        super().__init__(entries, None, None)
+        self.moves: Optional[Dict[Any, Any]] = None
+        self.others: Optional[Dict[Any, Any]] = None
+        self.expected = expected
+        self.written: Optional[list] = None
+        self.flushed = False
+        self.settled = False
+        self.counts = counts
+        self.count: Optional[int] = None
+        self.model = model
+
+    @staticmethod
+    def _moved(frame: pl.DataFrame, moves: Dict[Any, Any]) -> Optional[Tuple[list, list]]:
+        """The column's cells in ``frame`` and the cells with ``moves``; None without an Object column."""
+        if "id" not in frame.columns or _GRID_POSITION not in frame.columns:
+            return None
+        column = frame.get_column(_GRID_POSITION)
+        if column.dtype != pl.Object:
+            return None
+        cells = column.to_list()
+        return cells, list(map(moves.get, frame.get_column("id").to_list(), cells))
+
+    def whole_column(self, frame: pl.DataFrame) -> Optional[pl.Series]:
+        """The column with the queued positions, in ``frame`` row order.
+
+        None when other code wrote here, or when the column does not hold
+        Python objects: the flush then applies the entries one by one.
+        """
+        self.written = None
+        moved = None if self.others is not None else self._moved(frame, self)
+        if moved is None:
+            return None
+        cells, values = moved
+        self._took(cells, values)
+        return pl.Series(_GRID_POSITION, values, dtype=pl.Object)
+
+    def _took(self, cells: list, values: list) -> None:
+        """Keep ``values`` as the cells written, when they went over the expected cells.
+
+        Rows that the table has after the expected ones were added since
+        the index last read it; the index reads them itself.
+        """
+        expected = self.expected
+        known = -1 if expected is None else len(expected)
+        if len(cells) == known:
+            self.written = values if cells == expected else None
+        elif len(cells) > known >= 0 and cells[:known] == expected:
+            self.written = values[:known]
+        else:
+            self.written = None
+
+    def parts(self, frame: pl.DataFrame) -> Optional[Tuple[pl.Series, Dict[Any, Any]]]:
+        """The column with the helpers' moves, and the entries of other code to apply to it."""
+        moved = self._moved(frame, self.moves) if self.moves else None
+        if moved is None:
+            return None
+        return pl.Series(_GRID_POSITION, moved[1], dtype=pl.Object), self.others
+
+    def kept(self) -> Tuple[Dict[Any, Any], Dict[Any, Any]]:
+        """The helpers' moves, which a flush that raises keeps, and the entries of other code."""
+        if self.others is None:
+            return self, {}
+        return _GridWrites(self.moves), self.others
+
+    def applied(self) -> None:
+        self.flushed = True
+        self.count = None if self.counts is None else self.counts.get(_GRID_POSITION)
+
+    def settle(self, population: Population, ids: Any = None) -> None:
+        """Write the helpers' queued moves into ``population``'s table at once.
+
+        With ``ids``, only when one of them has a queued move. Nothing is
+        written once the queue has left ``model._pending_writes``: the flush
+        writes it, and a model that drops its pending writes drops these.
+        """
+        model = None if self.model is None else self.model()
+        pending = None if model is None else model.__dict__.get("_pending_writes")
+        if self.settled or type(pending) is not dict or pending.get(_GRID_POSITION) is not self:
+            if population._held_writes is self:
+                population._held_writes = None
+            return
+        moves = self if self.others is None else self.moves
+        if not moves:
+            return
+        if ids is not None:
+            try:
+                if not any(agent_id in moves for agent_id in ids):
+                    return
+            except TypeError:  # an id that cannot be hashed has no queued move
+                return
+        frame = population._data
+        moved = self._moved(frame, moves)
+        if moved is None:
+            return
+        cells, values = moved
+        population._data = frame.with_columns(pl.Series(_GRID_POSITION, values, dtype=pl.Object))
+        population._count_change((_GRID_POSITION,))
+        population._held_writes = None
+        # The moves are in the table; the entries of other code stay queued.
+        dict.clear(self)
+        if self.others:
+            self.moves.clear()
+            dict.update(self, self.others)
+        else:
+            del pending[_GRID_POSITION]
+        self._took(cells, values)
+        self.settled = self.flushed = True
+        self.count = None if self.counts is None else self.counts.get(_GRID_POSITION)
+
+    def _split(self) -> Dict[Any, Any]:
+        """The entries of other code, kept apart from the helpers' moves from the first one on."""
+        others = self.others
+        if others is None:
+            self.moves = dict(self)
+            others = self.others = {}
+            self.changed = True
+        return others
+
+    def _show(self, key: Any) -> None:
+        """Show the helpers' move for ``key`` again, if any, once other code's entry is gone."""
+        if key in self.moves:
+            dict.__setitem__(self, key, self.moves[key])
+        else:
+            dict.pop(self, key, None)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        self._split()[key] = value
+        dict.__setitem__(self, key, value)
+
+    def __delitem__(self, key: Any) -> None:
+        others = self.others
+        if others and key in others:
+            del others[key]
+            self._show(key)
+        elif not dict.__contains__(self, key):
+            raise KeyError(key)
+
+    def pop(self, key: Any, *default: Any) -> Any:
+        others = self.others
+        if others and key in others:
+            value = others.pop(key)
+            self._show(key)
+            return value
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)  # a move of the helpers stays
+        if default:
+            return default[0]
+        raise KeyError(key)
+
+    def popitem(self) -> Tuple[Any, Any]:
+        others = self.others
+        if not others:
+            raise KeyError("popitem(): dictionary is empty")
+        key, value = others.popitem()
+        self._show(key)
+        return key, value
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        others = self.others
+        if others and key in others:
+            return others[key]
+        self[key] = default
+        return default
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __ior__(self, other: Any) -> "_GridWrites":
+        self.update(other)
+        return self
+
+    def clear(self) -> None:
+        others = self.others
+        if others:
+            keys = list(others)
+            others.clear()
+            for key in keys:
+                self._show(key)
+
+    def __reduce__(self) -> Any:
+        # A copy belongs to no index; it keeps the helpers' moves and the
+        # entries of other code.
+        if self.others is None:
+            return _copied_writes, (dict(self), None)
+        return _copied_writes, (dict(self.moves), dict(self.others))
+
+
+def _copied_writes(moves: Dict[Any, Any], others: Optional[Dict[Any, Any]]) -> _GridWrites:
+    writes = _GridWrites(moves)
+    if others is not None:
+        writes._split()
+        writes.update(others)
+    return writes
+
+
+def _cell_number(position: Tuple, sizes: Tuple[int, ...]) -> int:
+    """The row-major number of the grid cell that equals ``position``, or -1."""
+    if len(position) != len(sizes):
+        return -1
+    number = 0
+    for value, size in zip(position, sizes):
+        if type(value) is not int:
+            # 2.0 and True equal the cell coordinates 2 and 1; 2.5 equals none.
+            try:
+                whole = int(value)
+                if whole != value:
+                    return -1
+            except (TypeError, ValueError, OverflowError):
+                return -1
+            value = whole
+        if not 0 <= value < size:
+            return -1
+        number = number * size + value
+    return number
+
+
+def _holds_positions(dtype: Any) -> bool:
+    """Whether a column of this type can hold tuples or lists; False for None, a missing column."""
+    return dtype is not None and (
+        dtype in (pl.Object, pl.Null) or dtype.base_type() in (pl.List, pl.Array)
+    )
+
+
+def _note_writes(model: Any, population: Population, pending: Dict[str, Any]) -> bool:
+    """Note the agent writes that a helper call leaves waiting (see Population._waiting_writes).
+
+    False when the call must apply them instead, as a call that reads the
+    table does: for a column that the table does not have yet, which agents
+    without a value of it then read as None; and when a batch, or many
+    single writes, replaced values that waited.
+    """
+    waiting = population._waiting_writes
+    if waiting is None or waiting[0] is not pending:
+        waiting = population._waiting_writes = (pending, {}, weakref.ref(model))
+    noted = waiting[1]
+    for name, writes in pending.items():
+        if name == _GRID_POSITION:
+            continue
+        if name not in noted:
+            if name not in population._data.columns:
+                return False
+            pending[name] = noted[name] = _noted(writes)
+        elif noted[name] is not writes:
+            return False
+        elif writes.fresh:
+            writes.fresh.clear()
+            if len(writes.replaced) > 1000 + 2 * len(writes):
+                return False
+    return True
+
+
+class _Unindexed(Exception):
+    """The table's ids or positions are not ones the index holds."""
+
+
+class _Occupancy:
+    """Which agent is on which cell of one grid: the index behind the occupancy helpers.
+
+    Built from the ``id`` and ``grid_position`` columns of the agent table
+    and then changed with each placement, so that a lookup does not read the
+    columns. ``agents_at`` maps each position that holds an agent to its id,
+    or to the ids in table row order when several agents share it (other
+    code can write that); ``cell_of`` maps each placed agent to its position
+    and ``rows`` each agent to its table row. The flags of the empty cells
+    and their Fenwick tree, which finds the k-th empty cell in row-major
+    order, are made when a helper first asks for empty cells.
+
+    The index is that of the table's first ``height`` rows while the
+    table's change counts of both columns are ``position_count`` and
+    ``id_count`` (see ``Population._change_count``), the
+    columns have the types ``kinds``, no frame was handed out since
+    ``hand_outs``, and ``queue``, the helpers' own pending writes, are still
+    pending or were flushed and nothing else. Rows added after these are
+    read by :meth:`extend`. ``cells`` holds the column's cells at that
+    point, to compare the table with after a hand-out.
+    ``regular`` is False when the columns hold what the index does not
+    (ids that repeat or are not integers, positions that are not tuples or
+    lists of hashable values): the helpers then scan the table.
+    """
+
+    __slots__ = (
+        "population", "dimensions", "sizes", "position_count", "id_count", "hand_outs",
+        "regular", "object_column", "cells", "rows", "cell_of", "agents_at", "queue",
+        "free", "tree", "free_count", "height", "kinds",
+    )
+
+    def __init__(self, population: Population, dimensions: Tuple, hand_outs: int) -> None:
+        # Weak, as the index is kept in _INDEXES for as long as the grid
+        # lives: the population can hold the model (in its records of
+        # sweeps), and the model the grid.
+        self.population = weakref.ref(population)
+        self.dimensions = dimensions
+        self.sizes: Tuple[int, ...] = ()
+        self.position_count = population._change_count(_GRID_POSITION)
+        self.id_count = population._change_count("id")
+        self.hand_outs = hand_outs
+        self.queue: Optional[_GridWrites] = None
+        self.object_column = False
+        self.cells: Optional[list] = None
+        self.rows: Dict[int, int] = {}
+        self.cell_of: Dict[int, Tuple] = {}
+        self.agents_at: Dict[Tuple, Any] = {}
+        self.free: Optional[bytearray] = None
+        self.tree: Optional[List[int]] = None
+        self.free_count = 0
+        frame = population._data
+        self.height = frame.height
+        self.kinds = self._kinds(frame)
+        try:
+            self._read(frame)
+            self.regular = True
+        except (_Unindexed, TypeError):
+            self.regular = False
+
+    @staticmethod
+    def _kinds(frame: pl.DataFrame) -> Tuple[Any, Any]:
+        """The types of the ``id`` and ``grid_position`` columns; None for a missing one."""
+        schema = frame.schema
+        return schema.get("id"), schema.get(_GRID_POSITION)
+
+    def extend(self, frame: pl.DataFrame) -> bool:
+        """Read the rows ``frame`` has after the indexed ones; False when the index must be built again."""
+        start = self.height
+        if not self.regular or frame.height < start or self._kinds(frame) != self.kinds:
+            return False
+        if "id" not in frame.columns:
+            return False
+        id_column = frame.get_column("id").slice(start)
+        if not id_column.dtype.is_integer() or id_column.null_count():
+            return False
+        ids = id_column.to_list()
+        rows = self.rows
+        if not rows.keys().isdisjoint(ids):
+            return False
+        rows.update(zip(ids, range(start, start + len(ids))))
+        if len(rows) != frame.height:
+            return False
+        if self.cells is not None:
+            cells = frame.get_column(_GRID_POSITION).slice(start).to_list()
+            for agent_id, position in zip(ids, cells):
+                if position is None:
+                    continue
+                kind = type(position)
+                if kind is list:
+                    position = tuple(position)
+                elif kind is not tuple:
+                    return False
+                try:
+                    self.move(agent_id, position)
+                except TypeError:  # not hashable
+                    return False
+            # In place: the pending writes compare the table with this list.
+            self.cells.extend(cells)
+        self.height = frame.height
+        return True
+
+    def _read(self, frame: pl.DataFrame) -> None:
+        sizes = []
+        for size in self.dimensions:
+            size = operator.index(size)  # TypeError: not an integer
+            if size < 0:
+                raise _Unindexed
+            sizes.append(size)
+        self.sizes = tuple(sizes)
+        if "id" not in frame.columns:
+            if frame.height:
+                raise _Unindexed
+            return
+        id_column = frame.get_column("id")
+        if frame.height and (not id_column.dtype.is_integer() or id_column.null_count()):
+            raise _Unindexed
+        ids = id_column.to_list()
+        self.rows = rows = dict(zip(ids, range(len(ids))))
+        if len(rows) != len(ids):
+            raise _Unindexed
+        if _GRID_POSITION not in frame.columns:
+            return
+        column = frame.get_column(_GRID_POSITION)
+        self.object_column = column.dtype == pl.Object
+        if not _holds_positions(column.dtype):
+            raise _Unindexed
+        self.cells = cells = column.to_list()
+        agents_at = self.agents_at
+        cell_of = self.cell_of
+        for agent_id, position in zip(ids, cells):
+            if position is None:
+                continue
+            kind = type(position)
+            if kind is list:
+                position = tuple(position)
+            elif kind is not tuple:
+                raise _Unindexed
+            there = agents_at.get(position)  # TypeError: not hashable
+            if there is None:
+                agents_at[position] = agent_id
+            elif type(there) is list:
+                there.append(agent_id)
+            else:
+                agents_at[position] = [there, agent_id]
+            cell_of[agent_id] = position
+
+    def matches(self, frame: pl.DataFrame) -> bool:
+        """Whether ``frame`` still has the ids and cells that the index was built from."""
+        if not self.regular or frame.height != self.height or self._kinds(frame) != self.kinds:
+            return False
+        if "id" in frame.columns and frame.get_column("id").to_list() != list(self.rows):
+            return False
+        if _GRID_POSITION not in frame.columns:
+            return self.cells is None
+        return self.cells is not None and frame.get_column(_GRID_POSITION).to_list() == self.cells
+
+    def reread(self, population: Population, hand_outs: int) -> bool:
+        """Take over the cells of the table; False when the index must be built again.
+
+        That is when the table's rows are not those the index knows, or
+        when many agents, an eighth of a large table, have another position:
+        each of these costs more here than a row costs in a build.
+        """
+        frame = population._data
+        kinds = self._kinds(frame)
+        if (
+            not self.regular or self.cells is None or frame.height != self.height
+            or kinds[0] != self.kinds[0] or not _holds_positions(kinds[1])
+        ):
+            return False
+        ids = frame.get_column("id").to_list()
+        if ids != list(self.rows):
+            return False
+        cells = frame.get_column(_GRID_POSITION).to_list()
+        positions = [tuple(cell) if type(cell) is list else cell for cell in cells]
+        known = map(self.cell_of.get, ids)
+        try:
+            changed = list(compress(zip(ids, positions), map(operator.ne, known, positions)))
+            if len(changed) * 8 > len(ids) + 64:
+                return False
+            for agent_id, position in changed:
+                if position is not None and type(position) is not tuple:
+                    return False
+                self.move(agent_id, position)
+        except (TypeError, ValueError):  # values that cannot be hashed or compared
+            return False
+        self.cells = cells
+        self.kinds = kinds
+        self.object_column = kinds[1] == pl.Object
+        self.position_count = population._change_count(_GRID_POSITION)
+        self.id_count = population._change_count("id")
+        self.hand_outs = hand_outs
+        self.queue = None
+        return True
+
+    def first_at(self, position: Any) -> Optional[int]:
+        """The agent at ``position``: the first in table order when several share it."""
+        there = self.agents_at.get(position)
+        return there[0] if type(there) is list else there
+
+    def move(self, agent_id: int, position: Optional[Tuple]) -> None:
+        """Record that ``agent_id`` is now at ``position``, or nowhere when None."""
+        cell_of = self.cell_of
+        agents_at = self.agents_at
+        old = cell_of.get(agent_id)
+        if old is not None:
+            there = agents_at[old]
+            if type(there) is list:
+                there.remove(agent_id)
+                if len(there) == 1:
+                    agents_at[old] = there[0]
+            else:
+                del agents_at[old]
+                if self.free is not None:
+                    self._mark(old, 1)
+        if position is None:
+            if old is not None:
+                del cell_of[agent_id]
+            return
+        there = agents_at.get(position)
+        if there is None:
+            agents_at[position] = agent_id
+            if self.free is not None:
+                self._mark(position, 0)
+        else:
+            # A shared cell keeps its agents in table row order.
+            if type(there) is not list:
+                there = agents_at[position] = [there]
+            rows = self.rows
+            row = rows[agent_id]
+            at = 0
+            while at < len(there) and rows[there[at]] < row:
+                at += 1
+            there.insert(at, agent_id)
+        cell_of[agent_id] = position
+
+    # --- empty cells --------------------------------------------------------
+
+    def _empties(self) -> bytearray:
+        """A flag for each cell in row-major order, 1 when no agent is on it."""
+        free = self.free
+        if free is None:
+            sizes = self.sizes
+            total = 1
+            for size in sizes:
+                total *= size
+            free = bytearray(b"\x01") * total
+            for position in self.agents_at:
+                number = _cell_number(position, sizes)
+                if number >= 0:
+                    free[number] = 0
+            # Fenwick tree over the flags: entry i holds the number of empty
+            # cells among the i & -i cells that end at cell i (counted from 1).
+            ends = np.arange(1, total + 1, dtype=np.int64)
+            sums = np.concatenate(([0], np.cumsum(np.frombuffer(free, dtype=np.uint8), dtype=np.int64)))
+            self.tree = [0] + (sums[ends] - sums[ends - (ends & -ends)]).tolist()
+            self.free_count = int(sums[-1])
+            self.free = free
+        return free
+
+    def _mark(self, position: Tuple, flag: int) -> None:
+        """Set the flag of the cell that equals ``position``, if it is one."""
+        number = _cell_number(position, self.sizes)
+        if number < 0:
+            return
+        self.free[number] = flag
+        change = 1 if flag else -1
+        self.free_count += change
+        tree = self.tree
+        size = len(tree)
+        at = number + 1
+        while at < size:
+            tree[at] += change
+            at += at & -at
+
+    def empty_cells(self) -> List[Tuple[int, ...]]:
+        """Every cell without an agent, in row-major order."""
+        return list(compress(product(*map(range, self.sizes)), self._empties()))
+
+    def empty_cell(self, rank: int) -> Tuple[int, ...]:
+        """The empty cell with ``rank`` empty cells before it in row-major order."""
+        tree = self.tree
+        length = len(tree)
+        number = 0
+        step = 1 << (length - 1).bit_length()
+        while step:
+            ahead = number + step
+            if ahead < length and tree[ahead] <= rank:
+                number = ahead
+                rank -= tree[ahead]
+            step >>= 1
+        cell = []
+        for size in reversed(self.sizes):
+            number, value = divmod(number, size)
+            cell.append(value)
+        return tuple(reversed(cell))
+
+    def empty_cells_near(self, position: Tuple[int, ...], radius: int) -> List[Tuple[int, ...]]:
+        """The empty cells within ``radius`` of ``position`` on every axis, without it."""
+        agents_at = self.agents_at
+        spans = [
+            range(max(0, value - radius), min(size - 1, value + radius) + 1)
+            for value, size in zip(position, self.sizes)
+        ]
+        return [cell for cell in product(*spans) if cell not in agents_at and cell != position]
+
+
+# The index of each grid. It is kept here and not on the environment, so that
+# copies and step replays of a model, which follow the model's attributes, do
+# not carry it.
+_INDEXES: "weakref.WeakKeyDictionary[GridEnvironment, _Occupancy]" = weakref.WeakKeyDictionary()
+
+
+def _queues_plainly(model: Any, state: Dict[str, Any]) -> bool:
+    """Whether ``model`` keeps its agent table and pending writes as :class:`Model` does.
+
+    False under contract checking, on a GPU run, and for a model class that
+    replaces the table accessors or the write queue: the helpers then read
+    and write the table itself.
+    """
+    kind = type(model)
+    if (
+        not isinstance(model, Model)
+        or kind.agents_df is not Model.agents_df
+        or kind._flush_pending_writes is not Model._flush_pending_writes
+        or kind._queue_write is not queue_agent_write
+        or "_queue_write" in state
+    ):
+        return False
+    monitor = state.get("_contract")
+    if monitor is None or monitor.mode != "off":
+        return False
+    execution = state.get("_execution")
+    return execution is None or not (execution.tracked_agents or execution.config.device != "cpu")
+
+
+# What the occupancy helpers use of the grid when they scan the agent table.
+_SCAN_PARTS = (
+    "df", "positions", "empty_positions", "get_agent_at_pos", "_normalize_pos",
+    "_ensure_grid_position_column",
+)
+
+
+def _scans_plainly(grid: "GridEnvironment") -> bool:
+    """Whether a scan of the agent table by ``grid``'s helpers gives what the index holds.
+
+    False when its class, or the grid itself, replaces something that the
+    scan uses: it may have other cells than the index (``positions``), or
+    other agents on them (``get_agent_at_pos``).
+    """
+    if not grid.__dict__.keys().isdisjoint(_SCAN_PARTS):
+        return False
+    kind = type(grid)
+    return kind is GridEnvironment or all(
+        getattr(kind, name) is getattr(GridEnvironment, name) for name in _SCAN_PARTS
+    )
+
 
 @dataclass
 class Position:
@@ -322,8 +990,153 @@ class GridEnvironment(Environment):
         rng = getattr(self.model, 'rng', None) or np.random.default_rng()
         return tuple(int(rng.integers(0, dim)) for dim in self.dimensions)
 
+    def _occupancy(self) -> Optional[_Occupancy]:
+        """The index of the agents on this grid, in step with the agent table.
+
+        None when the helpers must scan the table instead: the model does not
+        keep its table and pending writes as :class:`~ambr.model.Model` does
+        (see ``_queues_plainly``), the grid's class replaces a method that
+        the scan uses (see ``_scans_plainly``), or the ``id`` or
+        ``grid_position`` column holds what the index does not.
+        """
+        if not _scans_plainly(self):
+            return None
+        model = self.model
+        state = getattr(model, "__dict__", None)
+        if type(state) is not dict:
+            return None
+        population = state.get("population")
+        pending = state.get("_pending_writes")
+        if (
+            type(population) is not Population
+            or type(pending) is not dict
+            or not _queues_plainly(model, state)
+        ):
+            return None
+        try:
+            dimensions = tuple(self.dimensions)
+            occupancy = _INDEXES.get(self)
+        except TypeError:  # dimensions that are no sequence; a grid class without a hash
+            return None
+        if (
+            occupancy is None
+            or occupancy.population() is not population
+            or occupancy.dimensions != dimensions
+        ):
+            return self._index(model, state, population, dimensions)
+        counts = population._change_counts
+        queued = pending.get(_GRID_POSITION)
+        own = occupancy.queue
+        if own is not None and (queued is not own or own.settled):
+            # The helpers' writes left the queue, or were written while it
+            # stayed (``settle``). The index is the table's when they were
+            # written over the cells the index knew, and nothing has changed
+            # the column or the rows since.
+            if not (
+                own.flushed
+                and own.written is not None
+                and counts[_GRID_POSITION] == own.count
+                and counts["id"] == occupancy.id_count
+            ):
+                return self._index(model, state, population, dimensions)
+            occupancy.cells = own.written
+            occupancy.position_count = own.count
+            occupancy.queue = own = None
+        if (
+            counts[_GRID_POSITION] != occupancy.position_count
+            or counts["id"] != occupancy.id_count
+        ):
+            return self._index(model, state, population, dimensions)
+        frame = population._data
+        if frame.height != occupancy.height:
+            # Agents were added (the counts leave that out), or removed
+            # from the table object itself.
+            if not occupancy.extend(frame):
+                return self._index(model, state, population, dimensions)
+        if not occupancy.regular:
+            return None
+        hand_outs = state.get("_ambr_hand_outs", 0)
+        if hand_outs != occupancy.hand_outs:
+            # Code outside AMBER got the table object and may have changed
+            # its columns in place: compare them once.
+            if not occupancy.matches(frame):
+                return self._index(model, state, population, dimensions)
+            occupancy.hand_outs = hand_outs
+            self._keep_table(state, population)
+        if bool(queued) if own is None else own.others is not None:
+            # Other code queued position writes (``agent.grid_position =
+            # ...``). The table takes them now, as with a call that reads
+            # the table, and the index takes them from it.
+            return self._index(model, state, population, dimensions)
+        # Agent writes of other columns wait on: should the table refuse one
+        # at the next flush, those made before this call stay.
+        sweep = base._active_sweep
+        if sweep is not None:
+            sweep.note()  # its writes join the queue when it ends
+        if len(pending) > (own is not None) and not _note_writes(model, population, pending):
+            model._flush_pending_writes()
+            return self._occupancy()
+        return occupancy
+
+    @staticmethod
+    def _keep_table(state: Dict[str, Any], population: Population) -> None:
+        """Put a copy in place of a table object that code outside AMBER got.
+
+        That code may still hold the object and change its columns in
+        place, and the index reads the table once: the first helper call
+        after a hand-out compares the table with the index and then puts a
+        copy in its place, which that code does not hold.
+        """
+        frame = population._data
+        if state.get("_ambr_handed_out_frame_id") == id(frame):
+            population.replace_frame(frame.clone(), ())
+
+    def _index(self, model: Any, state: Dict[str, Any], population: Population,
+               dimensions: Tuple) -> Optional[_Occupancy]:
+        """Flush the pending writes and bring the index in step with the agent table, or build it."""
+        model._flush_pending_writes()
+        hand_outs = state.get("_ambr_hand_outs", 0)
+        occupancy = _INDEXES.get(self)
+        if (
+            occupancy is None
+            or occupancy.population() is not population
+            or occupancy.dimensions != dimensions
+            or not occupancy.reread(population, hand_outs)
+        ):
+            occupancy = _INDEXES[self] = _Occupancy(population, dimensions, hand_outs)
+        if not occupancy.regular:
+            return None
+        self._keep_table(state, population)
+        return occupancy
+
+    def _queue_position(self, occupancy: _Occupancy, agent_id: int, pos: Optional[Tuple]) -> bool:
+        """Queue ``agent_id``'s new position and record it in the index.
+
+        False, with nothing queued, when the write must go to the table at
+        once: the table has no Object column of positions yet, or other code
+        has pending position writes, which the flush applies entry by entry.
+        """
+        queue = occupancy.queue
+        if not occupancy.object_column or (queue is not None and queue.changed):
+            return False
+        if queue is None:
+            population = occupancy.population()
+            queue = _GridWrites(
+                (), population._change_counts, occupancy.cells, weakref.ref(self.model)
+            )
+            self.model.__dict__["_pending_writes"][_GRID_POSITION] = queue
+            # Code that reads or changes the table through the population
+            # finds the queued positions in it (see _GridWrites.settle).
+            population._held_writes = occupancy.queue = queue
+        dict.__setitem__(queue, agent_id, pos)
+        occupancy.move(agent_id, pos)
+        return True
+
     def empty_positions(self) -> List[Tuple[int, int]]:
         """Return a list of empty positions."""
+        occupancy = self._occupancy()
+        if occupancy is not None:
+            return occupancy.empty_cells()
         occupied = set()
         if hasattr(self, 'df') and not self.df.is_empty() and 'grid_position' in self.df.columns:
             # Handle both list and tuple types from Polars
@@ -345,6 +1158,14 @@ class GridEnvironment(Environment):
 
     def get_random_empty_cell(self) -> Optional[Tuple[int, ...]]:
         """Return a random unoccupied cell, or ``None`` if the grid is full."""
+        occupancy = self._occupancy()
+        if occupancy is not None:
+            occupancy._empties()
+            count = occupancy.free_count
+            if not count:
+                return None
+            rng = getattr(self.model, 'rng', None) or np.random.default_rng()
+            return occupancy.empty_cell(int(rng.integers(0, count)))
         empty = self.empty_positions()
         if not empty:
             return None
@@ -359,6 +1180,12 @@ class GridEnvironment(Environment):
     def get_agent_at_pos(self, pos) -> Optional[int]:
         """Return the agent id at ``pos``, or ``None`` if empty / unknown."""
         pos = self._normalize_pos(pos)
+        occupancy = self._occupancy()
+        if occupancy is not None:
+            try:
+                return occupancy.first_at(pos)
+            except TypeError:
+                pass  # a position that cannot be hashed: compare it cell by cell
         if self.df.is_empty() or 'grid_position' not in self.df.columns:
             return None
         for aid, p in zip(self.df['id'].to_list(), self.df['grid_position'].to_list()):
@@ -382,6 +1209,21 @@ class GridEnvironment(Environment):
         pos = self._normalize_pos(pos)
         if not self.is_valid_position(pos):
             raise ValueError(f"invalid grid position {pos!r}")
+        if isinstance(agent_id, np.integer):
+            agent_id = int(agent_id)
+        occupancy = self._occupancy() if type(agent_id) is int else None
+        if occupancy is not None and occupancy.object_column:
+            try:
+                occupant = occupancy.first_at(pos)
+            except TypeError:
+                occupancy = None
+            else:
+                if occupant is not None and occupant != agent_id:
+                    raise ValueError(f"position {pos} already occupied by agent {occupant}")
+                if agent_id not in occupancy.rows:
+                    raise KeyError(f"agent {agent_id} not in model population")
+                if self._queue_position(occupancy, agent_id, pos):
+                    return
         occupant = self.get_agent_at_pos(pos)
         if occupant is not None and occupant != agent_id:
             raise ValueError(f"position {pos} already occupied by agent {occupant}")
@@ -401,6 +1243,9 @@ class GridEnvironment(Environment):
         agent_id = self.get_agent_at_pos(pos)
         if agent_id is None:
             return None
+        occupancy = self._occupancy()
+        if occupancy is not None and self._queue_position(occupancy, agent_id, None):
+            return agent_id
         self.df = _with_object_values(self.df, 'grid_position', {int(agent_id): None})
         return agent_id
 
@@ -408,6 +1253,14 @@ class GridEnvironment(Environment):
         """Empty cells within Chebyshev distance ``radius`` of ``pos`` (excl. ``pos``)."""
         pos = self._normalize_pos(pos)
         radius = int(radius)
+        occupancy = self._occupancy()
+        if (
+            occupancy is not None
+            and pos is not None
+            and len(pos) == len(occupancy.sizes)
+            and all(type(value) is int for value in pos)
+        ):
+            return occupancy.empty_cells_near(pos, radius)
         empty = self.empty_positions()
         out = []
         for cell in empty:
@@ -434,6 +1287,17 @@ class GridEnvironment(Environment):
                 coords[i] = coord % dim
 
         # Update agent position
+        if isinstance(agent_id, np.integer):
+            agent_id = int(agent_id)
+        occupancy = self._occupancy() if type(agent_id) is int else None
+        if occupancy is not None and agent_id in occupancy.rows:
+            try:
+                hash(tuple(coords))
+            except TypeError:
+                pass
+            else:
+                if self._queue_position(occupancy, agent_id, tuple(coords)):
+                    return
         if hasattr(self, 'df') and not self.df.is_empty():
             self.df = _with_object_values(self.df, 'grid_position',
                                           {int(agent_id): tuple(coords)})

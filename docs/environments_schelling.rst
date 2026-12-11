@@ -111,11 +111,42 @@ these helpers:
    * - ``empty_positions()``
      - All unoccupied cells
 
-Every helper in this table except ``get_neighbors(pos, ...)`` reads the whole
-``grid_position`` column on each call, so the time of one call grows with the
-number of agents. They fit set-up code and small grids. A rule that runs for
-every agent at every step is better served by integer position columns, as in
-the two versions above.
+The grid keeps an index of its cells: the agent on each cell, the cell of
+each agent, and the empty cells. The time of ``get_agent_at_pos``, of a
+placement and of a removal does not depend on the number of agents.
+``get_random_empty_cell``, and the record of the empty cells at a placement
+or removal, take a number of steps that grows with the logarithm of the
+number of cells; ``get_empty_cells_in_radius`` reads the cells within the
+radius, and ``empty_positions`` lists every empty cell of the grid.
+
+A placement, a move or a removal is queued like an agent attribute write.
+``agent.grid_position``, the other helpers, ``model.agents_df`` and
+``model.population.data`` give the new position at once: the
+``grid_position`` column takes the queued positions when the agent table is
+next read, or changed through the model or its population.
+
+Other code can change the positions too: ``agents.set(grid_position=...)``,
+``agent.grid_position = ...``, ``model.agents_df = ...``, and agents added to
+or removed from the model. The next helper call then reads the ``id`` and
+``grid_position`` columns once and answers from them; agents added with
+``add_agents`` or ``add_agent`` cost a read of the new rows only. A frame
+returned by ``model.agents_df`` can be edited in place, so the first helper
+call after each read of ``model.agents_df`` compares the two columns with
+the index once and then gives the model a copy of the frame; later edits of
+the returned frame do not change the model. A loop that reads
+``model.agents_df`` between helper calls therefore reads the two columns
+once per pass, and a loop that calls only the helpers does not read them.
+
+In a run with a contract mode other than ``'off'``, on a GPU run, on a
+subclass of ``GridEnvironment`` that replaces ``positions``,
+``empty_positions``, ``get_agent_at_pos`` or ``df``, and when the ``id``
+column holds values that repeat or are not integers or ``grid_position``
+holds values that are not tuples or lists, each helper call reads the two
+columns of the agent table.
+
+A helper still runs as one Python call per agent. A rule that runs for every
+agent at every step is fastest with integer position columns, as in the
+first version above.
 
 Related examples
 ----------------
@@ -127,3 +158,5 @@ Related examples
   of a Schelling model that uses the occupancy helpers
 
 Tests: ``tests/test_example_models.py`` and ``tests/test_grid_schelling_helpers.py``.
+``tests/test_grid_occupancy_index.py`` gives a grid with the index and a grid
+that reads the agent table the same random calls and compares their answers.

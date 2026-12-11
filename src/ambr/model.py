@@ -112,6 +112,12 @@ def _scattered(column: pl.Series, positions: Any, values: pl.Series) -> pl.Serie
         index[np.asarray(positions, dtype=np.int64)] = np.arange(len(positions), dtype=np.int64)
         mask = pl.Series(index >= 0)
         return values.gather(np.maximum(index, 0)).zip_with(mask, column).alias(column.name)
+    positions = np.asarray(positions, dtype=np.int64)
+    if positions.size > 1 and bool(np.any(positions[1:] < positions[:-1])):
+        # Polars 1.18 scatters only at ascending positions.
+        order = np.argsort(positions, kind="stable")
+        positions = positions[order]
+        values = values.gather(order)
     return column.clone().scatter(positions, values)
 
 
@@ -137,7 +143,9 @@ class _ColumnWrites(dict):
     changes them as a dict (see :class:`_DeferredColumnWrites`).
     """
 
-    __slots__ = ("column", "ids", "changed", "agent_ids", "base")
+    # ``fresh`` and ``replaced`` are set only while the writes are noted
+    # (see _NotedWrites).
+    __slots__ = ("column", "ids", "changed", "agent_ids", "base", "fresh", "replaced")
 
     def __init__(self, pairs: Iterable[Tuple[Any, Any]], column: pl.Series, ids: pl.Series,
                  base: Optional[pl.DataFrame] = None) -> None:
@@ -173,8 +181,21 @@ class _ColumnWrites(dict):
             return None
         return self.column
 
+    def applied(self) -> None:
+        """Called by the flush once the table holds the Series ``whole_column`` gave it."""
+
+    def parts(self, frame: pl.DataFrame) -> Optional[Tuple[pl.Series, Dict[Any, Any]]]:
+        """None; or a column for the flush to write first, and the entries to apply to it one by one."""
+        return None
+
+    def kept(self) -> Optional[Tuple[Dict[Any, Any], Dict[Any, Any]]]:
+        """None; or the writes that a flush that raises keeps, and those it may drop."""
+        return None
+
     def __setitem__(self, key: Any, value: Any) -> None:
         self.changed = True
+        if getattr(self, "fresh", None) is not None:
+            _keep_replaced(self, key)
         super().__setitem__(key, value)
 
     def __delitem__(self, key: Any) -> None:
@@ -199,7 +220,11 @@ class _ColumnWrites(dict):
 
     def update(self, *args: Any, **kwargs: Any) -> None:
         self.changed = True
-        super().update(*args, **kwargs)
+        pairs = dict(*args, **kwargs)
+        if getattr(self, "fresh", None) is not None:
+            for key in pairs:
+                _keep_replaced(self, key)
+        super().update(pairs)
 
     def clear(self) -> None:
         self.changed = True
@@ -233,6 +258,91 @@ class _DeferredColumnWrites(_ColumnWrites):
 
     def __bool__(self) -> bool:
         return _DeferredColumnWrites.__len__(self) > 0
+
+
+class _NotedWrites(dict):
+    """Pending agent writes of a column that a call of a grid's helper left waiting.
+
+    The usual ``{agent_id: value}`` dict, which also keeps the values that
+    waited at the last such call, in case the table refuses one that is
+    written later (see :meth:`Model._apply_kept_writes`): ``fresh`` holds
+    the ids written since that call, and ``replaced`` the values that waited
+    at a call before another was written, as ``(agent_id, value)``, oldest
+    first. A :class:`_ColumnWrites` that waits keeps them too.
+    """
+
+    __slots__ = ("fresh", "replaced")
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        fresh = self.fresh
+        if key not in fresh:
+            fresh.add(key)
+            if key in self:
+                self.replaced.append((key, self[key]))
+        dict.__setitem__(self, key, value)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def __reduce__(self) -> Any:
+        return dict, (dict(self),)
+
+
+def _noted(writes: Dict[Any, Any]) -> Any:
+    """A column's pending writes, noted as waiting at this call of a grid's helper."""
+    if type(writes) is dict:
+        writes = _NotedWrites(writes)
+    writes.fresh = set()
+    writes.replaced = []
+    return writes
+
+
+def _keep_replaced(writes: Any, key: Any) -> None:
+    """Keep the value of ``key`` that waited at the last call, before it is written again."""
+    if key not in writes.fresh:
+        writes.fresh.add(key)
+        if key in writes:
+            writes.replaced.append((key, writes[key]))
+
+
+def _kept_values(writes: Any) -> Tuple[List[Dict[Any, Any]], Dict[Any, Any]]:
+    """The values of noted writes that waited at a call, and the later ones.
+
+    The former are a list of ``{agent_id: value}``: each agent's first
+    value, then the second ones, and so on.
+    """
+    values: Dict[Any, List[Any]] = {agent_id: [] for agent_id in writes}
+    for agent_id, value in writes.replaced:
+        if agent_id in values:
+            values[agent_id].append(value)
+    last = {}
+    for agent_id, value in writes.items():
+        if agent_id in writes.fresh:
+            last[agent_id] = value
+        else:
+            values[agent_id].append(value)
+    kept: List[Dict[Any, Any]] = []
+    for agent_id, made in values.items():
+        for number, value in enumerate(made):
+            if number == len(kept):
+                kept.append({})
+            kept[number][agent_id] = value
+    return kept, last
+
+
+def _halves(pending: Dict[str, Dict[Any, Any]]) -> List[Dict[str, Dict[Any, Any]]]:
+    """Pending writes (column -> {agent id: value}) in two halves; [] for a single write."""
+    names = list(pending)
+    if len(names) > 1:
+        middle = len(names) // 2
+        return [{name: pending[name] for name in half} for half in (names[:middle], names[middle:])]
+    name = names[0]
+    entries = list(pending[name].items())
+    if len(entries) < 2:
+        return []
+    middle = len(entries) // 2
+    return [{name: dict(entries[:middle])}, {name: dict(entries[middle:])}]
 
 
 def _filled(name: str) -> Any:
@@ -804,6 +914,9 @@ class Model(BaseModel):
         """
         state = self.__dict__
         state["_ambr_handed_out_frame_id"] = id(frame)
+        # How many times a frame was handed out: an index of a column checks
+        # the column again after each (see ambr.environments).
+        state["_ambr_hand_outs"] = state.get("_ambr_hand_outs", 0) + 1
         state.pop("_ambr_read_cache", None)
 
     def _agents_frame(self) -> pl.DataFrame:
@@ -843,6 +956,7 @@ class Model(BaseModel):
         *,
         written_columns: Optional[List[str]] = None,
         target_ids: Optional[Iterable[Any]] = None,
+        changed_columns: Optional[Iterable[str]] = None,
     ) -> None:
         """Internal single write seam for the agent table.
 
@@ -855,8 +969,15 @@ class Model(BaseModel):
         When ``written_columns`` is provided and the contract is active, those
         columns are recorded as lane/view commits (``scatter_add`` deliberately
         omits this -- it is the sanctioned multi-write reducer).
+
+        A call that names ``written_columns``, or ``changed_columns`` when it
+        records no commit, keeps the rows and their order and changes the
+        values of those columns only; ``Population._change_count`` counts the
+        change for them alone. With neither, any column may have changed.
         """
-        self.population.replace_frame(df)
+        self.population.replace_frame(
+            df, changed=written_columns if changed_columns is None else changed_columns
+        )
         refresh_tracked_device_columns(self, written_columns)
         if written_columns is not None:
             if self._listed_agents:
@@ -866,12 +987,23 @@ class Model(BaseModel):
 
     _queue_write = queue_agent_write
 
-    def _bump_id_version(self) -> None:
-        """Invalidate id→row caches after the agent id set changes."""
+    def _bump_id_version(self, *, appended: bool = False) -> None:
+        """Invalidate id→row caches after the agent id set changes.
+
+        ``appended`` says that the change added rows after the ones the
+        table had, which keep their place: the population's change counts
+        then stay as they are (see ``Population._change_count``).
+        """
         self._id_version += 1
         # Caches filled by ambr._id_index.resolve_positions / ids_are_arange.
         self._id_pos_cache = None
         self._ids_arange_cache = None
+        if not appended:
+            # Other rows, or rows in another order: so for every column that
+            # an index is kept of.
+            population = self.__dict__.get("population")
+            if getattr(population, "_change_counts", None):
+                population._count_change()
 
     def _flush_pending_writes(self, *, columns=None) -> None:
         """Apply queued ``Agent`` writes, optionally for selected columns.
@@ -881,9 +1013,10 @@ class Model(BaseModel):
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
         end_active_sweep()
+        population = self.__dict__.get("population")
         # The writes sweeps kept out of the queue for these columns (see
         # ambr.base): after this flush, they no longer matter.
-        records = getattr(self.__dict__.get("population"), "_sweep_rewrites", None)
+        records = getattr(population, "_sweep_rewrites", None)
         rewrites = take_sweep_rewrites(records, columns) if records else None
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.exposed_frame is not None:
@@ -894,28 +1027,158 @@ class Model(BaseModel):
         }
         if not selected:
             return
+        # The writes, by column, that the last call of a grid's helper left
+        # waiting (see Population._waiting_writes).
+        noted: Dict[str, Any] = {}
+        waiting = getattr(population, "_waiting_writes", None)
+        if waiting is not None:
+            # The reads of the table below leave those of other columns.
+            population._waiting_writes = None
+            if waiting[0] is pending:
+                noted = {name: waiting[1].pop(name) for name in list(waiting[1]) if name in selected}
+        try:
+            self._flush_selected_writes(population, pending, selected, noted, rewrites)
+        finally:
+            if columns is not None and waiting is not None and waiting[1]:
+                population._waiting_writes = waiting
+
+    def _flush_selected_writes(self, population, pending, selected, noted, rewrites) -> None:
+        """Take the ``selected`` columns' writes out of ``pending`` and apply them."""
+        execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             for name in selected.keys() & execution.dirty_columns:
                 sync_device_column_to_frame(self, name)
         # Clear before the write so an exception can't leave a stale buffer
         # that would double-apply on the next flush.
-        if columns is None:
+        if selected is pending:
             self._pending_writes = {}
         else:
             for name in selected:
                 del pending[name]
-        self._apply_pending_writes(selected, rewrites)
+        try:
+            written_whole = self._apply_pending_writes(selected, rewrites)
+        except (Exception, pl.exceptions.PanicException):
+            if not self._apply_kept_writes(selected, noted, rewrites):
+                raise
+            written_whole = ()
+        except BaseException:
+            self._apply_kept_writes(selected, noted, rewrites)
+            raise
+        for name in written_whole:
+            selected[name].applied()
         if selected.keys() & memories(self).keys():
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
 
-    def _apply_pending_writes(self, pending, rewrites=None) -> None:
+    def _flush_waiting_writes(self) -> None:
+        """Apply the agent writes that the last call of a grid's helper left waiting.
+
+        The writes made after that call stay queued. Code that reads or
+        changes the table through the population runs this first (see
+        ``Population._store_waiting``).
+        """
+        end_active_sweep()
+        population = self.population
+        waiting = population._waiting_writes
+        pending = self._pending_writes
+        population._waiting_writes = None
+        if waiting is None or waiting[0] is not pending:
+            return
+        noted: Dict[str, Any] = {}
+        later: Dict[str, Dict[Any, Any]] = {}
+        for name, writes in waiting[1].items():
+            current = pending.get(name)
+            if current is None:
+                continue
+            if current is not writes or writes.fresh:
+                kept, last = _kept_values(writes)
+                later[name] = last if current is writes else current
+                values: Dict[Any, Any] = {}
+                replaced = []
+                for part in kept:
+                    replaced.extend((key, values[key]) for key in part if key in values)
+                    values.update(part)
+                pending[name] = writes = _noted(values)
+                writes.replaced = replaced
+            noted[name] = writes
+        population._waiting_writes = (pending, noted, waiting[2])
+        try:
+            self._flush_pending_writes(columns=list(noted))
+        finally:
+            pending.update(later)
+
+    def _apply_kept_writes(self, pending, noted, rewrites=None) -> bool:
+        """After a flush that raised, apply those of its writes that must stay.
+
+        A flush that raises drops its writes (``pending``). When a grid's
+        helpers read the agent table at each call, the call first applies
+        every pending write, so a later flush that raises drops neither a
+        placement nor a write made before the call. Those stay here too:
+        the placements, and the values that waited at each call (``noted``,
+        by column; see :class:`_NotedWrites`), apart from the ones that the
+        table cannot take. The writes made after the last call are dropped,
+        unless the write that raised is an earlier one.
+
+        Returns True if the table took every write after all, as it can when
+        a value that waited at a call makes room for a later one.
+        """
+        # An agent's first value of a column is in the first group, its
+        # second one in the next, and so on.
+        groups: List[Dict[str, Dict[Any, Any]]] = []
+        later: Dict[str, Dict[Any, Any]] = {}
+        for name, writes in pending.items():
+            parts = writes.kept() if isinstance(writes, _ColumnWrites) else None
+            if parts is None and name not in noted:
+                later[name] = writes
+                continue
+            if parts is not None:
+                kept = [parts[0]]
+                last = parts[1]
+            else:
+                kept, last = _kept_values(noted[name])
+                if writes is not noted[name]:  # a batch wrote the column after the call
+                    last.update(writes)
+            for number, values in enumerate(kept):
+                if number == len(groups):
+                    groups.append({})
+                groups[number][name] = values
+            if last:
+                later[name] = last
+        if not groups:
+            return False
+        errors = (Exception, pl.exceptions.PanicException)
+        every = True
+        splits = 100  # bounds the time when the table takes none of many
+        for group in groups:
+            queue = [group]
+            while queue:
+                # Halve the writes, the earlier ones first, until the refused
+                # ones are alone.
+                part = queue.pop()
+                try:
+                    self._apply_pending_writes(part, rewrites)
+                except errors:
+                    every = False
+                    if splits:
+                        splits -= 1
+                        queue.extend(reversed(_halves(part)))
+        if later:
+            try:
+                self._apply_pending_writes(later, rewrites)
+            except errors:
+                return False
+        return every
+
+    def _apply_pending_writes(self, pending, rewrites=None) -> Iterable[str]:
         """Write ``pending`` (column -> {agent id: value}) into the agent table.
 
         ``rewrites`` holds, by column, the records of writes that sweeps kept
         out of the queue (see ambr.base); they take part when a column's
         type widens, as they do when every write is queued.
+
+        Returns the names of the columns written at once, each from the
+        Series that its :class:`_ColumnWrites` gave.
         """
         df = self.population.data
         written_columns = list(pending)
@@ -930,7 +1193,23 @@ class Model(BaseModel):
                 [written_series(k, v) for k, v in data_cols.items()]
             ), written_columns)
             self._bump_id_version()
-            return
+            return ()
+
+        # Pending writes that come in two parts (see _ColumnWrites.parts):
+        # the table takes the first part before any entry is applied.
+        for col, id_to_val in list(pending.items()):
+            parts = id_to_val.parts(df) if isinstance(id_to_val, _ColumnWrites) else None
+            if parts is not None:
+                first, rest = parts
+                df = df.with_columns(first.alias(col))
+                self.population.replace_frame(df, [col])
+                pending = {
+                    name: rest if name == col else writes
+                    for name, writes in pending.items()
+                    if name != col or rest
+                }
+        if not pending:
+            return ()
 
         # Polars update requires matching join-key types.
         if df["id"].dtype == pl.Null:
@@ -952,6 +1231,7 @@ class Model(BaseModel):
         # A batch that wrote every row of a column left its values as one
         # Series: write those columns at once, with the same type rules.
         whole = []
+        done: Any = ()
         for col, id_to_val in pending.items():
             if not isinstance(id_to_val, _ColumnWrites) or col in declared or col in missing:
                 continue
@@ -965,7 +1245,7 @@ class Model(BaseModel):
             pending = {col: id_to_val for col, id_to_val in pending.items() if col not in done}
             if not pending:
                 self.population.replace_frame(df, written_columns)
-                return
+                return done
 
         # The values of each column as one Series that holds each exactly
         # (agents write them one by one), with the ids they belong to.
@@ -991,27 +1271,24 @@ class Model(BaseModel):
                 written_by_col[col] = (list(id_to_val), written)
                 targets[col] = target
 
-        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
-
-        # Fast path: shared id→row index + list scatter (keeps None, not nan).
-        try:
-            ids_np = np.asarray(touched_ids)
-            positions = resolve_positions(self, df, ids_np)
-            new_cols = []
-            for col, id_to_val in pending.items():
+        # Fast path, for each column on its own: shared id→row index + list
+        # scatter (keeps None, not nan).
+        new_cols = []
+        joined: Dict[str, Dict[Any, Any]] = {}
+        for col, id_to_val in pending.items():
+            keys, written = written_by_col.get(col, (list(id_to_val), None))
+            target = targets.get(col)
+            try:
+                where = resolve_positions(self, df, np.asarray(keys))
                 if col in declared and col in df.columns:
-                    rows = [(int(pos), id_to_val[aid]) for aid, pos in zip(touched_ids, positions)
-                            if aid in id_to_val]
+                    rows = [(int(pos), id_to_val[aid]) for aid, pos in zip(keys, where)]
                     new_cols.append(declared[col]._with_cells(df[col], rows))
                     continue
-                target = targets.get(col)
                 if target is not None and target != pl.Object:
                     # Cast the column and the written values to the chosen
                     # type (both convert exactly), then scatter, so no value
                     # passes through an inferred type that could round it.
-                    keys, written = written_by_col[col]
                     column = df[col] if df.schema[col] == target else df[col].cast(target)
-                    where = resolve_positions(self, df, np.asarray(keys))
                     new_cols.append(_scattered(column, where, written.cast(target)))
                     continue
                 base = (
@@ -1019,9 +1296,8 @@ class Model(BaseModel):
                     if col in df.columns
                     else [None] * df.height
                 )
-                for aid, pos in zip(touched_ids, positions):
-                    if aid in id_to_val:
-                        base[int(pos)] = id_to_val[aid]
+                for aid, pos in zip(keys, where):
+                    base[int(pos)] = id_to_val[aid]
                 # Polars cannot scatter into an Object column, and its
                 # update-by-join fallback can fail on one; rebuild it instead.
                 new_cols.append(
@@ -1029,23 +1305,29 @@ class Model(BaseModel):
                     if target == pl.Object
                     else pl.Series(col, base, strict=False)
                 )
-            self.population.replace_frame(df.with_columns(new_cols), written_columns)
-            return
-        except Exception:
-            pass
+            except Exception:
+                joined[col] = id_to_val
+        if new_cols:
+            df = df.with_columns(new_cols)
+        if not joined:
+            self.population.replace_frame(df, written_columns)
+            return done
 
-        # Fallback: df.update(on='id') hash join.
+        # Fallback for the other columns: df.update(on='id') hash join.
+        touched_ids = list({aid for col_map in joined.values() for aid in col_map})
         update_cols: Dict[str, list] = {"id": touched_ids}
-        for col, id_to_val in pending.items():
+        for col, id_to_val in joined.items():
             update_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
         update = [written_series(k, v) for k, v in update_cols.items()]
         # Written values and their columns take the chosen type (both convert
         # exactly), so the join does not choose another.
-        chosen = {col: t for col, t in targets.items() if t is not None and t != pl.Object}
+        chosen = {col: t for col, t in targets.items()
+                  if col in joined and t is not None and t != pl.Object}
         update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
         df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
         update_df = pl.DataFrame(update)
         self.population.replace_frame(df.update(update_df, on="id", how="left"), written_columns)
+        return done
 
     # --- snapshot-view contract seams ---------------------------------------
 
@@ -1944,6 +2226,7 @@ class Model(BaseModel):
         "_activation",
         "_activation_override_order",
         "_agent_vars",
+        "_ambr_hand_outs",
         "_ambr_handed_out_frame_id",
         "_ambr_read_cache",
         "_auto_batch_enabled",
@@ -4235,7 +4518,7 @@ class Model(BaseModel):
             if k not in {"model", "id", "p"} and not k.startswith("_")
         }
         self.population.add_agent(agent.id, self.t, **attributes)
-        self._bump_id_version()
+        self._bump_id_version(appended=True)
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
@@ -4387,7 +4670,7 @@ class Model(BaseModel):
                         pending.pop(agent_id, None)
                     if not pending:
                         self._pending_writes.pop(column)
-            self._bump_id_version()
+            self._bump_id_version(appended=True)
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
             for cls in (agent_class,) if isinstance(agent_class, type) else set(map(type, made)):
@@ -4399,7 +4682,7 @@ class Model(BaseModel):
             return self.agents
 
         self.population._append_agents(n, self.t, columns)
-        self._bump_id_version()
+        self._bump_id_version(appended=True)
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)
 
@@ -4410,9 +4693,18 @@ class Model(BaseModel):
     def get_agent_data(self, agent_id: Any) -> pl.DataFrame:
         """Return a 1-row DataFrame with the current state of ``agent_id``.
 
-        Uses :attr:`agents_df` so pending buffered writes are flushed first.
+        Pending buffered writes are flushed first. Under contract checking,
+        a call inside an activation counts as a whole-column read of every
+        column, as a read of :attr:`agents_df` does.
         """
-        return self.agents_df.filter(pl.col('id') == agent_id)
+        if type(self).agents_df is not Model.agents_df:
+            # The model class has a table of its own.
+            return self.agents_df.filter(pl.col('id') == agent_id)
+        frame = self._agents_frame()
+        monitor = self._contract
+        if monitor.active:
+            monitor.record_frame_read(frame.columns)
+        return frame.filter(pl.col('id') == agent_id)
 
     def update_agent_data(self, agent_id: int, data: Dict[str, Any]):
         """Deprecated: use ``agent.<col> = value`` or ``agents.at[id].set(...)``.

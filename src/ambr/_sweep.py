@@ -221,7 +221,7 @@ def _plan(classes: set, name: str) -> Optional[Tuple[Dict[type, _Column], Dict[t
 class _Sweep:
     """The columns one sweep holds, and how to put them back."""
 
-    __slots__ = ("model", "root", "restore", "held")
+    __slots__ = ("model", "root", "restore", "held", "noted")
 
     def __init__(self, model: Any, root: Any) -> None:
         self.model = model
@@ -231,6 +231,42 @@ class _Sweep:
         # (name, values, ids, snapshot, and when every row is held in order,
         # the table's ids and the table; the agents written, one per write)
         self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any, List[Any]]] = []
+        # By held column, when a grid's helper was called in the sweep: how
+        # many writes the last call found, and the values the calls found.
+        self.noted: Optional[List[List[Any]]] = None
+
+    def note(self) -> None:
+        """Note the values written so far, at a call of a grid's helper (see _NotedWrites)."""
+        noted = self.noted
+        if noted is None:
+            noted = self.noted = [[0, []] for _ in self.held]
+        for (_, values, _, _, _, _, written), column in zip(self.held, noted):
+            count = column[0]
+            if len(written) > count:
+                for agent in written[count:]:
+                    column[1].append((agent, values[agent]))
+                column[0] = len(written)
+
+    def _queue_notes(self, pending: Dict[str, Any]) -> None:
+        """Put the notes of the sweep with the writes that it queued."""
+        from .model import _noted
+
+        population = self.model.__dict__["population"]
+        waiting = population._waiting_writes
+        if waiting is None or waiting[0] is not pending:
+            waiting = population._waiting_writes = (pending, {}, weakref.ref(self.model))
+        for (name, values, _, _, _, _, written), (count, found) in zip(self.held, self.noted or ()):
+            writes = pending.get(name)
+            if writes is None:
+                continue
+            if waiting[1].get(name) is not writes:
+                pending[name] = waiting[1][name] = writes = _noted(writes)
+            fresh = set(written[count:])
+            writes.fresh = {instance_dict(agent)["id"] for agent in fresh}
+            writes.replaced.extend(
+                (instance_dict(agent)["id"], value) for agent, value in found
+                if agent in fresh or value is not values[agent]
+            )
 
     def end(self) -> None:
         """Put the ``_Column`` descriptors back and queue the changed values."""
@@ -289,6 +325,8 @@ class _Sweep:
             else:
                 for agent_id, value in pairs:
                     writes[agent_id] = value
+        if self.noted is not None:
+            self._queue_notes(pending)
 
 
 def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
