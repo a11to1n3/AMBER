@@ -583,6 +583,12 @@ class Model(BaseModel):
         # While an activation replay runs: the agents it removed, with the
         # instance attributes each had before.
         self._replay_undo: Optional[List[Tuple[Any, Dict[str, Any]]]] = None
+        # The agents that ``AgentList(model, n, AgentClass)`` made, by id, and
+        # the columns that a write of a whole column has changed since. Such
+        # an agent reads these columns from the agent table also when its
+        # list is not ``model.agents`` (see ambr.agent._read).
+        self._listed_agents: Dict[Any, Any] = {}
+        self._written_columns: set = set()
 
         # Snapshot-view contract monitor (see contract.py). Mode 'off' adds
         # zero per-write overhead.
@@ -891,8 +897,11 @@ class Model(BaseModel):
         """
         self.population.replace_frame(df)
         refresh_tracked_device_columns(self, written_columns)
-        if written_columns is not None and self._contract.active:
-            self._contract.record_commit(written_columns, target_ids)
+        if written_columns is not None:
+            if self._listed_agents:
+                self._written_columns.update(written_columns)
+            if self._contract.active:
+                self._contract.record_commit(written_columns, target_ids)
 
     _queue_write = queue_agent_write
 
@@ -1003,6 +1012,8 @@ class Model(BaseModel):
         if undo is not None:
             undo.append((agent, dict(attrs)))
         self._keep_row_values(agent, attrs, agent_id)
+        if undo is None and self._listed_agents.get(agent_id) is agent:
+            del self._listed_agents[agent_id]
         for agents in lists:
             agents._forget(agent, agent_id)
         for calls in tuple(running_calls):
@@ -1026,6 +1037,8 @@ class Model(BaseModel):
         callable that the instance holds under a name stay as they are. The
         ``step`` column, the step in which the row was added, is the
         table's own: ``add_agent`` writes it for an agent that comes back.
+        An agent that is not in ``model.agents`` has its own values already,
+        except of the columns it reads from the table.
         """
         if binding_debts:
             settle_bindings()
@@ -1038,7 +1051,12 @@ class Model(BaseModel):
         columns = set(frame.columns)
         cls = type(agent)
         position: Optional[int] = None
-        for name in dict.fromkeys((*frame.columns, *pending)):
+        listed = getattr(self.__dict__.get("agents"), "_agents_by_id", None) or {}
+        names = dict.fromkeys((*frame.columns, *pending))
+        if listed.get(agent_id) is not agent:
+            own = self._written_columns if self._listed_agents.get(agent_id) is agent else ()
+            names = {name: None for name in names if name in own or name not in attrs}
+        for name in names:
             # None for ``id``, ``model`` and ``p``, for a private name and for
             # a name that the class defines itself.
             if type(name) is not str or name == "step" or ensure_column(cls, name) is None:
@@ -2155,6 +2173,7 @@ class Model(BaseModel):
         "_ids_arange_cache",
         "_keyed_seed",
         "_last_progress_time",
+        "_listed_agents",
         "_memories",
         "_model_data",
         "_pending_removals",
@@ -2171,6 +2190,7 @@ class Model(BaseModel):
         "_show_progress",
         "_start_time",
         "_step_observers",
+        "_written_columns",
     })
 
     def _is_replay_model_attr(self, name: str) -> bool:
@@ -4502,7 +4522,8 @@ class Model(BaseModel):
 
         ``into`` is None for ``self.agents``. ``AgentList(model, n, agent_class)``
         passes itself, so its agents get their rows as those of
-        :meth:`add_agents` do.
+        :meth:`add_agents` do. ``agent_class`` can be any callable that makes
+        an agent from the model and an id, such as ``functools.partial``.
         """
         from .sequences import AgentList
 
@@ -4546,10 +4567,12 @@ class Model(BaseModel):
             else:
                 listed = self.agents if isinstance(self.agents, AgentList) else None
             before = _AgentsBefore(self, listed, range(start_id, start_id + n))
+            made: List[Any] = []
             try:
                 with _collector_paused():
                     for i in range(n):
                         agent = agent_class(self, start_id + i)
+                        made.append(agent)
                         agent.setup()
                         state = instance_dict(agent) if plain_vars and type(agent) is agent_class else vars(agent)
                         if state.keys() == first_names:
@@ -4586,7 +4609,7 @@ class Model(BaseModel):
                 for k, vals in extras.items():
                     if k not in agent_columns:
                         agent_columns[k] = vals
-                self.population.batch_add_agents(n, step=self.t, **agent_columns)
+                self.population._append_agents(n, self.t, agent_columns)
             except BaseException:
                 # A setup() or the new rows raised: the agent table has none
                 # of the new agents, so the agent list keeps none either.
@@ -4603,11 +4626,15 @@ class Model(BaseModel):
             self._bump_id_version()
             ensure_memory_columns(self)
             # Read every column the new agents have through the agent table.
-            ensure_columns(agent_class, self.population.data.columns)
+            for cls in (agent_class,) if isinstance(agent_class, type) else set(map(type, made)):
+                if issubclass(cls, BaseAgent):
+                    ensure_columns(cls, self.population.data.columns)
+            if into is not None:
+                self._listed_agents.update(zip(range(start_id, start_id + n), made))
             refresh_tracked_device_columns(self)
             return self._created(listed, start_id, n, agent_class)
 
-        self.population.batch_add_agents(n, step=self.t, **columns)
+        self.population._append_agents(n, self.t, columns)
         self._bump_id_version()
         ensure_memory_columns(self)
         refresh_tracked_device_columns(self)

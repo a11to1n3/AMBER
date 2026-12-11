@@ -5,6 +5,7 @@ and writes of whole columns work on the new list, and the table equals the
 one that ``add_agents(n, agent_class=AgentClass)`` makes.
 """
 
+import functools
 from unittest.mock import Mock
 
 import numpy as np
@@ -295,6 +296,131 @@ def test_a_list_made_after_add_agents_continues_the_ids():
     assert [agent.id for agent in more] == [3, 4]
     assert len(model.agents) == 3
     assert model.agents_df["x"].to_list() == [1, 1, 1, None, None]
+
+
+# --- attribute names and agent factories ---
+
+
+@pytest.mark.parametrize("create", ["list", "add_agents"])
+@pytest.mark.parametrize("name", ["count", "step", "n", "columns"])
+def test_an_attribute_can_have_the_name_of_a_parameter(create, name):
+    class Named(am.Agent):
+        def setup(self):
+            setattr(self, name, 10 + self.id)
+
+    model = make_model()
+    if create == "list":
+        model.agents = am.AgentList(model, N, Named)
+    else:
+        model.add_agents(N, agent_class=Named)
+    assert model.agents_df[name].to_list() == [10, 11, 12, 13]
+    assert [getattr(agent, name) for agent in model.agents] == [10, 11, 12, 13]
+
+
+def test_a_column_of_add_agents_can_be_called_count():
+    model = make_model()
+    model.add_agents(N, count=[1, 2, 3, 4])
+    assert model.agents_df["count"].to_list() == [1, 2, 3, 4]
+
+
+class Kind(am.Agent):
+    def __init__(self, model, agent_id, kind="plain"):
+        super().__init__(model, agent_id)
+        self.kind = kind
+
+    def setup(self):
+        self.wealth = 1
+
+    def earn(self):
+        self.wealth += 1
+
+
+@pytest.mark.parametrize(
+    "make",
+    [functools.partial(Kind, kind="rich"), lambda model, agent_id: Kind(model, agent_id, "rich")],
+    ids=["partial", "lambda"],
+)
+def test_a_function_can_make_the_agents(make):
+    model = make_model()
+    people = am.AgentList(model, N, make)
+    people.earn()
+    assert people.agent_type is Kind
+    assert model.agents_df["id"].to_list() == [0, 1, 2, 3]
+    assert model.agents_df["kind"].to_list() == ["rich"] * N
+    assert model.agents_df["wealth"].to_list() == [2] * N
+
+
+def test_a_class_that_is_not_an_agent_class_makes_objects_without_rows():
+    class Thing:
+        def __init__(self, model, number):
+            self.number = number
+
+        def setup(self):
+            self.ready = True
+
+    model = make_model()
+    things = am.AgentList(model, 3, Thing)
+    assert [thing.number for thing in things] == [0, 1, 2]
+    assert all(thing.ready for thing in things)
+    assert model.agents_df.height == 0
+
+
+# --- column writes to a list that is not model.agents ---
+
+
+def test_agents_read_a_column_written_through_their_own_list():
+    class Town(am.Model):
+        def setup(self):
+            self.people = am.AgentList(self, 3, Saver)
+            self.people.wealth = [10.0, 20.0, 30.0]
+
+        def step(self):
+            self.people.earn()
+
+    model = Town({"seed": 1, "steps": 2, "show_progress": False})
+    results = model.run()
+    assert results.agents["wealth"].to_list() == [12.0, 22.0, 32.0]
+    assert [agent.wealth for agent in model.people] == [12.0, 22.0, 32.0]
+
+
+def test_agents_read_a_column_that_only_their_list_has_written():
+    model = make_model()
+    people = am.AgentList(model, 3, Earner)
+    people.set(wealth=[1.0, 2.0, 3.0])
+    people.earn()
+    assert [agent.wealth for agent in people] == [2.0, 3.0, 4.0]
+
+
+@pytest.mark.parametrize(
+    "write, expected",
+    [
+        (lambda people: people.set(wealth=7.0), [7.0, 7.0, 7.0]),
+        (lambda people: people.where(people.wealth > 2).set(wealth=0.0), [0.0, 1.0, 0.0]),
+        (lambda people: people.at[[0, 0, 1]].scatter_add(wealth=1.0), [4.5, 2.0, 2.5]),
+        (lambda people: people.at[[1]].scatter_max(wealth=9.0), [2.5, 9.0, 2.5]),
+        (lambda people: setattr(people, "wealth", pl.col("wealth") * 2), [5.0, 2.0, 5.0]),
+        (lambda people: people.commit(wealth=[4.0, 5.0, 6.0]), [4.0, 5.0, 6.0]),
+    ],
+    ids=["set", "where", "scatter_add", "scatter_max", "expression", "commit"],
+)
+def test_each_column_write_reaches_the_agents_of_its_list(write, expected):
+    model = make_model()
+    people = am.AgentList(model, 3, Saver)
+    write(people)
+    assert [agent.wealth for agent in people] == expected
+    assert model.agents_df["wealth"].to_list() == expected
+    people[0].wealth = -1.0
+    assert people[0].wealth == -1.0
+    assert model.agents_df["wealth"].to_list() == [-1.0, *expected[1:]]
+
+
+def test_an_attribute_no_column_write_changed_keeps_its_python_value():
+    model = make_model()
+    people = am.AgentList(model, 2, Saver)
+    people[0].place = (1, 2)
+    people.wealth = 3.0
+    assert model.agents_df["place"].to_list()[0] == [1, 2]
+    assert people[0].place == (1, 2)
 
 
 # --- errors ---

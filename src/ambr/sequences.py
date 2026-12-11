@@ -29,7 +29,8 @@ from ._deprecation import warn_deprecated
 from ._id_index import resolve_positions
 from .agent import Agent, class_assignments, id_assignments
 from .base import (
-    Calls, SkippedAgent, end_active_sweep, roster_added, roster_removed, running_calls,
+    BaseAgent, Calls, SkippedAgent, end_active_sweep, roster_added, roster_removed,
+    running_calls,
 )
 from . import _sweep
 from . import base as _base
@@ -1130,6 +1131,8 @@ class _BaseView:
 
         # Reductions may commit repeatedly within a step.
         model._set_frame(df.with_columns(new_columns))
+        if model._listed_agents:
+            model._written_columns.update(values)
         for column in new_columns:
             if column.name in resident:
                 current = execution.device_columns[column.name]
@@ -1302,8 +1305,10 @@ class AgentList(_BaseView):
     it calls ``setup()`` on each and gives each a row in the agent table and
     the next free id, as ``model.add_agents(n, agent_class=AgentClass)``
     does, so the whole columns of the new list can be read and written at
-    once. ``AgentList(model, agents)`` lists agents that exist already and
-    adds no rows.
+    once, and an agent reads the values written that way, also when the list
+    is not ``model.agents``. ``AgentClass`` can be a function of the model and
+    an id that makes an agent. ``AgentList(model, agents)`` lists agents that
+    exist already and adds no rows.
     """
 
     def __init__(
@@ -1334,11 +1339,17 @@ class AgentList(_BaseView):
             if agent_type is None:
                 raise ValueError("agent_type is required when creating new agents")
             resolved_type = agent_type
-            if isinstance(model, Model) and agents_or_n > 0:
+            is_class = isinstance(agent_type, type)
+            if (
+                isinstance(model, Model) and agents_or_n > 0
+                and (not is_class or issubclass(agent_type, BaseAgent))
+            ):
                 # New agents of the model: each gets its row in the agent
                 # table and the next free id, as add_agents gives them.
                 object.__setattr__(self, "agent_type", agent_type)
                 model._add_agents(agents_or_n, agent_type, {}, self)
+                if not is_class:
+                    resolved_type = type(self._agent_objects[0])
             else:
                 for i in range(agents_or_n):
                     a = agent_type(model, i)
