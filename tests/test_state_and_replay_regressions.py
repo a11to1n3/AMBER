@@ -1730,6 +1730,35 @@ def test_a_class_kept_by_identity_is_named_in_the_certificate_assumptions(holder
         ), cert.assumptions
 
 
+def test_a_model_that_holds_its_agent_class_keeps_the_witness():
+    # The class's namespace holds the column descriptor of ``x``. A snapshot
+    # records the descriptor by its slots, like any plain object, so the
+    # swapped replay runs.
+    class Writer(am.Agent):
+        def step(self):
+            self.model.val = float(self.id)  # the last writer's id: depends on the order
+            self.model.agents.by_id(0).x = 1  # the same value: a harmless race
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = Writer
+            self.val = 0.0
+            self.add_agents(2, agent_class=Writer, x=0)
+
+        def step(self):
+            self.agents.step()
+
+    plain_result, plain_seen, result, checked_seen = _run_off_and_check(
+        Model, lambda model: model.val, PARAMETERS
+    )
+    race, = _race_records(result)
+    assert race.divergence_witness is True, race.divergence_reason
+    assert result.agents.equals(plain_result.agents)
+    assert checked_seen == plain_seen
+    state = am.Model._replay_instance_state(vars(Writer)["x"])
+    assert state is not None and {"name", "default"} <= {name for name, _slot in state[1]}
+
+
 def _signed_zero_model(kind):
     def zero(agent_id):
         value = 0.0 if agent_id == 0 else -0.0

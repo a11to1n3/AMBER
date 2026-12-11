@@ -73,7 +73,10 @@ from .execution import (
     sync_device_memories,
 )
 from .memory import ensure_memory_columns, memories
-from .agent import Agent as _Agent, ensure_columns, note_instance_change, queue_agent_write
+from .agent import (
+    Agent as _Agent, _Column, _SweepColumn, ensure_columns, note_instance_change,
+    queue_agent_write,
+)
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -943,7 +946,7 @@ class Model(BaseModel):
 
     @agents_df.setter
     def agents_df(self, value):
-        end_active_sweep()
+        end_active_sweep(self)
         sync_agent_writes(self)
         self._pending_writes = {}
         self._set_frame(value)
@@ -1012,7 +1015,7 @@ class Model(BaseModel):
         and scatter into Python lists (preserves ``None``; cheaper than a wide
         Polars update). Fallback: ``df.update(on='id')`` hash join.
         """
-        end_active_sweep()
+        end_active_sweep(self)
         population = self.__dict__.get("population")
         # The writes sweeps kept out of the queue for these columns (see
         # ambr.base): after this flush, they no longer matter.
@@ -1078,7 +1081,7 @@ class Model(BaseModel):
         changes the table through the population runs this first (see
         ``Population._store_waiting``).
         """
-        end_active_sweep()
+        end_active_sweep(self)
         population = self.population
         waiting = population._waiting_writes
         pending = self._pending_writes
@@ -2745,10 +2748,19 @@ class Model(BaseModel):
         ``object``) with an ordinary metaclass, so its whole state is its
         ``__dict__`` and slots. Reads them through the built-in descriptors
         only, so no user code runs. None for any other object.
+
+        An agent class's column descriptor (``ambr.agent._Column``) counts as
+        plain, with its name and its default as its state: ``property`` is
+        its base only for what a Python-loop sweep gives it, which may be a
+        sweep that another thread runs, and is not part of the state.
         """
         kind = type(value)
         if kind is types.SimpleNamespace:
             return raw_dict(value), ()
+        if kind is _Column or kind is _SweepColumn:
+            return None, tuple(
+                slot for slot in Model._replay_slots(_Column, cache) if slot[0] != "__doc__"
+            )
         if type(kind) not in _REPLAY_PLAIN_METACLASSES:
             return None
         mro = kind.__mro__
@@ -4723,7 +4735,7 @@ class Model(BaseModel):
             "Model.update_agent_data(...)",
             "agent.<col> = value or agents.at[id].set(**cols)",
         )
-        end_active_sweep()
+        end_active_sweep(self)
         monitor = self._contract
         for key, value in data.items():
             self._queue_write(key, agent_id, value)

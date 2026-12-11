@@ -5,7 +5,13 @@ descriptors (with ``Agent.__getattribute__``); the tests near the end check
 the descriptors themselves.
 """
 
+import copy
 import inspect
+import os
+import pickle
+import pydoc
+import subprocess
+import sys
 import warnings
 from types import SimpleNamespace
 
@@ -14,7 +20,7 @@ import polars as pl
 import pytest
 
 import ambr as am
-from ambr.agent import _Column, class_attribute
+from ambr.agent import _MISSING, _Column, class_attribute
 from ambr.population import Population
 
 
@@ -441,6 +447,98 @@ def test_columns_are_descriptors_and_methods_stay_functions():
     assert class_attribute(Holder, "x", None) is None
     assert type(vars(Sheep)["energy"]) is _Column
     assert class_attribute(Sheep, "energy") == 10
+
+
+def test_a_column_descriptor_is_copied_and_pickled_as_its_name_and_default():
+    make_model()
+    make_model(Sheep)
+    for column in (vars(Holder)["x"], vars(Sheep)["energy"]):
+        clones = [copy.copy(column), copy.deepcopy(column)]
+        clones += [pickle.loads(pickle.dumps(column, protocol)) for protocol in range(pickle.HIGHEST_PROTOCOL + 1)]
+        for clone in clones:
+            assert type(clone) is _Column and clone is not column
+            assert (clone.name, clone.default) == (column.name, column.default)
+    # No default stays the marker for none, which is not pickled as a value.
+    assert vars(Holder)["x"].default is _MISSING
+    assert all(
+        clone.default is _MISSING
+        for clone in (copy.deepcopy(vars(Holder)["x"]), pickle.loads(pickle.dumps(vars(Holder)["x"])))
+    )
+
+
+def test_an_agent_class_pickled_with_its_descriptors_runs_in_another_process():
+    # joblib and dask send a function to their worker processes with
+    # cloudpickle, which pickles a class defined in a script, in a notebook
+    # or, as here, in a function with its attributes, the descriptors included.
+    cloudpickle = pytest.importorskip("cloudpickle")
+
+    class Wolf(am.Agent):
+        speed = 2
+
+        def setup(self):
+            self.x = 0
+
+        def step(self):
+            self.x = self.x + self.speed
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(N, agent_class=Wolf)
+
+        def step(self):
+            self.agents.step()
+
+    def total(seed):
+        model = Model({"steps": 3, "seed": seed, "show_progress": False})
+        model.run()
+        return int(model.agents_df["x"].sum())
+
+    # After a run the class has a descriptor for ``x`` besides the one for ``speed``.
+    assert total(1) == 6 * N
+    assert type(vars(Wolf)["speed"]) is _Column and type(vars(Wolf)["x"]) is _Column
+    source = os.path.dirname(os.path.dirname(am.__file__))
+    environment = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [source, os.environ.get("PYTHONPATH")])))
+    done = subprocess.run(
+        [sys.executable, "-c", "import pickle, sys; print(pickle.loads(sys.stdin.buffer.read())(1))"],
+        input=cloudpickle.dumps(total), capture_output=True, env=environment, timeout=300,
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    assert done.stdout.split()[-1] == str(6 * N).encode()
+
+
+def test_a_column_descriptor_is_a_property_that_reads_sets_and_deletes():
+    class Wolf(am.Agent):
+        """A wolf."""
+
+        energy = 10
+
+        def setup(self):
+            self.x = float(self.id)
+
+        @property
+        def double(self):
+            return self.x * 2
+
+    model = make_model(Wolf)
+    agent = model.agents.by_id(4)
+    # Code that walks a class for its properties finds the columns among them.
+    found = {name: value for name, value in vars(Wolf).items() if isinstance(value, property)}
+    assert {"energy", "x", "double"} <= set(found)
+    assert [found[name].fget(agent) for name in ("energy", "x", "double")] == [10, 4.0, 8.0]
+    # The setter and the deleter are the descriptor's: the instance value.
+    found["x"].fset(agent, 9.0)
+    assert vars(agent)["x"] == 9.0
+    found["x"].fdel(agent)
+    assert "x" not in vars(agent) and agent.x == 4.0
+    # help() lists them with the data descriptors, not as read-only properties.
+    sections = pydoc.render_doc(Wolf, renderer=pydoc.plaintext).split("-" * 70)
+
+    def listed(title):
+        text = next(part for part in sections if title in part)
+        return [line.strip(" |") for line in text.splitlines() if line.strip(" |")][1:]
+
+    assert listed("Readonly properties defined here") == ["double"]
+    assert {"energy", "x"} <= set(listed("Data descriptors defined here"))
 
 
 def test_a_batchable_rule_still_batches_once_its_field_has_a_descriptor():

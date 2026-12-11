@@ -113,7 +113,7 @@ class Population:
         """
         sweep = base._active_sweep
         if sweep is not None and sweep.noted is not None:
-            end_active_sweep()  # its writes join the queue
+            end_active_sweep(self)  # its writes join the queue
         waiting = self._waiting_writes
         if waiting is not None:
             model = waiting[2]()
@@ -127,7 +127,7 @@ class Population:
         the columns it changes (all when None), so that the queued writes
         apply after the change, as when every agent write is queued.
         """
-        end_active_sweep()
+        end_active_sweep(self)
         if self._added:
             self._write_added()
         names = None if columns is None else set(columns)

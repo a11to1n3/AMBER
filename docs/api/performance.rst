@@ -51,6 +51,11 @@ one set of parameters once per seed, and
 ``am.iteration_seeds(seed, k)`` gives the ``k`` seeds that
 ``Experiment(..., iterations=k)`` uses for a combination with that seed.
 
+**Threads.** Several threads of one process can each run their own models,
+which may share agent classes. A step can hand work on its model to another
+thread and wait for it; two threads that use the same model at the same time
+are not supported.
+
 **Spawn-safe usage.** ``ParallelRunner`` always uses
 ``multiprocessing`` **spawn**. The model class must be **importable**
 (module-level, not defined in ``__main__`` interactively without a module

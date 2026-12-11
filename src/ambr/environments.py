@@ -766,8 +766,8 @@ class Environment(ABC):
         ``unittest.mock.Mock`` auto-creates callables for missing attrs, so we
         require a true bound method rather than ``callable(...)``.
         """
-        end_active_sweep()
         model = self.model
+        end_active_sweep(model)
         set_frame = getattr(model, '_set_frame', None) if model is not None else None
         if isinstance(set_frame, MethodType):
             # Clear any pending OOP buffer -- environment writes are authoritative.
@@ -1095,7 +1095,7 @@ class GridEnvironment(Environment):
         # Agent writes of other columns wait on: should the table refuse one
         # at the next flush, those made before this call stay.
         sweep = base._active_sweep
-        if sweep is not None:
+        if sweep is not None and sweep.model is model:
             sweep.note()  # its writes join the queue when it ends
         if len(pending) > (own is not None) and not _note_writes(model, population, pending):
             model._flush_pending_writes()
