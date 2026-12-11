@@ -1112,27 +1112,24 @@ class Model(BaseModel):
                 written_by_col[col] = (list(id_to_val), written)
                 targets[col] = target
 
-        touched_ids = list({aid for col_map in pending.values() for aid in col_map})
-
-        # Fast path: shared id→row index + list scatter (keeps None, not nan).
-        try:
-            ids_np = np.asarray(touched_ids)
-            positions = resolve_positions(self, df, ids_np)
-            new_cols = []
-            for col, id_to_val in pending.items():
+        # Fast path, for each column on its own: shared id→row index + list
+        # scatter (keeps None, not nan).
+        new_cols = []
+        joined: Dict[str, Dict[Any, Any]] = {}
+        for col, id_to_val in pending.items():
+            keys, written = written_by_col.get(col, (list(id_to_val), None))
+            target = targets.get(col)
+            try:
+                where = resolve_positions(self, df, np.asarray(keys))
                 if col in declared and col in df.columns:
-                    rows = [(int(pos), id_to_val[aid]) for aid, pos in zip(touched_ids, positions)
-                            if aid in id_to_val]
+                    rows = [(int(pos), id_to_val[aid]) for aid, pos in zip(keys, where)]
                     new_cols.append(declared[col]._with_cells(df[col], rows))
                     continue
-                target = targets.get(col)
                 if target is not None and target != pl.Object:
                     # Cast the column and the written values to the chosen
                     # type (both convert exactly), then scatter, so no value
                     # passes through an inferred type that could round it.
-                    keys, written = written_by_col[col]
                     column = df[col] if df.schema[col] == target else df[col].cast(target)
-                    where = resolve_positions(self, df, np.asarray(keys))
                     new_cols.append(_scattered(column, where, written.cast(target)))
                     continue
                 base = (
@@ -1140,9 +1137,8 @@ class Model(BaseModel):
                     if col in df.columns
                     else [None] * df.height
                 )
-                for aid, pos in zip(touched_ids, positions):
-                    if aid in id_to_val:
-                        base[int(pos)] = id_to_val[aid]
+                for aid, pos in zip(keys, where):
+                    base[int(pos)] = id_to_val[aid]
                 # Polars cannot scatter into an Object column, and its
                 # update-by-join fallback can fail on one; rebuild it instead.
                 new_cols.append(
@@ -1150,19 +1146,24 @@ class Model(BaseModel):
                     if target == pl.Object
                     else pl.Series(col, base, strict=False)
                 )
-            self.population.replace_frame(df.with_columns(new_cols), written_columns)
+            except Exception:
+                joined[col] = id_to_val
+        if new_cols:
+            df = df.with_columns(new_cols)
+        if not joined:
+            self.population.replace_frame(df, written_columns)
             return done
-        except Exception:
-            pass
 
-        # Fallback: df.update(on='id') hash join.
+        # Fallback for the other columns: df.update(on='id') hash join.
+        touched_ids = list({aid for col_map in joined.values() for aid in col_map})
         update_cols: Dict[str, list] = {"id": touched_ids}
-        for col, id_to_val in pending.items():
+        for col, id_to_val in joined.items():
             update_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
         update = [written_series(k, v) for k, v in update_cols.items()]
         # Written values and their columns take the chosen type (both convert
         # exactly), so the join does not choose another.
-        chosen = {col: t for col, t in targets.items() if t is not None and t != pl.Object}
+        chosen = {col: t for col, t in targets.items()
+                  if col in joined and t is not None and t != pl.Object}
         update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
         df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
         update_df = pl.DataFrame(update)

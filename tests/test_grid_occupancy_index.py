@@ -860,6 +860,41 @@ def test_a_helper_call_leaves_the_pending_writes_of_other_columns_pending():
     twin.check(table=True)
 
 
+def test_a_column_first_written_before_a_helper_call_reads_as_none_on_the_other_agents():
+    twin = placed_twin()
+    assert twin.same(lambda side: side.model.agents.by_id(3).note)[0] == "AttributeError"
+    twin.same(write(2, "note", "x"))
+    twin.same(lambda side: side.grid().add_agent_from_id(1, (0, 3)))
+    assert twin.same(lambda side: side.model.agents.by_id(3).note) == ("returned", None)
+    twin.same(write(3, "tag", 1))
+    twin.same(look)
+    twin.same(write(3, "note", "y"))
+    twin.same(look)
+    assert twin.fast.model._pending_writes["note"] == {3: "y"}  # no new column: it waits
+    twin.check(table=True)
+
+
+# Columns that take an agent's value only in a join of the table with the
+# values: the column's values, and the value.
+JOINED = {"of no type": ([None] * 6, None), "of dicts": ([{"a": 1}] * 6, {"a": 2})}
+
+
+@pytest.mark.parametrize("name", sorted(JOINED))
+def test_writes_before_and_after_a_helper_call_are_all_stored(name):
+    values, value = JOINED[name]
+    twin = placed_twin()
+    twin.same(lambda side: side.model.agents.set(note=values))
+    twin.check(table=True)
+    for call in (write(2, "note", value), look, write(1, "grid_position", (0, 5)),
+                 write(3, "grid_position", None), write(4, "kind", None)):
+        twin.same(call)
+    twin.same(table_of)
+    frame = twin.fast.model.agents_df
+    assert frame["note"].to_list()[2] == value
+    assert frame["grid_position"].to_list() == [[0, 0], [0, 5], [2, 2], None, [4, 4], [5, 5]]
+    assert frame["kind"].to_list() == ["walker"] * 4 + [None, "walker"]
+
+
 BIG = 2 ** 60 + 1
 
 

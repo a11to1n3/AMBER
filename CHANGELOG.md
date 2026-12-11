@@ -26,8 +26,9 @@
   and `model.population.data` give the new position at once: the
   `grid_position` column takes the queued positions when the agent table
   is next read, or changed through the model or its population. A helper
-  call no longer applies the pending attribute writes of other columns; a
-  pending `agent.grid_position = ...` is applied by the next helper call.
+  call no longer applies the pending attribute writes of other columns,
+  unless one is for a column that the table does not have yet; a pending
+  `agent.grid_position = ...` is applied by the next helper call.
   Of the values that an agent writes to one attribute between two reads of
   the table, only the last is stored, and a column does not take a wider
   type for a value that was overwritten before it was stored. A value that
@@ -71,6 +72,11 @@
   tuple for a column of Python objects, such as `agent.grid_position = (4, 3)`
   on a grid with placed agents. Polars 1.18 writes values into a column only
   at ascending row positions; the writes are now sorted by row first.
+- When one read of the agent table stored values of a column of dicts, or
+  None in a column without a type, together with the pending writes of other
+  columns, a None that an agent wrote to one of those was not stored, and a
+  `grid_position` that an agent wrote on a grid with placed agents raised
+  `SchemaError`. Each column now takes its values apart from the others.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,
