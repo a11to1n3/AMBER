@@ -489,9 +489,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   none left runs without the interpreter's attribute and method caches. On
   an Apple M2 Pro with Python 3.13.14, 1,500 Python-loop steps
   (``run(auto_batch=False)``) of the Boltzmann wealth exchange of
-  ``benchmarks/run_mesa_style.py`` with 10,000 agents take a median of 7.4 ms
-  per step in steps 1–500 and 7.5 ms in steps 501–1,500; its own-field rule
-  takes 4.3 ms and 4.4 ms.
+  ``benchmarks/run_mesa_style.py`` with 10,000 agents take a median of 6.9 ms
+  per step in steps 1–500 and 7.0 ms in steps 501–1,500; its own-field rule
+  takes 4.2 ms in both.
 * Models can run in several threads of one process, each thread with its
   own models, also when the models share agent classes: each run ends with
   what it gives alone. A Python-loop call that holds columns belongs to the
@@ -507,6 +507,15 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   call takes or gives back its columns, the thread's next call gives them
   back, and later calls hold their columns as before. Two threads that use
   the same model at the same time are not supported.
+* A checked run (``contract="check"``) of a model that holds one of its
+  agent classes compares and restores that class without its column
+  bookkeeping: the class's column registry and its column descriptors that
+  have no class default. A restore keeps the descriptors that the class
+  gained since the snapshot and puts back those it lost, and the check of
+  the step's state reports a lost descriptor as a change. While such a run
+  goes on, another thread that first writes or reads an attribute of the
+  class for a model of its own leaves the run's certificates as they are
+  alone, and its own agents read what they read alone.
 * ``Agent.__init__`` writes ``model``, ``id`` and ``p`` into the instance
   dict when the agent class defines none of these names and does not
   override ``__setattr__``, with the same effects as writing them through

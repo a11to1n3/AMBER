@@ -729,6 +729,122 @@ def test_a_claim_and_a_sweep_that_a_thread_left_behind_are_that_threads_next_tim
     assert_no_sweep(Saver)
 
 
+class Earner(am.Agent):
+    # A step whose activation sweep a checked run certifies.
+    def step(self):
+        if self.draw("earn") < 0.25:
+            self.wealth += 1
+
+
+def checked_model(agent_class, after_sweep=None, steps=2):
+    """A model that keeps its agent class and calls ``after_sweep(model)`` after each sweep."""
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = agent_class
+            self.add_agents(20, agent_class=agent_class, wealth=1)
+
+        def step(self):
+            self.agents.step()
+            if after_sweep is not None:
+                after_sweep(self)
+
+    return Model({"steps": steps, "seed": 7, "show_progress": False})
+
+
+def certificates(result):
+    return [(cert.conditional_guarantee, cert.certification_reason) for cert in result["contract"]]
+
+
+@pytest.mark.parametrize("other", ["first write", "read of an unknown name"])
+def test_a_checked_run_keeps_its_certificate_while_another_thread_adds_to_its_agent_class(
+    monkeypatch, other
+):
+    # Coverage tools instrument the interpreter, which withholds certificates.
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
+    model = checked_model(Earner)
+    alone = certificates(model.run(contract="check"))
+    assert alone == [("established", None)] * 2
+    alone_table = outcome(model)
+    bystander = checked_model(Earner, steps=0)
+    bystander.run()
+    gate = Gate()
+    # Stops in the second step, after its sweep and before the step's end is checked.
+    model = checked_model(Earner, lambda model: gate.stop() if model.t == 1 else None)
+    worker = Worker(lambda: certificates(model.run(contract="check")))
+    worker.start()
+    try:
+        gate.wait(worker)
+        agent = bystander.agents[0]
+        if other == "first write":
+            # Gives the class a column descriptor of ``fresh``.
+            agent.fresh = 5.0
+            assert type(vars(Earner)["fresh"]) is _Column
+        else:
+            # Gives the class's registry an entry for ``nothing``.
+            assert getattr(agent, "nothing", None) is None
+    finally:
+        gate.open()
+    assert worker.finish() == alone
+    assert outcome(model) == alone_table
+    if other == "first write":
+        assert bystander.agents[0].fresh == 5.0
+    assert_no_sweep(Earner)
+
+
+def test_a_replay_in_another_thread_keeps_the_descriptors_that_this_thread_adds(monkeypatch):
+    monkeypatch.setattr("ambr._certify._interpreter_instrumented", lambda: False)
+
+    class Shared(am.Agent):
+        def step(self):
+            self.model.checkpoint(self)
+            # The last writer depends on the order: a checked run replays the
+            # sweep in another order.
+            self.model.val = float(self.id)
+            self.model.agents.by_id(0).x = 1
+
+    calls = []
+    gate = Gate()
+
+    class Model(am.Model):
+        def setup(self):
+            self.kind = Shared
+            self.val = 0.0
+            self.add_agents(2, agent_class=Shared, x=0)
+
+        def step(self):
+            self.agents.step()
+
+        def checkpoint(self, agent):
+            if self.p.get("stop") and agent.id == 0:
+                calls.append(agent)
+                if len(calls) == 2:
+                    # In the replay of the step, after its snapshot was restored once.
+                    gate.stop()
+
+    mine = Model({"steps": 0, "seed": 43, "show_progress": False})
+    mine.run()
+    checked = Model({"steps": 1, "seed": 43, "show_progress": False, "stop": True})
+    worker = Worker(lambda: checked.run(contract="check"))
+    worker.start()
+    try:
+        gate.wait(worker)
+        for agent in mine.agents:
+            agent.fresh = 5.0
+        fresh = vars(Shared)["fresh"]
+    finally:
+        gate.open()
+    race, = [
+        violation for cert in worker.finish()["contract"] for violation in cert.violations
+        if violation.kind == "activation_race"
+    ]
+    assert race.divergence_witness is True, race.divergence_reason
+    assert vars(Shared)["fresh"] is fresh
+    mine.agents.fresh = 9.0
+    assert [agent.fresh for agent in mine.agents] == [9.0, 9.0]
+    assert_no_sweep(Shared)
+
+
 def test_threads_with_models_of_one_class_under_frequent_thread_switches():
     steps = 12
     alone = outcome(run(make(steps=steps)))
