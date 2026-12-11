@@ -69,6 +69,17 @@ class Population:
         # flush that raises keeps these (see Model._apply_kept_writes).
         self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, int]]] = None
 
+    def __getstate__(self) -> Dict[str, Any]:
+        """The state of a copy or a pickle: the table with the held writes in it.
+
+        The held writes stay queued in a model, which holds this population
+        and not the copy.
+        """
+        held = self._held_writes
+        if held is not None:
+            held.settle(self)
+        return {**self.__dict__, "_held_writes": None, "_waiting_writes": None}
+
     def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
         """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
 

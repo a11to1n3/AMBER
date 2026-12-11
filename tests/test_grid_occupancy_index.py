@@ -774,6 +774,23 @@ def test_the_table_read_from_the_population_has_the_queued_placements(monkeypatc
     assert len(builds) == 1  # for the agent's write; the reads of the table kept the index
 
 
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_a_copy_of_the_population_has_the_queued_placements_and_the_model_keeps_them(copier):
+    twin = placed_twin(agents=3)
+    twin.same(lambda side: side.grid().add_agent_from_id(1, (0, 3)))
+    copies = {}
+
+    def take(side):
+        copies[id(side)] = copier(side.model.population)
+        return copies[id(side)].data["grid_position"].to_list()
+    assert twin.same(take) == ("returned", [(0, 0), (0, 3), (2, 2)])
+    twin.same(lambda side: side.grid().add_agent_from_id(2, (0, 4)))
+    twin.same(write(0, "kind", "mover"))
+    assert twin.same(lambda side: copies[id(side)].data["grid_position"].to_list()) == (
+        "returned", [(0, 0), (0, 3), (2, 2)])
+    twin.check(table=True)
+
+
 def test_a_helper_call_leaves_the_pending_writes_of_other_columns_pending():
     twin = placed_twin()
     def write_and_place(side):
