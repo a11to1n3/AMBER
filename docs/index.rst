@@ -66,7 +66,7 @@ every agent that has a coin gives one to a random agent:
        def step(self):
            # Give one coin to a random agent.
            if self.wealth > 0:
-               recipient = self.model.agents.by_id(self.model.agents.random())
+               recipient = self.model.agents.random_agent()
                recipient.wealth += 1
                self.wealth -= 1
 
@@ -88,7 +88,7 @@ every agent that has a coin gives one to a random agent:
 
 .. code-block:: text
 
-   The richest 10% own 12% of the coins after step 1, 29% after step 200
+   The richest 10% own 12% of the coins after step 1, 28% after step 200
 
 Everyone starts equal and every recipient is picked at random, yet inequality
 grows. :doc:`quickstart` explains this model and makes it run faster.

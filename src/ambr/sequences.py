@@ -676,8 +676,17 @@ class _BaseView:
         """Sample agent id(s) from this view (AgentPy-style helper).
 
         Returns a single id when ``n == 1``, otherwise a list of ids.
-        Uses ``model.rng`` when available.
+        Uses ``model.rng`` when available. :meth:`random_agent` returns the
+        agent itself.
         """
+        # Only an AgentList has a roster of agent objects.
+        roster = self.__dict__.get("_agent_objects")
+        if roster and n == 1 and not replace:
+            rng = getattr(self.__dict__["model"], "rng", None)
+            if type(rng) is np.random.Generator:
+                # Same draw and stream position as rng.choice(ids), without
+                # building the ids.
+                return int(roster[rng.integers(0, len(roster))].id)
         series = self._ids_series()
         if not len(series):
             raise ValueError("cannot sample from an empty agent view")
@@ -701,6 +710,28 @@ class _BaseView:
             )
         picked = rng.choice(ids, size=n, replace=replace)
         return [int(x) for x in np.atleast_1d(picked)]
+
+    def random_agent(self) -> Agent:
+        """Pick one agent of this view at random, with ``model.rng``.
+
+        Returns the :class:`~ambr.Agent` itself, so a rule can use it at once::
+
+            other = self.model.agents.random_agent()
+            other.wealth += 1
+
+        Every agent of the view is equally likely, including the agent whose
+        rule makes the call. The view needs agent objects, which
+        ``add_agents(n, agent_class=...)`` creates; without them, and for an
+        empty view, ValueError is raised.
+        """
+        agent_id = self.random()
+        agent = (getattr(self._root(), "_agents_by_id", None) or {}).get(agent_id)
+        if agent is None:
+            raise ValueError(
+                f"agent {agent_id} has no agent object; add_agents(n, agent_class=...) "
+                "creates them, and random() picks an id"
+            )
+        return agent
 
     def apply(self, func: Callable[[Agent], Any]) -> pl.Series:
         return pl.Series([func(a) for a in self])
@@ -1365,6 +1396,15 @@ class AgentList(_BaseView):
         if hasattr(self.model, "agents_df"):
             return self.model.agents_df
         return pl.DataFrame()
+
+    def random_agent(self) -> Agent:
+        roster = self._agent_objects
+        if roster:
+            rng = self.model.rng
+            if type(rng) is np.random.Generator:
+                # random() is below 1, so the index is below len(roster).
+                return roster[int(rng.random() * len(roster))]
+        return super().random_agent()
 
     def by_id(self, agent_id) -> Agent:
         """Return the tracked Agent object with this id (the per-agent / OOP lane).

@@ -52,7 +52,7 @@ class WealthAgent(am.Agent):
     def step(self):
         # Give one coin to a random agent.
         if self.wealth > 0:
-            recipient = self.model.agents.by_id(self.model.agents.random())
+            recipient = self.model.agents.random_agent()
             recipient.wealth += 1
             self.wealth -= 1
 
@@ -74,7 +74,7 @@ print(f"The richest 10% own {share[0]:.0%} of the coins after step 1, {share[-1]
 ```
 
 ```text
-The richest 10% own 12% of the coins after step 1, 29% after step 200
+The richest 10% own 12% of the coins after step 1, 28% after step 200
 ```
 
 Everyone starts equal and every recipient is picked at random, yet inequality
@@ -96,8 +96,8 @@ class ColumnWealthModel(WealthModel):
 
 `run()` uses `step_vectorized()` when a model has one. With 100,000 agents and
 200 steps, `ColumnWealthModel` takes about a second on an Apple M2 Pro, and
-`WealthModel` about a minute. All agents now give at the same time instead of
-one after another, so the results differ slightly.
+`WealthModel` about half a minute. All agents now give at the same time
+instead of one after another, so the results differ slightly.
 
 A rule that only changes the agent's own fields needs no second version: AMBER
 [batches it automatically](https://ambr.readthedocs.io/en/latest/going_faster.html).

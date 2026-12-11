@@ -58,8 +58,8 @@ AMBER (same idea)::
            self.wealth = 1
        def transfer(self):
            if self.wealth > 0:
-               other_id = self.model.agents.random()
-               self.model.agents.by_id(other_id).wealth += 1
+               other = self.model.agents.random_agent()
+               other.wealth += 1
                self.wealth -= 1
 
    class WealthModel(am.Model):
@@ -111,8 +111,8 @@ Notes on the mapping
 * ``AgentList(model, n, AgentType)`` — supported; attribute and method broadcast work.
 * ``self.agents.step()`` also broadcasts after ``add_agents(..., agent_class=...)``.
   Read the creation step from ``agents.frame["step"]`` or ``agents.numpy("step")``.
-* ``agents.random()`` — returns an **id** (use ``agents.by_id(id)`` for the object).
-  AgentPy returns an agent instance; AMBER keeps ids cheap for the columnar store.
+* ``agents.random_agent()`` returns a random agent. ``agents.random()``, which
+  in AgentPy returns an agent, returns an **id** in AMBER.
 * ``self.record(...)`` — still works (deprecated alias of ``record_model``; fine for
   migration; prefer ``record_model`` or ``model_reporters`` in new code).
 * Results — AgentPy ``DataDict`` vs AMBER :class:`~ambr.results.RunResults`

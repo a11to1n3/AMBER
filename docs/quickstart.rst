@@ -23,7 +23,7 @@ gives one to a random agent.
        def step(self):
            # Give one coin to a random agent.
            if self.wealth > 0:
-               recipient = self.model.agents.by_id(self.model.agents.random())
+               recipient = self.model.agents.random_agent()
                recipient.wealth += 1
                self.wealth -= 1
 
@@ -45,7 +45,7 @@ gives one to a random agent.
 
 .. code-block:: text
 
-   The richest 10% own 12% of the coins after step 1, 29% after step 200
+   The richest 10% own 12% of the coins after step 1, 28% after step 200
 
 Everyone starts equal and every recipient is picked at random, yet inequality
 grows.
@@ -55,8 +55,8 @@ grows.
 * ``WealthModel`` describes the model: ``setup()`` creates the agents, and
   ``step()`` runs once per step. ``self.agents.step()`` calls every agent's
   ``step()``.
-* ``agents.random()`` returns a random agent's id, and ``agents.by_id(id)``
-  the agent itself.
+* ``agents.random_agent()`` returns a random agent, which can be the agent
+  that gives the coin.
 * ``update()`` runs after each step. ``record_model`` stores a value for that
   step.
 * The dictionary holds the parameters. ``steps`` and ``seed`` set how long the
@@ -89,8 +89,8 @@ while with many agents. ``step_vectorized()`` moves all the coins at once:
    results = ColumnWealthModel({"n": 100_000, "steps": 200, "seed": 42}).run()
 
 ``run()`` uses ``step_vectorized()`` when a model has one. On an Apple M2 Pro
-this run takes about a second, and the same run of ``WealthModel`` about a
-minute.
+this run takes about a second, and the same run of ``WealthModel`` about half
+a minute.
 
 The two versions differ in one way. In ``step()`` the agents act one after
 another, so a coin received early in a step can be given away later in that
