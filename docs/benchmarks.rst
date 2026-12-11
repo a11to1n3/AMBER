@@ -46,6 +46,16 @@ all lanes end in the same final state in every case. See
    ``b6bbf5b``. In panel (b) the two AMBER lines coincide: the exchange runs
    in the Python loop with or without automatic batching.
 
+Schelling examples
+------------------
+
+``benchmarks/run_schelling_examples.py`` times a step of the Schelling
+example that ships with Mesa 3 and of AMBER's two Schelling examples,
+``examples/schelling_vectorized.py`` and ``examples/segregation_model.py``.
+The three models differ in detail, so the runner compares what a step costs
+and not the states. :doc:`from_mesa` has the table, and
+``benchmarks/README.md`` the protocol and the command.
+
 AMBER 0.8.0 and commit ``b6bbf5b``
 ----------------------------------
 

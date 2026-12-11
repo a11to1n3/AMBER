@@ -14,7 +14,7 @@ Judgement (why AgentPy as the UX target)
 Framework           Intuition
 ==================  ===========================================================
 **AgentPy**         Smallest conceptual model: agents + list + step + run.
-Mesa                Familiar, but schedulers / spaces add ceremony for a first model.
+Mesa                Close to AgentPy since Mesa 3; the model calls its data collector itself. See :doc:`from_mesa`.
 Agents.jl           Excellent, but Julia + a different package culture.
 AMBER (vectorized)  Fastest Python path, but Polars-first docs can feel foreign
                     if you only know AgentPy.

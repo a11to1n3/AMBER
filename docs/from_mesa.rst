@@ -1,0 +1,372 @@
+Coming from Mesa
+================
+
+.. meta::
+   :description: Move an agent-based model from Mesa 3 to AMBER ABM: one model in both frameworks, the AMBER call for each Mesa call, and measured run times of both.
+
+This page is for readers who have written a model with
+`Mesa <https://mesa.readthedocs.io/>`_ 3. It shows one model in both
+frameworks, lists the AMBER call for each Mesa call, and reports where AMBER
+is faster than Mesa and where it is slower. The Mesa code on this page was
+run with Mesa 3.5.4.
+
+The same model in both frameworks
+---------------------------------
+
+The model is the wealth exchange of Mesa's tutorial. Every agent starts with
+one coin, and at each step every agent that has a coin gives one to an agent
+picked at random.
+
+In Mesa:
+
+.. code-block:: python
+
+   import mesa
+
+   class MoneyAgent(mesa.Agent):
+       def __init__(self, model):
+           super().__init__(model)
+           self.wealth = 1
+
+       def step(self):
+           if self.wealth > 0:
+               other = self.model.random.choice(self.model.everyone)
+               other.wealth += 1
+               self.wealth -= 1
+
+   class MoneyModel(mesa.Model):
+       def __init__(self, n=100, rng=None):
+           super().__init__(rng=rng)
+           MoneyAgent.create_agents(self, n)
+           self.everyone = list(self.agents)
+           self.datacollector = mesa.DataCollector(
+               model_reporters={"richest": lambda m: max(a.wealth for a in m.agents)}
+           )
+
+       def step(self):
+           self.agents.do("step")
+           self.datacollector.collect(self)
+
+   model = MoneyModel(n=100, rng=42)
+   model.run_for(50)
+   wealth = sorted(agent.wealth for agent in model.agents)
+   richest = model.datacollector.get_model_vars_dataframe()["richest"].tolist()
+   print("Five richest:", wealth[-5:])
+   print("Richest by step:", richest[-5:])
+
+In AMBER:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class MoneyAgent(am.Agent):
+       def setup(self):
+           self.wealth = 1
+
+       def step(self):
+           if self.wealth > 0:
+               other = self.model.random.choice(self.model.everyone)
+               other.wealth += 1
+               self.wealth -= 1
+
+   class MoneyModel(am.Model):
+       model_reporters = {"richest": lambda m: m.agents.wealth.max()}
+
+       def setup(self):
+           self.add_agents(self.p.n, agent_class=MoneyAgent)
+           self.everyone = list(self.agents)
+
+       def step(self):
+           self.agents.step()
+
+   results = MoneyModel({"n": 100, "steps": 50, "seed": 42}).run()
+   wealth = sorted(results.agents["wealth"])
+   richest = results.model["richest"].to_list()
+   print("Five richest:", wealth[-5:])
+   print("Richest by step:", richest[-5:])
+
+Both programs print the same two lines:
+
+.. code-block:: text
+
+   Five richest: [4, 4, 5, 5, 7]
+   Richest by step: [5, 5, 7, 7, 7]
+
+The agent's ``step()`` method is the same text in both programs. The
+results are equal because both frameworks seed ``model.random`` with the
+model's seed and call the agents in the order in which they were created.
+The other lines change as follows:
+
+* The agent's ``__init__(self, model)`` becomes ``setup(self)``, without a
+  call to ``super().__init__``.
+* The model's ``__init__`` becomes ``setup(self)``. The parameters arrive in
+  one dictionary and are read as ``self.p.n``; the seed and the number of
+  steps are parameters too.
+* ``MoneyAgent.create_agents(self, n)`` becomes
+  ``self.add_agents(n, agent_class=MoneyAgent)``.
+* ``self.agents.do("step")`` becomes ``self.agents.step()``.
+* The ``DataCollector`` and its ``collect`` call become the class attribute
+  ``model_reporters``, which AMBER evaluates after every step.
+* ``model.run_for(50)`` becomes ``model.run()``, which returns the results:
+  ``results.model`` holds the reporters' values at every step and
+  ``results.agents`` the agents' final state.
+
+Mesa calls and their AMBER counterparts
+---------------------------------------
+
+In the right column, ``self`` is the model unless the entry names an agent.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 54
+   :class: wrap-cells
+
+   * - Mesa 3
+     - AMBER
+   * - ``class MoneyAgent(mesa.Agent)`` with ``__init__(self, model)``
+     - ``class MoneyAgent(am.Agent)`` with ``setup(self)``
+   * - ``MoneyAgent.create_agents(model, n)``
+     - ``self.add_agents(n, agent_class=MoneyAgent)``
+   * - ``agent.unique_id``
+     - ``agent.id``
+   * - ``agent.remove()``
+     - ``self.agents.remove(agent)``; see :ref:`from-mesa-differences`
+   * - ``model.agents_by_type[Wolf]``
+     - ``self.agents.where(self.agents.kind == "wolf")`` on a column that the
+       agents set; see :ref:`from-mesa-differences`
+   * - ``self.agents.do("step")``
+     - ``self.agents.step()``
+   * - ``self.agents.shuffle_do("step")``
+     - ``self.activate_agents(mode="random")``
+   * - ``self.agents.select(lambda a: a.wealth > 0)``
+     - ``self.agents.where(self.agents.wealth > 0)``
+   * - ``self.agents.get("wealth")``
+     - ``self.agents.wealth``, a Polars Series, or
+       ``self.agents.numpy("wealth")``
+   * - ``self.agents.set("wealth", 0)``
+     - ``self.agents.set(wealth=0)``
+   * - ``self.agents.agg("wealth", sum)``
+     - ``self.agents.wealth.sum()``
+   * - ``self.random`` in a model or an agent
+     - ``self.random``, a ``random.Random`` in both frameworks
+   * - ``self.rng`` in a model or an agent
+     - ``self.rng``, a NumPy generator in both frameworks
+   * - ``model.time``
+     - ``model.t``
+   * - ``model.step()``
+     - ``model.run_step()``
+   * - ``model.run_for(50)``
+     - ``model.run(steps=50)``, or ``model.run()`` with ``"steps": 50`` among
+       the parameters
+   * - ``mesa.DataCollector(model_reporters=..., agent_reporters=...)``
+     - the class attributes ``model_reporters`` and ``agent_reporters``, or
+       ``self.record_model("richest", value)`` in the model's ``update()``
+   * - ``datacollector.get_model_vars_dataframe()``
+     - ``results.model``
+   * - ``datacollector.get_agent_vars_dataframe()``
+     - ``results.agent_vars``
+   * - ``mesa.batch_run(MoneyModel, parameters)``
+     - ``am.Experiment(MoneyModel, am.Sample(parameters, n=4)).run()``; see
+       :ref:`from-mesa-differences`
+   * - ``mesa.discrete_space.OrthogonalMooreGrid``
+     - ``am.GridEnvironment``, or integer columns ``x`` and ``y`` as in
+       :doc:`environments_schelling`
+   * - ``mesa.discrete_space.Network``
+     - ``am.NetworkEnvironment``
+   * - ``mesa.experimental.continuous_space.ContinuousSpace``
+     - ``am.SpaceEnvironment``
+   * - ``mesa.visualization.SolaraViz``
+     - ``am.plot_timeseries(results)`` and ``am.plot_grid(results.agents)``,
+       which draw matplotlib figures
+
+.. _from-mesa-differences:
+
+What works differently
+----------------------
+
+**Agents are rows of a table.** AMBER keeps the population in one Polars
+table with a column per attribute. An agent object is a view of its row:
+``self.wealth`` reads and writes one cell, and ``self.agents.wealth`` is the
+whole column. An attribute can also hold a list, a dictionary or another
+agent.
+
+**The step counter starts at zero.** ``self.t`` is 0 while the first
+``step()`` runs and 1 when the reporters record that step. Mesa's
+``model.time`` is 1.0 while the first step runs.
+
+**One list holds every kind of agent.** ``self.agents`` contains the agents
+of all classes, and ``add_agents`` returns that whole list. To address one
+kind, let each class set a column in its ``setup``, such as
+``self.kind = "wolf"``, and select with
+``self.agents.where(self.agents.kind == "wolf")``.
+
+**A removed agent keeps its row.** ``self.agents.remove(agent)`` takes the
+agent out of ``self.agents``, so no later step calls it and column reads such
+as ``self.agents.wealth`` leave it out. Its row stays in the table, and
+``results.agents`` lists the agent with the values it had when it was
+removed.
+
+**Random order uses the NumPy generator.**
+``self.activate_agents(mode="random")`` draws the order from ``self.rng``, and
+Mesa's ``shuffle_do`` from ``self.random``. A model that shuffles its agents
+therefore does not repeat a Mesa run number for number.
+
+**Results are Polars DataFrames.** ``results.model.to_pandas()`` converts one
+to pandas after ``pip install 'ambr[pandas]'``.
+
+**A parameter sweep lists its runs.** The lists in an ``am.Sample`` are
+matched by position, not crossed, and two runs with the same seed are equal.
+A sweep over two population sizes with two seeds each therefore names all
+four runs:
+
+.. code-block:: python
+
+   sample = am.Sample(
+       {"n": [50, 50, 100, 100], "seed": [1, 2, 1, 2], "steps": 50},
+       n=4,
+   )
+   sweep = am.Experiment(MoneyModel, sample).run()
+   last = sweep["model"].filter(sweep["model"]["t"] == 50)
+   for row in last.select("n", "seed", "richest").to_dicts():
+       print(row)
+
+.. code-block:: text
+
+   {'n': 50, 'seed': 1, 'richest': 7}
+   {'n': 50, 'seed': 2, 'richest': 4}
+   {'n': 100, 'seed': 1, 'richest': 7}
+   {'n': 100, 'seed': 2, 'richest': 5}
+
+``sweep["model"]`` has one row per step of every run, with the run's
+parameters as columns. :func:`~ambr.grid_search` evaluates every combination
+of a parameter space and returns one value per combination.
+
+**Rules on an agent's own fields run as column operations.** AMBER applies
+a method that reads and writes only the agent's own fields to all rows at
+once, with the results of the Python loop. :doc:`going_faster` lists the
+operations such a method may use. ``results.info["auto_batch"]`` counts the
+calls that ran this way and lists the methods that did not, with the reason.
+``model.run(auto_batch=False)`` runs every method as one Python call per
+agent.
+
+A step as column operations
+---------------------------
+
+A model can also state its step for all agents at once, which Mesa has no
+counterpart for. This version of the exchange takes a coin from every agent
+that has one and adds the coins to recipients drawn in one call:
+
+.. code-block:: python
+
+   class ColumnMoneyModel(MoneyModel):
+       def step_vectorized(self):
+           donors = self.agents.where(self.agents.wealth > 0)
+           donors.wealth -= 1
+           recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
+           self.agents.at[recipients].scatter_add(wealth=1)
+
+``run()`` uses ``step_vectorized()`` when a model has one. All agents now
+give at the same time instead of one after another, so the results differ
+slightly from the agent-by-agent version. The same model runs on an NVIDIA
+GPU with ``model.gpu().run()``. :doc:`quickstart` builds a model in this
+style step by step.
+
+Speed
+-----
+
+Which framework is faster depends on how the rule is written. All times
+below are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4.
+
+**The same agent code.** ``benchmarks/run_mesa_style.py`` runs one agent
+class in both frameworks, activated in creation order, and checks that both
+end in the same state. Its exchange workload uses the agent class at the top
+of this page.
+
+A rule on the agent's own fields runs 2.7–3.8 times faster in AMBER than in
+Mesa from 10,000 agents up: 0.21 s instead of 0.71 s for 50 steps of 100,000
+agents. AMBER runs that rule as column operations. With 1,000 agents the two
+frameworks take the same time. The exchange, which writes another agent's
+field, runs 3.4–4.2 times slower in AMBER than in Mesa: 5.8 s instead of
+1.4 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
+the protocol.
+
+**Schelling's segregation model.** ``benchmarks/run_schelling_examples.py``
+times a step of the Schelling example that ships with Mesa and of AMBER's two
+Schelling examples from :doc:`environments_schelling`. One of them moves all
+unhappy households with array operations, and the other calls a method per
+household. The grid is 80% occupied and a household wants half of its
+neighbours to be of its own group.
+
+.. list-table:: Milliseconds per step over the 20 steps of a run (median of five runs)
+   :header-rows: 1
+   :widths: 16 22 30 32
+   :class: wrap-cells
+
+   * - Households
+     - Mesa's example
+     - AMBER, column operations
+     - AMBER, method per household
+   * - 80
+     - 0.084
+     - 0.20
+     - 0.74
+   * - 720
+     - 0.86
+     - 0.25
+     - 4.4
+   * - 8,000
+     - 12
+     - 0.68
+     - 46
+   * - 72,000
+     - 170
+     - 4.2
+     - 430
+
+With 80 households, Mesa's example is the fastest of the three. From 720
+households up, the column version is 3 to 41 times faster than Mesa's
+example, and more so the larger the grid. The method-per-household version is
+2.5 to 5.1 times slower than Mesa's example at those sizes.
+
+The three models differ in detail, so the table compares what a step costs
+and not identical runs. Mesa's example and the method-per-household version
+move households one after another, and the column version moves them at
+once. Mesa's example counts a household without neighbours as unhappy, and
+the AMBER examples count it as happy. AMBER's times include its reporters;
+Mesa's leave out the example's ``DataCollector``.
+
+In short:
+
+* A rule that reads or writes other agents runs as Python calls, and such a
+  call costs more in AMBER than in Mesa: an agent's field is a cell of the
+  table, and reading or writing it costs more than a plain attribute.
+* A rule on the agent's own fields needs no rewriting to run faster than in
+  Mesa from about 10,000 agents.
+* A step written as column operations costs a fixed number of array
+  operations, whatever the number of agents.
+* In the smallest cases measured, 80 households and 1,000 agents, AMBER is
+  not faster than Mesa in any of these forms.
+
+What each framework has that the other lacks
+--------------------------------------------
+
+Mesa has, and AMBER lacks:
+
+* a browser dashboard with controls for the parameters (``SolaraViz``);
+  AMBER draws matplotlib figures;
+* hexagonal and Voronoi grids and property layers on a grid
+  (``HexGrid``, ``VoronoiGrid``, ``PropertyLayer``);
+* events scheduled at arbitrary times (``model.schedule_event``); an AMBER
+  model advances in steps of equal length;
+* an agent set per agent class (``model.agents_by_type``).
+
+AMBER has, and Mesa lacks:
+
+* steps as column operations, on CPU or with ``model.gpu().run()`` on an
+  NVIDIA GPU (:doc:`going_faster`);
+* automatic batching of rules on an agent's own fields;
+* a check of whether a step depends on the order in which agents act:
+  ``model.run(contract="check")`` (:doc:`api/contract`);
+* calibration of a model's parameters against data with SMAC
+  (:doc:`api/optimization`).

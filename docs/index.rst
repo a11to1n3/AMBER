@@ -120,6 +120,7 @@ Table of Contents
    installation
    quickstart
    from_agentpy
+   from_mesa
    comparison
    going_faster
    environments_schelling
