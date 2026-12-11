@@ -610,9 +610,11 @@ def test_a_sample_matches_its_lists_by_position():
 
 def test_two_runs_with_the_same_seed_are_equal():
     model_class = _page_classes()["MoneyModel"]
-    sample = am.Sample({"n": 40, "seed": 7, "steps": 15}, n=1)
-    sweep = am.Experiment(model_class, sample, iterations=2).run()
-    runs = [sweep["model"].filter(pl.col("iteration") == i)["richest"].to_list() for i in (0, 1)]
+    # The lists of a Sample are matched by position: two runs with seed 7.
+    sample = am.Sample({"n": [40, 40], "seed": [7, 7], "steps": 15}, n=2)
+    sweep = am.Experiment(model_class, sample).run()
+    richest = sweep["model"]["richest"].to_list()
+    runs = [richest[:15], richest[15:]]
     assert runs[0] == runs[1] and len(runs[0]) == 15
     other = am.Experiment(model_class, am.Sample({"n": 40, "seed": 8, "steps": 15}, n=1)).run()
     assert other["model"]["richest"].to_list() != runs[0]
