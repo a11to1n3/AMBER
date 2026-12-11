@@ -18,7 +18,9 @@ def runner():
 
 def lanes():
     try:
-        import mesa.examples.basic.schelling.model  # noqa: F401
+        # The runner builds Mesa's example from a SchellingScenario, which
+        # older Mesa releases do not have.
+        from mesa.examples.basic.schelling.model import SchellingScenario  # noqa: F401
     except ImportError:
         return ["amber-columns", "amber-households"]
     return ["mesa", "mesa-collector", "amber-columns", "amber-households"]
