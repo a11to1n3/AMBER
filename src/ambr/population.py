@@ -89,6 +89,11 @@ class Population:
         # them (see Model._apply_kept_writes).
         self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, Any], Any]] = None
 
+        # One more than the highest id of an agent removed from the table
+        # (``Agent.remove``): new agents get ids from here on, so that no id
+        # names two agents.
+        self._id_floor = 0
+
     def __getstate__(self) -> Dict[str, Any]:
         """The state of a copy or a pickle: the table with the held writes in it.
 
@@ -288,6 +293,21 @@ class Population:
         self._added = []
         self._row_types = None
 
+    def _next_id(self) -> int:
+        """The id of the next new agent: above every id in the table and every removed agent's id.
+
+        The rows that ``add_agent`` holds back count as rows of the table.
+        """
+        data = self._data
+        floor = self.__dict__.get("_id_floor", 0)
+        highest = None
+        if not data.is_empty() and "id" in data.columns:
+            highest = data["id"].max()
+        if self._added:
+            held = max(row["id"] for row in self._added)
+            highest = held if highest is None else max(highest, held)
+        return floor if highest is None else max(highest + 1, floor)
+
     def _align_and_concat(self, new_df: pl.DataFrame) -> pl.DataFrame:
         """``self._data`` with the rows of ``new_df`` appended, without changing either.
 
@@ -421,8 +441,10 @@ class Population:
         """Adds multiple agents efficiently."""
         self._append_agents(count, step, attributes)
 
-    def _append_agents(self, count: int, step: int, attributes: Dict[str, Any]) -> None:
-        """Append ``count`` new rows.
+    def _append_agents(
+        self, count: int, step: int, attributes: Dict[str, Any], start_id: Optional[int] = None
+    ) -> None:
+        """Append ``count`` new rows, with ids from ``start_id`` or the next free id on.
 
         ``attributes`` holds the columns by name in a dict, so that one can be
         named ``count`` or ``step``.
@@ -434,12 +456,16 @@ class Population:
             held.settle(self)
         if self._added:
             self._write_added()
-        start_id = self._data['id'].max() + 1 if not self._data.is_empty() else 0
+        if start_id is None:
+            start_id = self._next_id()
         ids = range(start_id, start_id + count)
 
+        # The columns of a table without rows are integers too, as the ids of
+        # a view are, though there is no value to infer that from.
+        dtype = pl.Int64 if not count and self._data.is_empty() else None
         new_data = {
-            'id': list(ids),
-            'step': [step] * count
+            'id': pl.Series('id', list(ids), dtype=dtype),
+            'step': pl.Series('step', [step] * count, dtype=dtype),
         }
 
         for k, v in attributes.items():

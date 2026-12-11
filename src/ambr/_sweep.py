@@ -403,9 +403,10 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     # The rows a read of each agent uses (see ambr._id_index.resolve_position),
     # from the model's id caches. Filling those caches here would change which
     # rows later reads and flushes use after a table edited outside the write
-    # API. Without them, _hold holds only columns that every agent has a
-    # pending write of: a read of such a column returns the write and does
-    # not use the table.
+    # API. Without them, and unless the agents hold the table's rows in
+    # order, _hold holds only columns that every agent has a pending write
+    # of: a read of such a column returns the write and does not use the
+    # table.
     height = frame.height
     rows: Any
     if arange == (version, True):
@@ -419,6 +420,12 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
             return None
         if len(ids) and (int(rows.min()) < 0 or int(rows.max()) >= height):
             return None
+    elif len(ids) == height and len(set(ids)) == height and frame["id"].to_list() == ids:
+        # No id-to-row index yet, as after agents were added or removed, and
+        # the agents hold the table's rows in order: each agent's row is its
+        # place in the list, which is the row that a read finds when it
+        # builds the index from this table. The index itself stays unbuilt.
+        rows = np.arange(height, dtype=np.int64)
     else:
         rows = None
     in_order = rows is not None and len(ids) == height and bool((rows == np.arange(height)).all())

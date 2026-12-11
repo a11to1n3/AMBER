@@ -57,6 +57,23 @@ def instance_changes() -> int:
     return _instance_changes
 
 
+# Number of assignments to ``agent.__class__`` so far. AgentList keeps the
+# classes of its agents between calls of ``of_type`` and reads them again
+# when this number changes.
+_class_assignments = 0
+
+
+def class_assignments() -> int:
+    """How many times an agent's ``__class__`` has been assigned in this process."""
+    return _class_assignments
+
+
+# The instance attribute that marks an agent as removed from its model
+# (``Agent.remove``). It holds the agent's id, which the instance dict no
+# longer has under ``id``: an agent without it queues no writes.
+REMOVED = "_ambr_removed"
+
+
 # Whether an agent has kept a container cell (see _read_container_cell).
 _container_cells_made = False
 
@@ -64,6 +81,17 @@ _container_cells_made = False
 def container_cells_made() -> bool:
     """Whether any agent has kept a container cell."""
     return _container_cells_made
+
+
+def note_id_change() -> None:
+    """Record that an agent's ``id`` entry changed outside ``Agent.__setattr__``.
+
+    ``Agent.remove`` takes the entry out of the instance and ``add_agent``
+    puts it back: lists keep the ids of their agents until one changes.
+    """
+    global _id_assignments, _instance_changes
+    _id_assignments += 1
+    _instance_changes += 1
 
 
 def note_instance_change() -> None:
@@ -534,6 +562,12 @@ _columns_lock = state_lock
 # Marks a name the class does not define, so it can become a column descriptor.
 _UNDEFINED: Any = object()
 
+# Methods of ``Agent`` whose names an agent attribute may also take
+# (``draw``, ``remove``): a class that does not define the name itself reads
+# a column of that name from the agent table, and calls the method while the
+# table has no such column. Filled in below the class.
+_COLUMNS_OVER_METHODS: Dict[str, Any] = {}
+
 
 def _registry(cls: type) -> Dict[str, Any]:
     """The column state of each attribute name seen on ``cls``.
@@ -642,7 +676,7 @@ def _state(cls: type, name: str) -> Any:
             found = next((value for _klass, value in class_values(cls, name)), _MISSING)
             if type(found) is _Column or type(found) is _SweepColumn:
                 state = found
-            elif found is _MISSING or (name == "draw" and found is _AGENT_DRAW) or not (
+            elif found is _MISSING or _COLUMNS_OVER_METHODS.get(name, _MISSING) is found or not (
                 isinstance(found, property) or hasattr(found, "__get__")
             ):
                 state = _UNDEFINED
@@ -803,6 +837,11 @@ class Agent(BaseAgent):
                     return value
         if name in ("random", "rng", "nprandom"):
             return getattr(self.model, name)
+        if name == "id":
+            # A removed agent keeps its id outside the ``id`` entry.
+            removed = instance_dict(self).get(REMOVED, _MISSING)
+            if removed is not _MISSING:
+                return removed
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -813,7 +852,7 @@ class Agent(BaseAgent):
         * Everything else is queued to the DataFrame. The instance copy is
           available during setup before the agent has a row.
         """
-        global _id_assignments, _instance_changes
+        global _id_assignments, _instance_changes, _class_assignments
         if write_hooks:
             held = _held_columns.get(name)
             if held is not None:
@@ -863,6 +902,8 @@ class Agent(BaseAgent):
                 object.__setattr__(self, name, value)
                 if name == "id":
                     _id_assignments += 1
+                elif name == "__class__":
+                    _class_assignments += 1
                 if changes_sweep or name in _IDENTITY_NAMES:
                     _instance_changes += 1
                 return
@@ -905,6 +946,9 @@ class Agent(BaseAgent):
                         if contract.active:
                             contract.record_activation_write(name, agent_id, written)
                     return
+        if REMOVED in attrs:
+            # A removed agent has no row: the value stays on the instance.
+            return
         # Instance values unless the class overrides ``model`` or ``id``,
         # for example with a property.
         if "model" in attrs and getattr(cls, "model", None) is None:
@@ -957,6 +1001,31 @@ class Agent(BaseAgent):
         if monitor.active:
             monitor.record_keyed_draw(seed, step, aid, event, index, value)
         return value
+
+    def remove(self) -> None:
+        """Take this agent out of its model.
+
+        The agent leaves ``model.agents`` and every other
+        :class:`~ambr.AgentList` of the model at once, and its row leaves the
+        agent table: ``model.agents_df``, column reads such as
+        ``model.agents.wealth``, the reporters and ``results.agents`` no
+        longer contain it, and its cell of a grid is empty. A call such as
+        ``model.agents.step()`` that is running does not call the agent if
+        its turn had not come. A view made earlier by ``where`` or
+        ``of_type`` stops listing it. No later agent gets its id.
+
+        The object keeps ``id``, ``model`` and the values its row had as
+        plain attributes; a later assignment changes only the object. A
+        second call does nothing, and so does a call on an agent that the
+        model does not hold.
+
+        Inside ``for agent in model.agents:``, removing an agent makes the
+        loop skip the next one, as with a Python list; loop over
+        ``list(model.agents)`` there.
+        """
+        remove = getattr(self.model, "_remove_agent", None)
+        if remove is not None:
+            remove(self)
 
     def scatter_add(self, **increments: Any) -> None:
         """Accumulate increments into this agent's columns."""
@@ -1033,6 +1102,8 @@ def write_attribute(agent: "Agent", name: str, value: Any) -> None:
     cells = attrs.get("_ambr_container_cells")
     if cells is not None:
         cells.pop(name, None)
+    if REMOVED in attrs:
+        return
     queue_write = getattr(model, "_queue_write", None)
     if queue_write is not None:
         queue_write(name, agent_id, value)
@@ -1043,4 +1114,5 @@ def write_attribute(agent: "Agent", name: str, value: Any) -> None:
 
 _AGENT_DRAW = Agent.draw
 _AGENT_SETATTR = Agent.__setattr__
+_COLUMNS_OVER_METHODS.update(draw=Agent.draw, remove=Agent.remove)
 Agent._ambr_columns = (Agent, {}, True)

@@ -1032,6 +1032,11 @@ class GridEnvironment(Environment):
             or not _queues_plainly(model, state)
         ):
             return None
+        if state.get("_pending_removals"):
+            # The rows of removed agents (Agent.remove) leave the table, and
+            # the index then reads the table again (see the change counts).
+            model._flush_pending_writes()
+            pending = state.get("_pending_writes")
         try:
             dimensions = tuple(self.dimensions)
             occupancy = _INDEXES.get(self)

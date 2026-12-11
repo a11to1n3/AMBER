@@ -22,6 +22,11 @@ Attribute access (AgentPy-shaped)
    results.info            # provenance: versions, seed, UUID, lane, …
    print(results.keys_overview())
 
+``results.agents`` holds the agents that are in the model when the run
+ends: an agent removed with ``agent.remove()`` is not in it. With
+``agent_reporters``, ``results["agent_vars"]`` has a row per agent for each
+step at whose end the agent was in the model.
+
 Group / aggregate with Polars
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

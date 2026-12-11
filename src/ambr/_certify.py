@@ -37,6 +37,7 @@ _MODEL_SEAMS = {
                  "_set_frame", "_contract_record_reduction", "agents_df", "_agents_frame")
 }
 _MODEL_SET = Model.__setattr__
+_MODEL_AGENTS = getattr_static(Model, "agents")
 
 
 class _KeyedDraws(NamedTuple):
@@ -159,7 +160,8 @@ def verify_sweep(agents, method_name):
         return None, "The activation proof currently supports the CPU backend."
     if (model_type.__setattr__ is not _MODEL_SET
             or any(getattr_static(model_type, name, _MISSING) is not _MISSING
-                   for name in ("agents", "population", "_pending_writes"))):
+                   for name in ("population", "_pending_writes"))
+            or getattr_static(model_type, "agents", None) is not _MODEL_AGENTS):
         return None, "A model override changes the tracked state bindings."
     for name, original in _MODEL_SEAMS.items():
         if name in state or getattr_static(model_type, name, None) is not original:

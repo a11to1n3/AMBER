@@ -306,6 +306,125 @@ def settle_bindings() -> None:
             write_hooks.remove("debts")
 
 
+class SkippedAgent:
+    """Stands in a running sweep for an agent removed before its turn.
+
+    Any method of it does nothing, so the sweep's call for the removed agent
+    has no effect, and ``id`` is None. Its other attributes have names that a
+    method of an agent is unlikely to have.
+    """
+
+    __slots__ = ("_ambr_calls", "_ambr_index")
+    id = None
+
+    def __init__(self, calls: "Calls", index: int) -> None:
+        self._ambr_calls = calls
+        self._ambr_index = index
+
+    def __getattr__(self, name: str) -> Any:
+        return self._ambr_skip
+
+    def _ambr_skip(self, *args: Any, **kwargs: Any) -> None:
+        self._ambr_calls.skipped.append(self._ambr_index)
+
+
+class Calls:
+    """The agents that a sweep is calling, as a list that removals can reach.
+
+    A sweep iterates ``agents``, its own copy of the agents it calls. When an
+    agent is removed during the sweep (``Agent.remove``), :meth:`drop` puts a
+    :class:`SkippedAgent` in its place, so the agent is not called if its
+    turn had not come and no other agent loses its turn. ``skipped`` lists the
+    places whose call went to a stand-in.
+
+    ``source`` is the list of agent objects that the sweep's agent list
+    holds, if any: an agent taken out of that list during the sweep is
+    dropped too, and with ``grows`` an agent appended to it joins the sweep
+    (:func:`roster_added`, :func:`roster_removed`). An agent that is dropped
+    after its turn came and then appended again has had its call: such a
+    sweep is iterated through :meth:`start`, which shows whose turn came.
+    """
+
+    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "grows", "turns", "called")
+
+    def __init__(self, agents: List[Any], source: Any = None, grows: bool = False) -> None:
+        self.agents = agents
+        # The place of each agent in ``agents``, once an agent was dropped,
+        # and whether ``agents`` holds an agent at more than one place.
+        self.positions: Any = None
+        self.repeated = False
+        self.skipped: List[int] = []
+        self.source = source
+        self.grows = grows
+        self.turns: Any = None
+        # The agents that were dropped after their turn came, by object id.
+        self.called: Dict[int, Any] = {}
+
+    def start(self) -> Any:
+        """The iterator over ``agents`` that makes the calls."""
+        self.turns = iter(self.agents)
+        return self.turns
+
+    def add(self, agent: Any) -> None:
+        """Call ``agent`` after the agents the sweep already has."""
+        if id(agent) in self.called:
+            return
+        agents = self.agents
+        positions = self.positions
+        if positions is not None:
+            self.repeated = self.repeated or id(agent) in positions
+            positions[id(agent)] = len(agents)
+        agents.append(agent)
+
+    def drop(self, agent: Any) -> None:
+        """Do not call ``agent`` if its turn has not come."""
+        agents = self.agents
+        positions = self.positions
+        if positions is None:
+            positions = self.positions = {id(item): i for i, item in enumerate(agents)}
+            self.repeated = len(positions) != len(agents)
+        place = positions.pop(id(agent), None)
+        if place is None:
+            return
+        places = [place]
+        if self.repeated:
+            places = [index for index, item in enumerate(agents) if item is agent]
+        # The number of agents whose turn has come.
+        begun = 0 if self.turns is None else len(agents) - self.turns.__length_hint__()
+        for index in places:
+            if index < begun:
+                self.called[id(agent)] = agent
+            agents[index] = SkippedAgent(self, index)
+
+    def results(self, results: List[Any]) -> List[Any]:
+        """``results`` without the entries of calls that went to a stand-in."""
+        if not self.skipped:
+            return results
+        skipped = set(self.skipped)
+        return [value for index, value in enumerate(results) if index not in skipped]
+
+
+# The sweeps that are calling agents now, innermost last. The list object
+# never changes.
+running_calls: List[Calls] = []
+
+
+def roster_added(roster: Any, agents: Any) -> None:
+    """Agents were appended to ``roster``: they join the running sweeps of its list."""
+    for calls in tuple(running_calls):
+        if calls.source is roster and calls.grows:
+            for agent in agents:
+                calls.add(agent)
+
+
+def roster_removed(roster: Any, agents: Any) -> None:
+    """Agents were taken out of ``roster``: the running sweeps of its list pass over them."""
+    for calls in tuple(running_calls):
+        if calls.source is roster:
+            for agent in agents:
+                calls.drop(agent)
+
+
 _AGENT_DICT = BaseAgent.__dict__["__dict__"]
 # The attribute dict of an agent, read and replaced without running the
 # ``__dict__`` property of ``ambr.Agent`` (which first syncs pending GPU writes).

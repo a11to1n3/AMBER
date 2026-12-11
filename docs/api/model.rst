@@ -52,6 +52,8 @@ Key Methods
 
 **Data Management:**
 
+* ``add_agents(n, agent_class=None, **columns)`` - Add ``n`` agents and
+  return a view of them; ``model.agents`` lists every agent of the model
 * ``add_agent(agent)`` - Add a new agent to the model
 * ``update_agent_data(agent_id, data)`` - Update data for a specific agent
 * ``get_agent_data(agent_id)`` - Retrieve data for a specific agent
