@@ -51,7 +51,7 @@ from .base import BaseModel, BaseAgent
 from .sequences import AgentList
 from .environments import GridEnvironment, SpaceEnvironment, NetworkEnvironment
 from .network import Network
-from .experiment import Experiment, Sample, IntRange
+from .experiment import Experiment, Sample, IntRange, iteration_seeds
 from .optimization import (
     ParameterSpace,
     objective_function,
@@ -165,6 +165,7 @@ __all__ = [
     'Experiment',
     'Sample',
     'IntRange',
+    'iteration_seeds',
     'ParameterSpace',
     'objective_function',
     'grid_search',

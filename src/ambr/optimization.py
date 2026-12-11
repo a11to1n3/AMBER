@@ -11,6 +11,7 @@ import numpy as np
 import itertools
 import traceback as _traceback_mod
 from .model import Model
+from .experiment import iteration_seeds
 
 # SMAC is an optional dependency. Probe a real import path (not just the
 # package name) so a broken smac/sklearn combo still reports HAS_SMAC=False.
@@ -543,7 +544,12 @@ def objective_function(model_class: Type[Model], parameters: Dict[str, Any],
         model_class: Model class to instantiate
         parameters: Parameters to pass to model
         metric: Name of metric to optimize (must be present, non-empty, finite)
-        iterations: Number of iterations to average over (must be ``>= 1``)
+        iterations: Number of runs to average over (must be ``>= 1``). When
+            ``parameters`` holds a ``seed``, run 0 uses it and run ``i >= 1``
+            uses ``iteration_seeds(seed, iterations)[i]``
+            (:func:`~ambr.iteration_seeds`), as :class:`~ambr.Experiment`
+            does, so the average is over different runs and is the same on
+            every call. Without a ``seed`` every run draws fresh entropy.
         minimize: Whether to minimize (True) or maximize (False). Sorting of
             search results uses this flag; the returned value is always the
             raw metric average (not negated).
@@ -560,11 +566,20 @@ def objective_function(model_class: Type[Model], parameters: Dict[str, Any],
         raise ValueError(f"iterations must be >= 1, got {iterations!r}")
 
     total = 0.0
+    seed = parameters.get('seed')
+    run_seeds = (
+        iteration_seeds(seed, iterations)
+        if seed is not None and iterations > 1
+        else None
+    )
 
-    for _ in range(iterations):
+    for i in range(iterations):
         # Disable progress reporting for optimization
         model_params = parameters.copy()
         model_params['show_progress'] = False
+        # Run 0 keeps the given seed object.
+        if run_seeds is not None and i > 0:
+            model_params['seed'] = run_seeds[i]
         model = model_class(model_params)
         results = model.run()
 
@@ -582,7 +597,9 @@ def grid_search(model_class: Type[Model], parameter_space: ParameterSpace,
         model_class: Model class to optimize
         parameter_space: Parameter space to search
         metric: Metric to optimize
-        iterations: Number of iterations per parameter combination
+        iterations: Number of runs per parameter combination; the objective
+            is their mean. With a ``seed`` in the parameter space the runs
+            use the seeds of :func:`~ambr.iteration_seeds`.
         minimize: Whether to minimize the metric
 
     Returns:
@@ -613,9 +630,12 @@ def random_search(model_class: Type[Model], parameter_space: ParameterSpace,
         parameter_space: Parameter space to search
         metric: Metric to optimize
         n_samples: Number of random samples to evaluate
-        iterations: Number of iterations per parameter combination
+        iterations: Number of runs per parameter combination; the objective
+            is their mean. With a ``seed`` in the parameter space the runs
+            use the seeds of :func:`~ambr.iteration_seeds`.
         minimize: Whether to minimize the metric
-        seed: Random seed for reproducibility
+        seed: Seed of the parameter draws. The model seed is the ``seed``
+            entry of the parameter space.
 
     Returns:
         List of results sorted by objective value (best first)
@@ -658,7 +678,9 @@ def bayesian_optimization(model_class: Type[Model], parameter_space: ParameterSp
         parameter_space: Parameter space to search.
         metric: Metric to optimize.
         n_calls: Total number of function evaluations.
-        iterations: Number of iterations per parameter combination.
+        iterations: Number of runs per evaluation; the objective is their
+            mean. With a model ``seed`` the runs use the seeds of
+            :func:`~ambr.iteration_seeds`.
         minimize: Whether to minimize (True) or maximize (False).
         random_state: Random state for reproducibility.
         n_initial_design: Number of initial random designs before

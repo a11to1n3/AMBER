@@ -364,6 +364,10 @@ Finally, let's use the experiment framework to run systematic parameter sweeps.
    print(experiment_results['info'])
    print(experiment_results['model'].head().to_dicts())
 
+``iterations=k`` runs every combination ``k`` times. Each run has its own
+seed, derived from the combination's ``seed``, and the ``run_seed`` column
+of the frames holds it (see :doc:`api/experiment`).
+
 **Step 2: Analyze Experiment Results**
 
 .. code-block:: python

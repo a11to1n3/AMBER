@@ -29,7 +29,7 @@ Execution & lanes
 Experiments & optimization
 --------------------------
 
-* ``Experiment``, ``Sample``, ``IntRange``
+* ``Experiment``, ``Sample``, ``IntRange``, ``iteration_seeds``
 * ``ParameterSpace``, ``grid_search``, ``random_search``,
   ``bayesian_optimization``, ``SMACOptimizer``, ``MultiObjectiveSMAC``,
   ``SMACParameterSpace``
