@@ -203,3 +203,31 @@ def test_a_predator_prey_step():
     assert results.agents["id"].to_list() == [4, 5]
     assert results.agents["energy"].to_list() == [9, 9]
     assert isinstance(results.agents, pl.DataFrame)
+
+
+def test_a_class_that_no_agent_was_added_of_has_empty_columns():
+    class Empty(am.Model):
+        def setup(self):
+            self.first = self.add_agents(0, agent_class=Sheep, x=1)
+
+    model = Empty(_params())
+    model.run()
+    assert model.agents_df.schema == {"id": pl.Int64, "step": pl.Int64, "x": pl.Null}
+    for view in (model.agents.of_type(Sheep), model.first, model.agents.of_type(Wolf)):
+        assert len(view) == 0
+        assert view.x.to_list() == [] and view.numpy("x").tolist() == []
+        assert view.id.dtype == pl.Int64
+        view.x = 3
+    model.add_agents(5, x=1.0)
+    assert model.agents_df.schema == {"id": pl.Int64, "step": pl.Int64, "x": pl.Float64}
+    assert model.agents_df["id"].to_list() == [0, 1, 2, 3, 4]
+    assert model.agents.x.to_list() == [1.0] * 5
+
+
+def test_adding_no_agents_keeps_the_types_of_the_table():
+    model = am.Model(_params())
+    model.agents_df = pl.DataFrame(
+        {"id": [4, 7], "step": [0.5, 1.5]}, schema={"id": pl.UInt32, "step": pl.Float32}
+    )
+    model.add_agents(0, agent_class=Sheep, x=1)
+    assert dict(model.agents_df.schema) == {"id": pl.UInt32, "step": pl.Float32, "x": pl.Null}

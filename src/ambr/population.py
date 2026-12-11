@@ -213,9 +213,12 @@ class Population:
             start_id = self._next_id()
         ids = range(start_id, start_id + count)
 
+        # The columns of a table without rows are integers too, as the ids of
+        # a view are, though there is no value to infer that from.
+        dtype = pl.Int64 if not count and self._data.is_empty() else None
         new_data = {
-            'id': list(ids),
-            'step': [step] * count
+            'id': pl.Series('id', list(ids), dtype=dtype),
+            'step': pl.Series('step', [step] * count, dtype=dtype),
         }
 
         for k, v in attributes.items():
