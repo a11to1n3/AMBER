@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import html as _html
+import importlib.util
 import json
 import math
 import re
@@ -97,6 +98,7 @@ COLORMAPS: Dict[str, List[str]] = {
 
 _CATEGORICAL_INT_LIMIT = 10
 _LAYOUT_SPRING_LIMIT = 2000
+_LAYOUT_SPRING_LIMIT_WITHOUT_SCIPY = 499  # networkx lays out 500 nodes or more with SciPy
 _LARGE_RECORDING_BYTES = 100 * 1024 * 1024
 
 
@@ -262,8 +264,8 @@ def view(
             ``(agent_id, agent_id)`` pairs. Edges are read at every frame.
         layout: Network layout when agents have no coordinates: ``"spring"``,
             ``"circle"``, ``"random"`` or a mapping from node (or agent id) to
-            ``(x, y)``. Defaults to ``"spring"`` up to 2,000 nodes, else
-            ``"circle"``. Agents with a ``node_id`` are drawn at their node,
+            ``(x, y)``. Defaults to ``"spring"`` up to 2,000 nodes (499 when
+            SciPy is not installed), else ``"circle"``. Agents with a ``node_id`` are drawn at their node,
             side by side where they share one.
         cells: A function of the model returning a 2D array indexed
             ``[x, y]``, drawn under the agents (for example a property layer).
@@ -716,8 +718,14 @@ def _layout_positions(nodes: Sequence[Any], edges: Sequence[Tuple[Any, Any]],
     graph = nx.Graph()
     graph.add_nodes_from(nodes)
     graph.add_edges_from(edges)
-    method = layout or ("spring" if graph.number_of_nodes() <= _LAYOUT_SPRING_LIMIT else "circle")
+    n_nodes = graph.number_of_nodes()
+    can_spring = (n_nodes <= _LAYOUT_SPRING_LIMIT_WITHOUT_SCIPY
+                  or importlib.util.find_spec("scipy") is not None)
+    method = layout or ("spring" if can_spring and n_nodes <= _LAYOUT_SPRING_LIMIT else "circle")
     if method == "spring":
+        if not can_spring:
+            raise ImportError(f"layout='spring' needs SciPy for {n_nodes} nodes; install scipy, "
+                              "or use layout='circle'")
         placed = nx.spring_layout(graph, seed=0)
     elif method == "circle":
         placed = nx.circular_layout(graph)

@@ -566,6 +566,20 @@ def test_edges_from_a_function_of_the_model():
     assert pairs.tolist() == [[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]]  # 99 is not an agent
 
 
+def test_a_larger_network_is_laid_out_without_scipy(monkeypatch):
+    class Bare(am.Model):
+        def setup(self):
+            self.add_agents(600)
+            self.graph = nx.path_graph(600)
+
+    monkeypatch.setitem(sys.modules, "scipy", None)  # "import scipy" fails
+    doc = view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph).document
+    placed = positions(doc, doc["frames"][0])
+    np.testing.assert_allclose(np.hypot(placed[:, 0], placed[:, 1]), 1.0, atol=1e-2)  # a circle
+    with pytest.raises(ImportError, match="needs SciPy .* layout='circle'"):
+        view(Bare({"seed": 1}), steps=1, edges=lambda m: m.graph, layout="spring")
+
+
 def test_layout_places_agents_without_coordinates():
     class Bare(am.Model):
         def setup(self):

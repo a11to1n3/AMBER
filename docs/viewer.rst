@@ -84,8 +84,9 @@ shown. The nodes of a graph are agent ids, unless agents have a ``node_id``
 column, as a ``NetworkEnvironment`` gives them, that holds the node of each.
 
 A network also places agents that have no coordinates, by ``layout``:
-``"spring"`` (default up to 2,000 nodes), ``"circle"``, ``"random"`` or a
-mapping from node, or agent id, to ``(x, y)``. Agents with a ``node_id`` are
+``"spring"`` (the default up to 2,000 nodes, or 499 when SciPy is not
+installed), ``"circle"`` (the default above that), ``"random"`` or a mapping
+from node, or agent id, to ``(x, y)``. Agents with a ``node_id`` are
 drawn at their node, so they can move along the network, and agents on the
 same node are drawn side by side. The player draws the links of every node,
 with or without an agent.
