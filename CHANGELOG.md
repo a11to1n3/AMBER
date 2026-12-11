@@ -78,6 +78,9 @@
 - Agents can have an attribute named `count` or `step` with
   `add_agents`, and `add_agents(n, count=...)` makes a column of that name.
   Before, both raised `TypeError`.
+- An attribute that an agent sets to `None` is null in the agent table also
+  when an agent that `add_agent` has not added yet has set attributes.
+  Before, the agent kept the value it had.
 - A column write or a `scatter_add` to an id that has no row in the agent
   table raises a `KeyError` that names the id and the calls that give agents
   their rows. Before, the message was the id alone or "target ID is outside

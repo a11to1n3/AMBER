@@ -1211,18 +1211,19 @@ class Model(BaseModel):
         except Exception:
             pass
 
-        # Fallback: df.update(on='id') hash join.
-        update_cols: Dict[str, list] = {"id": touched_ids}
-        for col, id_to_val in pending.items():
-            update_cols[col] = [id_to_val.get(aid, None) for aid in touched_ids]
-        update = [written_series(k, v) for k, v in update_cols.items()]
+        # Fallback: one df.update(on='id') hash join per column, with the ids
+        # that wrote the column, so that a written None reaches the table.
         # Written values and their columns take the chosen type (both convert
         # exactly), so the join does not choose another.
         chosen = {col: t for col, t in targets.items() if t is not None and t != pl.Object}
-        update = [u.cast(chosen[u.name]) if u.name in chosen else u for u in update]
         df = df.with_columns([df[c].cast(t) for c, t in chosen.items() if df.schema[c] != t])
-        update_df = pl.DataFrame(update)
-        self.population.replace_frame(df.update(update_df, on="id", how="left"), written_columns)
+        for col, id_to_val in pending.items():
+            values = written_series(col, list(id_to_val.values()))
+            if col in chosen:
+                values = values.cast(chosen[col])
+            update = pl.DataFrame([written_series("id", list(id_to_val)), values])
+            df = df.update(update, on="id", how="left", include_nulls=True)
+        self.population.replace_frame(df, written_columns)
 
     # --- snapshot-view contract seams ---------------------------------------
 
@@ -4450,7 +4451,8 @@ class Model(BaseModel):
             # An agent removed earlier is an agent of the model again.
             attrs["id"] = attrs.pop(REMOVED)
             note_id_change()
-        if self._pending_removals:
+        if agent.id in self._pending_removals:
+            # The row of its earlier time in the model leaves the table first.
             self._flush_pending_writes()
         execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:

@@ -173,6 +173,31 @@ def test_writes_made_before_the_removal_reach_the_other_agents():
     assert model.agents_df["energy"].to_list() == [10, 11, 13]
 
 
+class Spouse(am.Agent):
+    def setup(self):
+        self.partner = 7
+        self.energy = 5
+
+
+@pytest.mark.parametrize("between", ["removal", "table read", "both"])
+def test_a_none_written_before_an_agent_is_added_stays_none(between):
+    model = am.Model(_params())
+    model.add_agents(4, agent_class=Spouse)
+    widow = model.agents.by_id(0)
+    widow.partner = None
+    if between != "table read":
+        model.agents.by_id(3).remove()
+    child = Spouse(model, 10)
+    child.setup()
+    if between != "removal":
+        model.agents_df
+    model.add_agent(child)
+    assert widow.partner is None
+    ids = [0, 1, 2, 10] if between != "table read" else [0, 1, 2, 3, 10]
+    assert model.agents_df["id"].to_list() == ids
+    assert model.agents_df["partner"].to_list() == [None, *[7] * (len(ids) - 1)]
+
+
 def test_a_second_remove_does_nothing():
     model = _flock()
     agent = model.agents.by_id(0)
