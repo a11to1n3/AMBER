@@ -66,6 +66,28 @@
   Tests check that the script's list of pictures, the picture files and the
   page agree, that the page lists every file in `examples/`, and that the
   script draws every picture.
+- The example models that the gallery shows are rewritten so that their
+  agents are rows of the agent table and their positions are plain columns.
+  - `examples/schelling_vectorized.py` runs a step of Schelling's model as
+    column operations, with no code that runs once per household.
+    `examples/segregation_model.py` is the same model with a method per
+    household. Before, both looked up positions and neighbours with calls
+    that read the whole agent table for every household.
+  - `examples/virus_spread_simulation.py` keeps its people in the agent
+    table (`x`, `y`, `status`, `infection_time`) and runs a step as column
+    operations. Before, the people were Python objects in a dictionary and
+    the table was rebuilt from them at every step. A person infected at a
+    step now starts to infect others at the next step.
+  - `examples/flocking_tensor.py`: a boid is steered by the boids within
+    `radius` of it, and its speed stays between `vmin` and `vmax`. Before,
+    every boid steered toward the centre and the mean velocity of all
+    boids, and the boids collapsed into one cluster.
+  - The notebooks for the forest fire, flocking and button network models
+    install AMBER in their first code cell, and the gallery links to them on
+    Colab.
+- `docs/environments_schelling.rst` explains the two Schelling examples and
+  states that the occupancy helpers of `GridEnvironment` read the whole
+  `grid_position` column on each call.
 - Python 3.14 is supported: the CI test matrix and the release wheel tests
   run on it on Linux, macOS and Windows. Coverage runs of the test suite
   measure with the trace function on every Python version

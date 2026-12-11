@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,11 @@ def test_example_notebooks_execute(path: Path):
         pytest.skip("Set AMBER_EXECUTE_NOTEBOOKS=1 to execute example notebooks")
 
     os.environ.setdefault("MPLBACKEND", "Agg")
+    # matplotlib reads the variable when it is first imported. If another test
+    # has imported it already, set the backend directly, so that plt.show() in
+    # a notebook cannot open a window and wait for it to be closed.
+    if "matplotlib" in sys.modules:
+        sys.modules["matplotlib"].use(os.environ["MPLBACKEND"])
     nb = json.loads(path.read_text(encoding="utf-8"))
     namespace: dict[str, object] = {"__name__": "__main__"}
     for index, cell in enumerate(nb.get("cells", [])):

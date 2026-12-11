@@ -7,13 +7,88 @@ AMBER ships three environment types:
 * :class:`~ambr.SpaceEnvironment` — continuous 2D space
 * :class:`~ambr.NetworkEnvironment` — graph / network topologies
 
-Agent **attributes** stay on the columnar table (``model.agents`` /
-``agents_df``). The environment owns **placement** (where each agent sits).
+This page builds Schelling's model of segregation on a grid in two ways, and
+then lists the occupancy helpers of :class:`~ambr.GridEnvironment`.
 
-Grid occupancy helpers (0.4.1)
-------------------------------
+The model
+---------
 
-On :class:`~ambr.GridEnvironment`:
+Households of two groups live on a square grid, at most one per cell. A
+household is happy when at least ``want_similar`` of its neighbours, the
+households in the up to eight cells around it, are of its own group. A
+household with no neighbours is happy. At every step the unhappy households
+move to empty cells picked at random.
+
+Both versions keep one row per household in the agent table, with the
+integer columns ``x`` and ``y`` for its cell, ``group``, and ``happy``.
+:doc:`examples/index` shows a run of the model.
+
+As column operations
+--------------------
+
+Full code: ``examples/schelling_vectorized.py``.
+
+The share of neighbours of the same group is worked out for all households
+at once. ``board`` has one layer per group and a 1 in every cell where a
+household of that group lives; adding up the eight shifted copies of
+``board`` gives, for every cell, the number of neighbours of each group.
+
+.. literalinclude:: ../examples/schelling_vectorized.py
+   :pyobject: share_similar
+
+A step reads the columns as NumPy arrays, moves unhappy households to
+different empty cells, works out who is happy at the new positions, and
+writes the three changed columns back. No line of it runs once per
+household.
+
+.. literalinclude:: ../examples/schelling_vectorized.py
+   :pyobject: SchellingModel.step
+
+The households move at the same time, so a cell that one of them leaves is
+free only from the next step on. When there are fewer empty cells than
+unhappy households, a random choice of the households moves and the others
+stay for that step.
+
+With a method per household
+---------------------------
+
+Full code: ``examples/segregation_model.py``.
+
+Here every household is an object, created with
+``add_agents(agent_class=Household, ...)``, and its two rules are ordinary
+methods. The model keeps ``board``, an array with the group of the household
+in every cell and a rim of empty cells, and ``empty``, the list of empty
+cells. A household finds its neighbours by reading the block of 3 by 3 cells
+around its own cell.
+
+.. literalinclude:: ../examples/segregation_model.py
+   :pyobject: Household
+
+The step calls ``move`` for the unhappy households in a random order and then
+``look_around`` for all of them:
+
+.. literalinclude:: ../examples/segregation_model.py
+   :pyobject: SegregationModel.step
+
+The unhappy households move one after another, so a household can take the
+cell that another one has just left. On the same layout both versions give
+every household the same share of neighbours of its group.
+
+Which one to use
+----------------
+
+The first version does a fixed number of array operations per step, whatever
+the number of households. The second one runs Python code for every
+household at every step, and is the one to start from when a rule is easier
+to write for one agent than for all of them. :doc:`going_faster` describes
+the ways to move a rule from the second form to the first.
+
+Grid occupancy helpers
+----------------------
+
+:class:`~ambr.GridEnvironment` stores one position per agent in the column
+``grid_position`` of the agent table (an object column of tuples) and offers
+these helpers:
 
 .. list-table::
    :header-rows: 1
@@ -36,66 +111,19 @@ On :class:`~ambr.GridEnvironment`:
    * - ``empty_positions()``
      - All unoccupied cells
 
-Positions are stored on the frame as ``grid_position`` (object column of
-tuples). Prefer these helpers over hand-rolled occupancy dicts.
-
-Canonical Schelling pattern
----------------------------
-
-Full runnable code: ``examples/schelling_vectorized.py``.
-
-1. **Create the grid and population**
-
-   .. code-block:: python
-
-      self.env = am.GridEnvironment(self, size=self.p.grid_size)
-      self.agents = am.AgentList(self, self.p.n, SchellingAgent)
-      self.agents.set(group=self.rng.integers(0, 2, size=self.p.n))
-
-2. **Place agents once** (random unique cells)
-
-   .. code-block:: python
-
-      cells = list(self.env.positions)
-      self.rng.shuffle(cells)
-      for agent, pos in zip(self.agents, cells[: self.p.n]):
-          self.env.add_agent_from_id(agent.id, pos)
-
-3. **Each step: happiness (per-agent) then filter + relocate**
-
-   Neighbourhood inspection is irregular → agent methods are fine.
-   Selecting *who* moves is vectorized:
-
-   .. code-block:: python
-
-      for a in self.agents:
-          a.update_happiness(self.p.want_similar)
-      for aid in self.agents.where(~self.agents.happy).ids.to_list():
-          self.agents.by_id(aid).relocate()  # uses get_random_empty_cell
-
-4. **Report with model_reporters**
-
-   .. code-block:: python
-
-      model_reporters = {
-          "happy_frac": lambda m: float(m.agents.happy.sum()) / max(len(m.agents), 1),
-      }
-
-When *not* to force full vectorization
---------------------------------------
-
-Moore-neighbourhood Schelling happiness is a classic “per-agent is OK”
-workload: each agent’s local view is small and sparse. AMBER still wins on
-metrics, placement bookkeeping, and filtered selection (``where`` / ``set`` /
-``scatter_add``). Dense continuous interactions are a better fit for the
-tensor lane (``borrow`` / ``commit``) or :class:`~ambr.ArrayKernelModel` —
-see :doc:`going_faster`.
+Every helper in this table except ``get_neighbors(pos, ...)`` reads the whole
+``grid_position`` column on each call, so the time of one call grows with the
+number of agents. They fit set-up code and small grids. A rule that runs for
+every agent at every step is better served by integer position columns, as in
+the two versions above.
 
 Related examples
 ----------------
 
-* ``examples/schelling_vectorized.py`` — short canonical grid Schelling
-* ``examples/smac_calibration_advanced.py`` — multi-objective SMAC Schelling
-* ``examples/segregation_model.py`` — notebook-style OOP segregation (legacy style)
+* ``examples/schelling_vectorized.py`` — Schelling's model as column operations
+* ``examples/segregation_model.py`` — the same model with a method per household
+* ``examples/forest_fire_simulation.py`` — another grid model with ``x`` and ``y`` columns
+* ``examples/smac_calibration_advanced.py`` — multi-objective SMAC calibration
+  of a Schelling model that uses the occupancy helpers
 
-Smoke test: ``tests/test_grid_schelling_helpers.py``.
+Tests: ``tests/test_example_models.py`` and ``tests/test_grid_schelling_helpers.py``.
