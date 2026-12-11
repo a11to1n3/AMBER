@@ -4498,6 +4498,9 @@ class Model(BaseModel):
         a call inside an activation counts as a whole-column read of every
         column, as a read of :attr:`agents_df` does.
         """
+        if type(self).agents_df is not Model.agents_df:
+            # The model class has a table of its own.
+            return self.agents_df.filter(pl.col('id') == agent_id)
         frame = self._agents_frame()
         monitor = self._contract
         if monitor.active:
