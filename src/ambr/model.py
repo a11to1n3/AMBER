@@ -43,7 +43,7 @@ import time
 from datetime import timedelta
 from .base import (
     AttrDict, BaseAgent, BaseModel, end_active_sweep, instance_dict, kept_out_writes, raw_dict,
-    settle_bindings, take_sweep_rewrites,
+    settle_bindings, state_lock, take_sweep_rewrites,
 )
 from .population import Population
 from ._deprecation import warn_deprecated
@@ -74,7 +74,7 @@ from .execution import (
 )
 from .memory import ensure_memory_columns, memories
 from .agent import (
-    Agent as _Agent, _Column, _SweepColumn, ensure_columns, note_instance_change,
+    _MISSING, Agent as _Agent, _Column, _SweepColumn, ensure_columns, note_instance_change,
     queue_agent_write,
 )
 
@@ -403,6 +403,87 @@ def _replay_numpy_scalar_same(left: Any, right: Any) -> bool:
 def _replay_typed_set(items: Any) -> set:
     """Set items paired with their types, so ``{1}`` and ``{True}`` differ."""
     return {(type(item), item) for item in items}
+
+
+def _column_bookkeeping(name: str, item: Any) -> bool:
+    """Whether entry ``name`` of a class is column bookkeeping of an agent class.
+
+    The registry ``_ambr_columns`` and each column descriptor without a
+    class default (``ambr.agent``) only say that agents of the class read
+    and write a name through the agent table. Every model and every thread
+    with agents of the class shares them, another thread may add to them
+    while a step runs, and an entry added reads and writes what the step
+    would read and write without it. A replay snapshot holds the class's
+    descriptors apart from its other entries (``_replay_class_items``):
+    a later state has each of them, and may have more.
+    """
+    kind = type(item)
+    if kind is _Column or kind is _SweepColumn:
+        return item.default is _MISSING
+    return name == "_ambr_columns" and kind is tuple
+
+
+def _replay_class_items(
+    cls: type,
+) -> Tuple[List[Tuple[str, Any]], Tuple[Tuple[str, Any], ...]]:
+    """The entries of the namespace of ``cls`` that a replay snapshot holds.
+
+    Returns the entries other than column bookkeeping, and the column
+    descriptors among the bookkeeping, which the snapshot holds by identity.
+    """
+    items = []
+    columns = []
+    for name, item in list(cls.__dict__.items()):
+        if not _column_bookkeeping(name, item):
+            items.append((name, item))
+        elif name != "_ambr_columns":
+            columns.append((name, item))
+    return items, tuple(columns)
+
+
+def _columns_kept(earlier: Tuple[Tuple[str, Any], ...], later: Dict[str, Any]) -> bool:
+    """Whether ``later``, a class namespace, holds each column descriptor of ``earlier``."""
+    return all(later.get(name) is column for name, column in earlier)
+
+
+def _restore_class_namespace(
+    cls: type, namespace: Dict[str, Any], columns: Tuple[Tuple[str, Any], ...]
+) -> None:
+    """Make the entries of ``cls`` that a replay snapshot holds those it recorded.
+
+    ``namespace`` holds the recorded entries other than column bookkeeping
+    and ``columns`` the recorded column descriptors (``_replay_class_items``).
+    Bookkeeping that the class has now stays, and each recorded descriptor
+    that the class no longer has, or holds a class value in place of, is
+    put back. A column descriptor whose default is the recorded value
+    stands for that value: a first write of the name made it from the
+    value. Where a restored value takes the place of a column descriptor,
+    the class's registry takes it too, or forgets the name. Runs under
+    ``state_lock``, which threads hold while they give a class a descriptor.
+    """
+    with state_lock:
+        current = cls.__dict__
+        for key, value in list(current.items()):
+            if key not in namespace and not _column_bookkeeping(key, value):
+                type.__delattr__(cls, key)
+        entry = current.get("_ambr_columns")
+        registry = entry[1] if type(entry) is tuple and entry[0] is cls else None
+        for key, value in namespace.items():
+            live = current.get(key, _MISSING)
+            if live is value:
+                continue
+            column = type(live) is _Column or type(live) is _SweepColumn
+            if column and live.default is value:
+                continue
+            type.__setattr__(cls, key, value)
+            if column and registry is not None and registry.get(key) is live:
+                if type(value) is _Column or type(value) is _SweepColumn:
+                    registry[key] = value
+                else:
+                    del registry[key]
+        for key, column in columns:
+            if key not in current:
+                type.__setattr__(cls, key, column)
 
 
 def _replay_frames_same(left: Any, right: Any) -> bool:
@@ -1721,7 +1802,7 @@ class Model(BaseModel):
         if kind == "cell":
             return [] if payload is None else [payload]
         if kind == "class":
-            namespace, bases, _name, _qualname = payload
+            namespace, bases = payload[0], payload[1]
             return [ref for _name, ref in namespace] + [bases]
         if kind == "object" or kind == "value":
             return [ref for _key, ref in payload[0]]
@@ -1857,10 +1938,11 @@ class Model(BaseModel):
                         if payload is None or not matches(contents, payload):
                             return False
                 elif kind == "class":
-                    namespace, bases, name, qualname = payload
-                    current = list(obj.__dict__.items())
+                    namespace, bases, name, qualname, columns = payload
+                    current, _columns = _replay_class_items(obj)
                     if (
-                        obj.__name__ != name
+                        not _columns_kept(columns, obj.__dict__)
+                        or obj.__name__ != name
                         or obj.__qualname__ != qualname
                         or not matches(obj.__bases__, bases)
                         or len(current) != len(namespace)
@@ -2882,19 +2964,21 @@ class Model(BaseModel):
                 nodes[oid] = ("callable", value, ())
                 nodes[oid] = ("callable", value, tuple(capture(part, opaque) for part in parts))
             elif isinstance(value, type):
-                # A class's own state: its namespace, bases, and names. Only
-                # plain classes: a metaclass can keep state elsewhere or
-                # intercept the restore, so such a class is kept by identity.
+                # A class's own state: its namespace less the column
+                # bookkeeping of an agent class (_column_bookkeeping), bases,
+                # and names. Only plain classes: a metaclass can keep state
+                # elsewhere or intercept the restore, so such a class is kept
+                # by identity.
                 if type(value) is not type:
                     if not opaque:
                         note(value, "identity")
                     return external(value)
-                nodes[oid] = ("class", value, ((), ("leaf", ()), "", ""))
-                namespace = tuple(
-                    (name, capture(item, opaque)) for name, item in list(value.__dict__.items())
-                )
+                nodes[oid] = ("class", value, ((), ("leaf", ()), "", "", ()))
+                items, columns = _replay_class_items(value)
+                namespace = tuple((name, capture(item, opaque)) for name, item in items)
                 nodes[oid] = ("class", value, (
-                    namespace, capture(value.__bases__, opaque), value.__name__, value.__qualname__
+                    namespace, capture(value.__bases__, opaque), value.__name__,
+                    value.__qualname__, columns,
                 ))
             elif isinstance(value, types.ModuleType):
                 raise _ReplayUnsupported("a module")
@@ -3079,7 +3163,7 @@ class Model(BaseModel):
                 elif kind == "cell" and payload is not None:
                     resolved[oid] = self._replay_resolve(payload, nodes)
                 elif kind == "class":
-                    namespace, bases, _name, _qualname = payload
+                    namespace, bases = payload[0], payload[1]
                     resolved[oid] = (
                         {name: self._replay_resolve(ref, nodes) for name, ref in namespace},
                         self._replay_resolve(bases, nodes),
@@ -3158,13 +3242,8 @@ class Model(BaseModel):
                             pass
                 elif kind == "class":
                     namespace, bases = resolved[oid]
-                    _namespace, _bases, name, qualname = payload
-                    current = obj.__dict__
-                    for key in [key for key in current if key not in namespace]:
-                        type.__delattr__(obj, key)
-                    for key, value in namespace.items():
-                        if key not in current or current[key] is not value:
-                            type.__setattr__(obj, key, value)
+                    name, qualname, columns = payload[2], payload[3], payload[4]
+                    _restore_class_namespace(obj, namespace, columns)
                     if obj.__bases__ != bases:
                         obj.__bases__ = bases
                     if obj.__name__ != name:
@@ -3423,11 +3502,13 @@ class Model(BaseModel):
                 left_node[2], left_nodes, right_node[2], right_nodes, forward, inverse
             )
         if kind == "class":
-            (left_space, left_bases, *left_names), (right_space, right_bases, *right_names) = (
-                left_node[2], right_node[2]
-            )
+            (left_space, left_bases, *left_names, left_columns) = left_node[2]
+            (right_space, right_bases, *right_names, right_columns) = right_node[2]
+            # The column descriptors that the earlier state held are still
+            # there; another thread or a first write may have added more.
             return (
                 left_names == right_names
+                and _columns_kept(left_columns, dict(right_columns))
                 and [name for name, _ in left_space] == [name for name, _ in right_space]
                 and self._replay_refs_equal(
                     left_bases, left_nodes, right_bases, right_nodes, forward, inverse
