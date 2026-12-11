@@ -238,6 +238,14 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   layer under the agents, over the model's grid or space, and a chart follows
   the model reporters. ``view`` takes a model that has not run yet and needs no
   extra Python packages. See :doc:`viewer`.
+* A model class that declares a default ``seed`` in ``params``, such as
+  ``"seed": (int, 0)``, is seeded with it when the caller gives no seed:
+  ``self.random``, ``self.rng`` and ``agent.draw`` start from it, and two such runs
+  are equal. Before, these runs were unseeded while ``model.p`` and
+  ``results.info`` reported the declared seed, and only GPU device draws used
+  it. ``compare_modes`` also uses the declared seed when its parameters give
+  none. A class with no declared seed, or a given ``"seed": None``, still runs
+  unseeded.
 * The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,

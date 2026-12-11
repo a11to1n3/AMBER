@@ -782,7 +782,8 @@ class Model(BaseModel):
     record_initial: bool = False
     #: Optional typed parameter schema ``{'name': (type, default)}``. When set
     #: on the subclass, ``self.p.name`` is pre-coerced to ``type`` at init
-    #: (missing -> default). Default ``None`` avoids shared mutable state.
+    #: (missing -> default). A declared default ``seed`` seeds the run when
+    #: the caller gives none. Default ``None`` avoids shared mutable state.
     params: Optional[Dict[str, Any]] = None
     #: The agents of the model, an :class:`~ambr.AgentList`.
     agents: "AgentList" = _AgentsAttribute()  # type: ignore[assignment]
@@ -844,7 +845,7 @@ class Model(BaseModel):
         self._activation_override_order = None
 
         super().__init__(parameters)  # sets self.random / self.rng / self.nprandom
-        seed = parameters.get("seed")
+        seed = self.p.get("seed")
         self._keyed_seed = randbits(128) if seed is None else int(seed)
         self.t = 0
         self._start_time = None
