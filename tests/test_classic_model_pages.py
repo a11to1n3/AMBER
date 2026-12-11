@@ -192,11 +192,17 @@ def test_the_wolf_sheep_page_states_what_its_runs_give():
     assert wolves == [0] * 300
     assert f'With ``"wolves": 0`` the grass alone limits the sheep: {sheep[-1]} of them' in words
 
-    sheep, wolves = counts(grass_regrowth=40)
+    last_wolves = [counts(grass_regrowth=40, seed=seed)[1][-1] for seed in range(5)]
+    assert last_wolves.count(0) == 4
     assert (
-        f'With ``"grass_regrowth": 40`` there are {sheep[-1]} sheep and {wolves[-1]} '
-        "wolves at step 300."
+        'With ``"grass_regrowth": 40`` there are too few sheep to feed the wolves: with '
+        "four of the five seeds 0 to 4 the last wolf dies before step 300."
     ) in words
+
+    # NetLogo's default parameters.
+    sheep, wolves = counts(size=51, sheep=100, wolves=50, grass_regrowth=30)
+    assert wolves[-1] < 15
+    assert "With NetLogo's default parameters few wolves stay alive here" in words
 
     sheep, wolves = counts(wolf_gain=10.0)
     assert wolves[-1] == 0
@@ -216,6 +222,38 @@ def test_the_wolf_sheep_page_states_what_its_runs_give():
         'With ``"size": 20, "sheep": 30, "wolves": 6`` the counts are small enough for '
         f"chance to end a kind: with the seed 0 the last wolf dies at step {wolves.index(0) + 1}."
     ) in words
+
+
+@pytest.mark.unit
+def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten():
+    wolf_sheep = _example("wolf_sheep")
+    words = _words("wolf_sheep")
+    called, eaten = [], []
+
+    class Walker(wolf_sheep.Sheep):
+        def step(self):
+            called.append(self.id)
+            super().step()
+
+        def die(self):
+            eaten.append(self.id)
+            super().die()
+
+    class OneCell(wolf_sheep.WolfSheepModel):
+        def setup(self):
+            super().setup()
+            self.add_agents(6, agent_class=Walker, x=0, y=0, energy=50.0, alive=True)
+
+    # A grid of one cell: every wolf finds every sheep.
+    model = OneCell({
+        **QUIET, "size": 1, "sheep": 0, "wolves": 2, "sheep_reproduce": 0.0,
+        "wolf_reproduce": 0.0, "steps": 1, "seed": 0,
+    })
+    model.run()
+    assert called == [2, 3, 4, 5, 6, 7]
+    assert eaten == [7, 6]
+    assert "The animals of a kind act in a fixed order" in words
+    assert "a wolf eats the youngest sheep of its cell" in words
 
 
 @pytest.mark.unit

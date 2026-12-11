@@ -14,14 +14,14 @@ grass is grown again after 20 steps.
 The model
 ---------
 
-This is the predation model of NetLogo's library, in the version with grass.
-Sheep and wolves walk on a square grid that wraps around at its edges. At
-every step
+The model follows "Wolf Sheep Predation" of NetLogo's library, in the version
+with grass. Sheep and wolves walk on a square grid that wraps around at its
+edges. At every step
 
 1. each sheep walks to one of the eight cells around it, which costs one unit
    of energy, and eats the grass of the cell it reaches if the grass is
-   grown, which gives it ``sheep_gain`` units; a sheep with less than no
-   energy dies, and any other sheep gives birth with the probability
+   grown, which gives it ``sheep_gain`` units; a sheep whose energy is below
+   zero dies, and any other sheep gives birth with the probability
    ``sheep_reproduce``;
 2. each wolf walks in the same way and eats one sheep of the cell it reaches,
    if there is one, for ``wolf_gain`` units; it dies and gives birth by the
@@ -30,6 +30,12 @@ every step
 
 A parent gives half of its energy to its young, which starts on the parent's
 cell and acts from the next step on.
+
+The walk differs from NetLogo's, where an animal keeps a heading and so
+reaches more grass and more prey. With NetLogo's default parameters few
+wolves stay alive here, so the defaults are different. The animals of a kind
+act in a fixed order, and a wolf eats the youngest sheep of its cell; in
+NetLogo both are drawn at random.
 
 More sheep feed more wolves, more wolves leave fewer sheep, and fewer sheep
 starve the wolves: the two counts rise and fall one after the other.
@@ -125,7 +131,8 @@ and between 21 and 64 wolves.
 sheep: 237 of them are there at step 300.
 
 **Let the grass grow more slowly.** With ``"grass_regrowth": 40`` there are
-107 sheep and 4 wolves at step 300.
+too few sheep to feed the wolves: with four of the five seeds 0 to 4 the last
+wolf dies before step 300.
 
 **Give the wolves less from a sheep.** With ``"wolf_gain": 10.0`` the last
 wolf dies at step 113.

@@ -255,9 +255,9 @@ Wolf-sheep predation
 120 sheep and 25 wolves at the start, on a grid of 40 by 40 cells; eaten grass is grown again after 20 steps.
 
 Sheep eat grass and wolves eat sheep. An animal loses energy as it walks,
-dies when it has none left, and gives birth with a fixed probability. More
-sheep feed more wolves, more wolves leave fewer sheep, and the two counts
-rise and fall one after the other.
+dies when its energy falls below zero, and gives birth with a fixed
+probability. More sheep feed more wolves, more wolves leave fewer sheep, and
+the two counts rise and fall one after the other.
 
 - Script: `examples/wolf_sheep.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wolf_sheep.py>`_
 - Explained in :doc:`wolf_sheep`, with what to change to experiment

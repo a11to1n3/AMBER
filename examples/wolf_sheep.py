@@ -6,7 +6,7 @@ grows on the cells. At every step
 
 1. each sheep walks to one of the eight cells around it, which costs one
    unit of energy, and eats the grass of the cell it reaches if the grass is
-   grown; a sheep with less than no energy dies, and any other sheep gives
+   grown; a sheep whose energy is below zero dies, and any other sheep gives
    birth with the probability ``sheep_reproduce``;
 2. each wolf walks in the same way and eats one sheep of the cell it
    reaches, if there is one; it dies and gives birth by the same rules, with
