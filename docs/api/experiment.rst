@@ -95,9 +95,9 @@ experiment returns the same frames every time it runs:
    params = {"n": 40, "seed": 7, "steps": 15}
    results = am.Experiment(WealthModel, am.Sample(params, n=1), iterations=3).run()
 
-   # One row per combination; run_seeds lists the seed of each iteration.
-   print(results["parameters"].to_dicts())
-   # [{'n': 40, 'seed': 7, 'steps': 15, 'run_seeds': [7, 3618983171, 3831650445]}]
+   # One list per combination: the seed of each iteration.
+   print(results["info"]["run_seeds"])
+   # [[7, 3618983171, 3831650445]]
 
    # Every row of the model and agents frames names its run.
    last = results["model"].filter(pl.col("t") == 15)
@@ -124,16 +124,12 @@ experiment returns the same frames every time it runs:
    * - ``run_seed``
      - ``model``, ``agents``
      - The seed the run used.
-   * - ``run_seeds``
-     - ``parameters``
-     - The seeds of the combination's runs, in iteration order.
 
 A combination without a ``seed`` (or with ``seed=None``) runs every
 iteration from fresh entropy: the runs differ, and no run can be repeated.
-Its ``run_seed`` and ``run_seeds`` are null, and the columns are absent when
-no combination holds a seed. With ``iterations=1`` the run uses the given
-seed and the frames have no ``iteration``, ``run_seed`` or ``run_seeds``
-column.
+Its ``run_seed`` and its entry of ``info['run_seeds']`` are null, and both are
+absent when no combination holds a seed. With ``iterations=1`` the run uses
+the given seed and the frames have no ``iteration`` or ``run_seed`` column.
 
 :func:`~ambr.grid_search`, :func:`~ambr.random_search` and
 :func:`~ambr.bayesian_optimization` average their ``iterations`` over the

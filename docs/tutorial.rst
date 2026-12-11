@@ -357,7 +357,7 @@ Finally, let's use the experiment framework to run systematic parameter sweeps.
    experiment = Experiment(
        model_type=AnalyticalWealthModel,
        sample=experiment_params,
-       iterations=1,  # repeats per combination
+       iterations=3,  # repeats per combination
    )
    experiment_results = experiment.run()
    # run() returns parameters/agents/model as Polars frames; info is a dict.
@@ -376,7 +376,8 @@ of the frames holds it (see :doc:`api/experiment`).
    import polars as pl
 
    model_df = experiment_results['model']
-   final = model_df.group_by(['n_agents', 'seed']).agg(
+   # One row per run: ``iteration`` tells the repeats of a combination apart.
+   final = model_df.group_by(['n_agents', 'seed', 'iteration']).agg(
        pl.col('gini_coefficient').last()
    )
    gini_by_population = (

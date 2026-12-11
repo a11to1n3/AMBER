@@ -8,15 +8,18 @@
   32-bit word of `numpy.random.SeedSequence(seed, spawn_key=(i,))`. Before,
   all `k` runs used the given seed and were the same run. The experiment
   returns the same frames every time it runs. The `run_seed` column of the
-  `model` and `agents` frames holds the seed each run used, and the
-  `run_seeds` column of the `parameters` frame lists the seeds of each
-  combination; the `seed` column holds the given seed. A single model run
-  with a `run_seed` as its `seed` repeats that iteration. Results with
-  `iterations=1`, and results of combinations without a `seed`, are
-  unchanged.
+  `model` and `agents` frames holds the seed each run used, and
+  `info['run_seeds']` lists the seeds of each combination; the `seed`
+  column holds the given seed. A single model run with a `run_seed` as its
+  `seed` repeats that iteration. `self.p.seed` is the seed of the run, so a
+  model that used it to build the same world in every repeat needs a
+  parameter of its own for that. Results with `iterations=1`, and results of
+  combinations without a `seed`, are unchanged.
 - `grid_search`, `random_search` and `bayesian_optimization` average their
   `iterations` over the same seeds. Before, when the parameters held a `seed`
-  the average was taken over `k` copies of one run.
+  the average was taken over `k` copies of one run. This includes every
+  `bayesian_optimization` with `iterations > 1`: SMAC seeds each trial
+  when the parameter space holds no `seed`.
 - `am.iteration_seeds(seed, k)` returns the `k` seeds.
   `ParallelRunner.run_with_seeds(params, am.iteration_seeds(seed, k))` runs
   the replicates of an experiment in processes.

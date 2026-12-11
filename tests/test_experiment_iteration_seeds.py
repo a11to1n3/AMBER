@@ -6,6 +6,8 @@ with the given seed and iteration ``i >= 1`` with a seed derived from it and
 the frames name the seed each run used.
 """
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -215,7 +217,7 @@ def test_the_frames_hold_the_seed_each_run_used():
     out = wealth_experiment(3)
     seeds = iteration_seeds(7, 3)
 
-    assert out["parameters"]["run_seeds"].to_list() == [seeds]
+    assert out["info"]["run_seeds"] == [seeds]
     assert out["parameters"]["seed"].to_list() == [7]
     for key in ("model", "agents"):
         frame = out[key]
@@ -249,7 +251,7 @@ def test_iteration_zero_equals_a_single_run_with_the_given_seed():
 def test_a_single_run_with_a_run_seed_repeats_that_replicate():
     out = wealth_experiment(3)
 
-    for i, seed in enumerate(out["parameters"]["run_seeds"].to_list()[0]):
+    for i, seed in enumerate(out["info"]["run_seeds"][0]):
         single = WealthModel({**WEALTH, "seed": seed}).run()
         assert of_iteration(out["model"], i).equals(single["model"]), i
         assert of_iteration(out["agents"], i).equals(single["agents"]), i
@@ -279,7 +281,7 @@ def test_one_iteration_runs_with_the_given_seed_and_adds_no_columns():
 def test_each_combination_derives_its_seeds_from_its_own_seed():
     out = wealth_experiment(3, {"n": 40, "seed": [1, 2], "steps": 5}, n=2)
 
-    assert out["parameters"]["run_seeds"].to_list() == [
+    assert out["info"]["run_seeds"] == [
         iteration_seeds(1, 3),
         iteration_seeds(2, 3),
     ]
@@ -298,7 +300,7 @@ def test_without_a_seed_no_seed_is_passed_or_recorded():
         StreamsModel, Sample({"steps": 2}, n=1), iterations=3
     ).run()
 
-    assert "run_seeds" not in out["parameters"].columns
+    assert "run_seeds" not in out["info"]
     for key in ("model", "agents"):
         assert "run_seed" not in out[key].columns
         assert out[key]["iteration"].unique().sort().to_list() == [0, 1, 2]
@@ -310,7 +312,7 @@ def test_a_seed_of_none_is_passed_on_unchanged():
         StreamsModel, Sample({"steps": 2, "seed": None}, n=1), iterations=2
     ).run()
 
-    assert "run_seeds" not in out["parameters"].columns
+    assert "run_seeds" not in out["info"]
     assert "run_seed" not in out["model"].columns
     assert out["model"]["seed_seen"].null_count() == out["model"].height
 
@@ -320,7 +322,7 @@ def test_seeded_and_unseeded_combinations_in_one_sample():
         StreamsModel, Sample({"steps": 2, "seed": [3, None]}, n=2), iterations=2
     ).run()
 
-    assert out["parameters"]["run_seeds"].to_list() == [iteration_seeds(3, 2), None]
+    assert out["info"]["run_seeds"] == [iteration_seeds(3, 2), None]
     seeded = out["model"].filter(pl.col("seed") == 3)
     unseeded = out["model"].filter(pl.col("seed").is_null())
     assert seeded["run_seed"].to_list() == seeded["seed_seen"].to_list()
@@ -335,7 +337,7 @@ def test_a_seed_beyond_the_int64_range_is_recorded_exactly(seed):
     ).run()
     seeds = iteration_seeds(seed, 3)
 
-    assert out["parameters"]["run_seeds"].to_list() == [seeds]
+    assert out["info"]["run_seeds"] == [seeds]
     for key in ("model", "agents"):
         per_run = out[key].select("iteration", "run_seed").unique().sort("iteration")
         assert per_run["run_seed"].to_list() == seeds
@@ -436,3 +438,24 @@ def test_random_search_averages_over_the_iteration_seeds():
         n = result["parameters"]["n"]
         expected = [last_richest(seed, n) for seed in iteration_seeds(7, 3)]
         assert result["objective"] == pytest.approx(sum(expected) / 3)
+
+
+def test_the_parameters_frame_can_be_written_to_csv(tmp_path):
+    out = wealth_experiment(2)
+    out["parameters"].write_csv(tmp_path / "parameters.csv")
+    assert pl.read_csv(tmp_path / "parameters.csv").equals(out["parameters"])
+
+
+def test_seeds_on_both_sides_of_int64_run_together():
+    seeds = [7, 2**63 + 5]
+    out = Experiment(
+        StreamsModel, Sample({"steps": 1, "seed": seeds}, n=2), iterations=2
+    ).run()
+    assert out["info"]["run_seeds"] == [iteration_seeds(seed, 2) for seed in seeds]
+
+
+def test_the_tutorial_tells_the_repeats_of_a_combination_apart():
+    page = (Path(__file__).parents[1] / "docs" / "tutorial.rst").read_text(encoding="utf-8")
+    design = page[page.index("**Step 1: Design Experiment**"):]
+    assert re.search(r"iterations=[2-9]", design)
+    assert "group_by(['n_agents', 'seed', 'iteration'])" in design

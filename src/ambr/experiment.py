@@ -212,15 +212,15 @@ class Experiment:
       ``i`` (:func:`iteration_seeds`). The model reads it as ``self.p.seed``.
 
     The ``run_seed`` column of the ``model`` and ``agents`` frames holds the
-    seed each run used, and the ``run_seeds`` column of the ``parameters``
-    frame lists the seeds of each combination in iteration order. The
-    ``seed`` column of all three frames holds the given seed. A single model
-    run with a ``run_seed`` as its ``seed`` repeats that run.
+    seed each run used, and ``info['run_seeds']`` lists the seeds of each
+    combination in iteration order. The ``seed`` column of all three frames
+    holds the given seed. A single model run with a ``run_seed`` as its
+    ``seed`` repeats that run.
 
     A combination without a ``seed`` (or with ``seed=None``) runs every
     iteration from fresh entropy: the runs differ, and no run can be
     repeated. With ``iterations=1`` the run uses the given seed, and the
-    frames have no ``iteration``, ``run_seed`` or ``run_seeds`` column.
+    frames have no ``iteration`` or ``run_seed`` column.
     """
 
     def __init__(
@@ -286,7 +286,7 @@ class Experiment:
             (Polars DataFrames for the table keys). With ``iterations > 1``
             the ``agents`` and ``model`` frames have an ``iteration`` column
             and, for combinations that hold a ``seed``, a ``run_seed``
-            column; the ``parameters`` frame then has ``run_seeds``.
+            column; ``info`` then has ``run_seeds``.
         """
         all_results = []
         all_agents_data = []
@@ -342,20 +342,20 @@ class Experiment:
                     .with_columns(run_labels)
                 )
 
-        parameters = pl.DataFrame(self.sample.combinations)
+        info = {
+            'model_type': self.model_type.__name__,
+            'sample_size': len(self.sample.combinations),
+            'iterations': self.iterations
+        }
+        # Python lists, not a column of ``parameters``: that frame stays flat
+        # (it can be written to CSV) and seeds of any size fit.
         if any(seeds is not None for seeds in all_run_seeds):
-            parameters = parameters.with_columns(
-                pl.Series('run_seeds', all_run_seeds)
-            )
+            info['run_seeds'] = all_run_seeds
 
         # Combine results
         combined = {
-            'info': {
-                'model_type': self.model_type.__name__,
-                'sample_size': len(self.sample.combinations),
-                'iterations': self.iterations
-            },
-            'parameters': parameters,
+            'info': info,
+            'parameters': pl.DataFrame(self.sample.combinations),
             'agents': (
                 pl.concat(all_agents_data, how="diagonal_relaxed")
                 if all_agents_data
