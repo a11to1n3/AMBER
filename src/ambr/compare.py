@@ -28,7 +28,7 @@ import numpy as np
 import polars as pl
 
 from ._auto_batch import _interpreter_instrumented
-from .base import BaseAgent, BaseModel
+from .base import BaseAgent, BaseModel, declared_default
 from .execution import ExecutionConfig
 from .gpu import GPU_AVAILABLE, _is_cupy_array, to_host
 
@@ -679,8 +679,9 @@ def compare_modes(
     Args:
         model: a :class:`~ambr.model.Model` subclass, called as ``model(parameters)``,
             or a zero-argument factory returning a new model.
-        parameters: model parameters. A ``seed`` is added when missing, so that
-            every run uses the same keyed draws.
+        parameters: model parameters. When they give no ``seed``, the runs use
+            the default seed that the class declares in ``params``, or else a
+            random seed, so that every run uses the same keyed draws.
         against: candidate mode or modes: ``'vectorized'`` (CPU, automatic batching
             on), ``'gpu'`` (GPU, vectorised), ``'oop'``, or a dict with ``device``,
             ``mode``, ``auto_batch`` and an optional ``name``.
@@ -714,6 +715,8 @@ def compare_modes(
     if isinstance(model, type):
         if parameters is None:
             raise TypeError("pass the model parameters when `model` is a class")
+        if "seed" not in params:
+            params["seed"] = declared_default(model, "seed")
         if params.get("seed") is None:
             params["seed"] = _random.getrandbits(63)
         cls = model

@@ -19,6 +19,23 @@ def _coerce_param(typ, value):
     return typ(value)
 
 
+def _param_spec(spec):
+    """``(type, default)`` of one entry of a ``params`` schema."""
+    return spec if isinstance(spec, tuple) else (spec, None)
+
+
+def declared_default(model_class, name):
+    """The value that ``model_class.params`` gives ``name`` when a caller leaves it out.
+
+    ``None`` when the class declares no such parameter or no default for it.
+    """
+    schema = getattr(model_class, 'params', None) or {}
+    if name not in schema:
+        return None
+    typ, default = _param_spec(schema[name])
+    return _coerce_param(typ, default)
+
+
 class AttrDict(dict):
     """
     Dictionary that allows attribute-style access to its keys.
@@ -102,7 +119,7 @@ class BaseModel:
         schema = getattr(type(self), 'params', None)
         if schema:
             for name, spec in schema.items():
-                typ, default = spec if isinstance(spec, tuple) else (spec, None)
+                typ, default = _param_spec(spec)
                 self.p[name] = _coerce_param(typ, parameters.get(name, default))
         self.t = 0
         self.agents_df = pl.DataFrame({'id': [], 't': []})
@@ -110,8 +127,10 @@ class BaseModel:
                    **{k: _parameter_column(k, v) for k, v in parameters.items()}}
         self.model_df = pl.DataFrame(list(columns.values()))
         # One coherent RNG story: `random` (stdlib) and `rng` (the canonical
-        # numpy Generator). `nprandom` is the legacy alias over `rng`.
-        seed = parameters.get('seed', None)
+        # numpy Generator). `nprandom` is the legacy alias over `rng`. The seed
+        # is the one in ``self.p``, which holds a default that ``params``
+        # declares when the caller gives none.
+        seed = self.p.get('seed', None)
         self.random = random.Random(seed)
         self.rng = np.random.default_rng(seed)
         self.nprandom = NPRandomCompat(self.rng)
