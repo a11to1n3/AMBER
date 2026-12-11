@@ -94,6 +94,8 @@
   reads the agent table before the model has any rows leaves one row per
   agent. Before, the new agents took the ids of the agents being made, and
   the read left a row without an agent.
+- After `add_agents(0, ...)` the `id` and `step` columns of a model without
+  agents are integers. Before, they had no type.
 - An attribute that an agent sets to `None` is null in the agent table also
   when an agent that `add_agent` has not added yet has set attributes.
   Before, the agent kept the value it had.
