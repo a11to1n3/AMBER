@@ -233,18 +233,19 @@ class _Sweep:
         self.held: List[Tuple[str, _HeldValues, List[Any], List[Any], Any, Any, List[Any]]] = []
         # By held column, when a grid's helper was called in the sweep: how
         # many writes the last call found, and the values the calls found.
-        self.noted: Optional[List[Tuple[int, List[Tuple[Any, Any]]]]] = None
+        self.noted: Optional[List[List[Any]]] = None
 
     def note(self) -> None:
         """Note the values written so far, at a call of a grid's helper (see _NotedWrites)."""
         noted = self.noted
         if noted is None:
-            noted = self.noted = [(0, []) for _ in self.held]
-        for i, (_, values, _, _, _, _, written) in enumerate(self.held):
-            count, found = noted[i]
+            noted = self.noted = [[0, []] for _ in self.held]
+        for (_, values, _, _, _, _, written), column in zip(self.held, noted):
+            count = column[0]
             if len(written) > count:
-                found.extend((agent, values[agent]) for agent in written[count:])
-                noted[i] = (len(written), found)
+                for agent in written[count:]:
+                    column[1].append((agent, values[agent]))
+                column[0] = len(written)
 
     def _queue_notes(self, pending: Dict[str, Any]) -> None:
         """Put the notes of the sweep with the writes that it queued."""
@@ -253,7 +254,7 @@ class _Sweep:
         population = self.model.__dict__["population"]
         waiting = population._waiting_writes
         if waiting is None or waiting[0] is not pending:
-            waiting = population._waiting_writes = (pending, {})
+            waiting = population._waiting_writes = (pending, {}, weakref.ref(self.model))
         for (name, values, _, _, _, _, written), (count, found) in zip(self.held, self.noted or ()):
             writes = pending.get(name)
             if writes is None:

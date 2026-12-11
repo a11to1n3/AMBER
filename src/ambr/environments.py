@@ -323,7 +323,7 @@ def _holds_positions(dtype: Any) -> bool:
     )
 
 
-def _note_writes(population: Population, pending: Dict[str, Any]) -> bool:
+def _note_writes(model: Any, population: Population, pending: Dict[str, Any]) -> bool:
     """Note the agent writes that a helper call leaves waiting (see Population._waiting_writes).
 
     False when the call must apply them instead, as a call that reads the
@@ -333,7 +333,7 @@ def _note_writes(population: Population, pending: Dict[str, Any]) -> bool:
     """
     waiting = population._waiting_writes
     if waiting is None or waiting[0] is not pending:
-        waiting = population._waiting_writes = (pending, {})
+        waiting = population._waiting_writes = (pending, {}, weakref.ref(model))
     noted = waiting[1]
     for name, writes in pending.items():
         if name == _GRID_POSITION:
@@ -1073,7 +1073,7 @@ class GridEnvironment(Environment):
         sweep = base._active_sweep
         if sweep is not None:
             sweep.note()  # its writes join the queue when it ends
-        if len(pending) > (own is not None) and not _note_writes(population, pending):
+        if len(pending) > (own is not None) and not _note_writes(model, population, pending):
             model._flush_pending_writes()
             return self._occupancy()
         return occupancy

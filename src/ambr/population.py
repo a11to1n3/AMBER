@@ -3,6 +3,7 @@ import warnings
 import polars as pl
 import numpy as np
 
+from . import base
 from ._deprecation import warn_deprecated
 from .base import end_active_sweep, queue_sweep_rewrites
 from .gpu import host_value
@@ -64,10 +65,12 @@ class Population:
         # columns or the rows directly: ``held.settle(self)`` writes them
         # (a grid's queued placements, see ambr.environments).
         self._held_writes: Any = None
-        # The model's pending writes and, by column, those that the last call
-        # of a grid's helper left waiting there: a flush that raises keeps
-        # these (see Model._apply_kept_writes).
-        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
+        # The model's pending writes; by column, those that the last call of
+        # a grid's helper left waiting there; and a weak reference to the
+        # model. Code that reads the table from here, or changes it, finds
+        # them in it (see _store_waiting), and a flush that raises keeps
+        # them (see Model._apply_kept_writes).
+        self._waiting_writes: Optional[Tuple[Dict[str, Any], Dict[str, Any], Any]] = None
 
     def __getstate__(self) -> Dict[str, Any]:
         """The state of a copy or a pickle: the table with the held writes in it.
@@ -75,10 +78,26 @@ class Population:
         The held writes stay queued in a model, which holds this population
         and not the copy.
         """
+        self._store_waiting()
         held = self._held_writes
         if held is not None:
             held.settle(self)
         return {**self.__dict__, "_held_writes": None, "_waiting_writes": None}
+
+    def _store_waiting(self) -> None:
+        """Write the agent writes that a call of a grid's helper left waiting into the table.
+
+        The reads and changes of the table here come after that call, which
+        applies every pending write when the grid reads the table.
+        """
+        sweep = base._active_sweep
+        if sweep is not None and sweep.noted is not None:
+            end_active_sweep()  # its writes join the queue
+        waiting = self._waiting_writes
+        if waiting is not None:
+            model = waiting[2]()
+            if model is not None:
+                model._flush_waiting_writes()
 
     def _before_edit(self, columns: Optional[Iterable[str]] = None) -> None:
         """End a running sweep; queue the writes sweeps kept out of the queue for ``columns``.
@@ -125,6 +144,7 @@ class Population:
     @property
     def data(self) -> pl.DataFrame:
         """Read the agent table (single system of record)."""
+        self._store_waiting()
         held = self._held_writes
         if held is not None:
             held.settle(self)
@@ -138,6 +158,7 @@ class Population:
             "agents.set(**cols) / agents.col = values (or Model agents_df)",
             stacklevel=3,
         )
+        self._store_waiting()
         self._before_edit()
         self._data = value
         if self._change_counts:
@@ -184,6 +205,11 @@ class Population:
         data = self._data
         if data.is_empty():
             return new_df
+        if any(data.schema.get(name, dtype) != dtype != pl.Null
+               for name, dtype in new_df.schema.items()):
+            # The values decide the type of such a column.
+            self._store_waiting()
+            data = self._data
 
         # The table's columns in order, then the new ones in the order given,
         # so the column order does not depend on string hashing.
@@ -245,6 +271,12 @@ class Population:
 
     def add_agent(self, agent_id: int, step: int = 0, **attributes):
         """Adds a single agent to the population."""
+        waiting = self._waiting_writes
+        if waiting is not None and any(
+            agent_id in writes and agent_id not in writes.fresh for writes in waiting[1].values()
+        ):
+            # These writes belong to the rows the table has, not the new one.
+            self._store_waiting()
         held = self._held_writes
         if held is not None:
             # Held writes belong to the rows the table has: one for this id
@@ -263,6 +295,7 @@ class Population:
 
     def batch_add_agents(self, count: int, step: int = 0, **attributes):
         """Adds multiple agents efficiently."""
+        self._store_waiting()
         held = self._held_writes
         if held is not None and not held.columns.isdisjoint(attributes):
             # The new values are aligned with the values of the column.
@@ -316,6 +349,7 @@ class Population:
 
     def _set_agent_value(self, agent_id: int, column: str, value: Any) -> None:
         """Internal single-cell write (no deprecation warning)."""
+        self._store_waiting()
         self._before_edit((column,))
         if hasattr(value, 'dtype'):  # Handle numpy scalars
             if np.issubdtype(value.dtype, np.integer):
@@ -352,6 +386,7 @@ class Population:
         updates: Dict[str, Union[np.ndarray, list]],
         selector: Optional[pl.Expr] = None,
     ) -> None:
+        self._store_waiting()
         self._before_edit(updates)
         held = self._held_writes
         if held is not None and selector is not None:
@@ -386,6 +421,7 @@ class Population:
         ids: Union[list, np.ndarray],
         data: Dict[str, Union[list, np.ndarray, Any]],
     ) -> None:
+        self._store_waiting()
         self._before_edit(data)
         held = self._held_writes
         if held is not None:

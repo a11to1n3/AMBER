@@ -1016,23 +1016,32 @@ class Model(BaseModel):
         selected = pending if columns is None else {
             name: pending[name] for name in columns if name in pending
         }
+        if not selected:
+            return
         # The writes, by column, that the last call of a grid's helper left
         # waiting (see Population._waiting_writes).
         noted: Dict[str, Any] = {}
         waiting = getattr(population, "_waiting_writes", None)
         if waiting is not None:
+            # The reads of the table below leave those of other columns.
+            population._waiting_writes = None
             if waiting[0] is pending:
                 noted = {name: waiting[1].pop(name) for name in list(waiting[1]) if name in selected}
-            if columns is None:
-                population._waiting_writes = None
-        if not selected:
-            return
+        try:
+            self._flush_selected_writes(population, pending, selected, noted, rewrites)
+        finally:
+            if columns is not None and waiting is not None and waiting[1]:
+                population._waiting_writes = waiting
+
+    def _flush_selected_writes(self, population, pending, selected, noted, rewrites) -> None:
+        """Take the ``selected`` columns' writes out of ``pending`` and apply them."""
+        execution = getattr(self, "_execution", None)
         if execution is not None and execution.tracked_agents:
             for name in selected.keys() & execution.dirty_columns:
                 sync_device_column_to_frame(self, name)
         # Clear before the write so an exception can't leave a stale buffer
         # that would double-apply on the next flush.
-        if columns is None:
+        if selected is pending:
             self._pending_writes = {}
         else:
             for name in selected:
@@ -1052,6 +1061,43 @@ class Model(BaseModel):
             ensure_memory_columns(self)
         if execution is not None and execution.tracked_agents:
             refresh_tracked_device_columns(self, selected)
+
+    def _flush_waiting_writes(self) -> None:
+        """Apply the agent writes that the last call of a grid's helper left waiting.
+
+        The writes made after that call stay queued. Code that reads or
+        changes the table through the population runs this first (see
+        ``Population._store_waiting``).
+        """
+        end_active_sweep()
+        population = self.population
+        waiting = population._waiting_writes
+        pending = self._pending_writes
+        population._waiting_writes = None
+        if waiting is None or waiting[0] is not pending:
+            return
+        noted: Dict[str, Any] = {}
+        later: Dict[str, Dict[Any, Any]] = {}
+        for name, writes in waiting[1].items():
+            current = pending.get(name)
+            if current is None:
+                continue
+            if current is not writes or writes.fresh:
+                kept, last = _kept_values(writes)
+                later[name] = last if current is writes else current
+                values: Dict[Any, Any] = {}
+                replaced = []
+                for part in kept:
+                    replaced.extend((key, values[key]) for key in part if key in values)
+                    values.update(part)
+                pending[name] = writes = _noted(values)
+                writes.replaced = replaced
+            noted[name] = writes
+        population._waiting_writes = (pending, noted, waiting[2])
+        try:
+            self._flush_pending_writes(columns=list(noted))
+        finally:
+            pending.update(later)
 
     def _apply_kept_writes(self, pending, noted, rewrites=None) -> bool:
         """After a flush that raised, apply those of its writes that must stay.

@@ -919,6 +919,68 @@ def loaded_twin():
     return twin
 
 
+def new_row(side, agent_id, **values):
+    side.model.population.add_agent(agent_id, **values)
+    side.model._bump_id_version()
+
+
+# Reads and changes of the table through the population.
+AFTER_A_HELPER_CALL = {
+    "a read": lambda side: side.model.population.data["score"].to_list(),
+    "a read of one value": lambda side: side.model.population.get_agent_value(1, "score"),
+    "a new value": lambda side: side.model.population.set_agent_value(1, "score", 9),
+    "a new column": lambda side: side.model.population.batch_update({"score": [9] * 6}),
+    "a new column where": lambda side: side.model.population.batch_update(
+        {"flag": False}, selector=pl.col("score") > 5),
+    "new values by id": lambda side: side.model.population.batch_update_by_ids(
+        [1, 2], {"score": [9, 10]}),
+    "a new table": lambda side: setattr(
+        side.model.population, "data", side.model.population.data.with_columns(score=pl.lit(3))),
+    "a new table through the model": lambda side: setattr(
+        side.model, "agents_df", side.model.population.data.with_columns(flag=pl.lit(False))),
+    "a row for an id with a write": lambda side: new_row(side, 50, score=9),
+    "a row that only the new values leave room for": lambda side: new_row(side, 60, load=2.5),
+    "rows that only the new values leave room for": lambda side: len(side.model.add_agents(
+        2, agent_class=Walker, load=2.5)),
+    "a copy": lambda side: copy.copy(side.model.population).data["score"].to_list(),
+}
+
+
+@pytest.mark.parametrize("name", sorted(AFTER_A_HELPER_CALL))
+def test_the_population_has_the_writes_made_before_a_helper_call(name):
+    twin = loaded_twin()
+    twin.same(lambda side: setattr(Walker(side.model, 50), "score", 4))
+    for agent_id in range(6):
+        twin.same(write(agent_id, "load", agent_id))
+    for agent_id in (1, 2, 3):
+        twin.same(write(agent_id, "score", 7))
+    twin.same(look)
+    twin.same(write(2, "score", 8))
+    assert twin.same(AFTER_A_HELPER_CALL[name])[0] == "returned"
+    twin.same(lambda side: side.model.population._data["score"].to_list())
+    twin.check(table=True)
+
+
+@pytest.mark.parametrize("agents", [10, 80])  # 80: the loop is a sweep that holds the columns
+def test_the_population_has_the_writes_a_loop_of_agents_made_before_a_helper_call(agents):
+    class Reader(am.Agent):
+        def step(self):
+            self.score = 7
+            self.model.grid.get_random_empty_cell()
+            self.score = 8
+            if self.id == 5:
+                self.model.seen = self.model.population.data["score"].to_list()
+                self.model.population.batch_update({"score": [9] * agents})
+
+    model = GridModel({"show_progress": False, "seed": 1})
+    model.grid = GridEnvironment(model, size=20)
+    model.add_agents(agents, agent_class=Reader, score=0)
+    model.grid.add_agent_from_id(0, (0, 0))
+    model.agents.step()
+    assert model.seen == [8] * 5 + [7] + [0] * (agents - 6)
+    assert model.agents_df["score"].to_list() == [9] * 5 + [8] * (agents - 5)
+
+
 # Calls that end with a read of the table, which raises: the last write is refused.
 REFUSED = {
     "after placements": [
@@ -1078,7 +1140,14 @@ def test_random_calls_with_refused_writes_match_table_scans(seed):
             column = rng.choice(["score", "kind", "load"])
             value = rng.choice("abc") if column == "kind" else rng.randrange(9)
             note, call = f"{agent_id}.{column} = {value}", write(agent_id, column, value)
-        elif roll < 0.9:
+        elif roll < 0.83:
+            value = rng.randrange(9)
+            note, call = f"population: {agent_id}.score = {value}", lambda side: (
+                side.model.population.set_agent_value(agent_id, "score", value))
+        elif roll < 0.86:
+            note, call = "a read of the population", lambda side: (
+                side.model.population.data["score"].to_list())
+        elif roll < 0.92:
             twin.same(write(agent_id, "load", 2.5), f"{agent_id}.load = 2.5")
             note, call = "a read that raises", read
         else:
