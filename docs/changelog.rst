@@ -59,7 +59,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   that ``where`` returns. Before, it returned ``model.agents``, the list of all
   agents, so ``wolves = self.add_agents(5, agent_class=Wolf)`` after an earlier
   call held the sheep too. Code that used the result as the whole list now
-  reads ``model.agents``. A method call on a view of every agent of
+  reads ``model.agents``; ``self.agents = self.add_agents(...)`` leaves
+  ``model.agents`` the list of every agent, as before, also when the call made
+  only some of them. A method call on a view of every agent of
   ``model.agents`` in list order, such as the result of a model's first
   ``add_agents`` call, is batched as the call on ``model.agents`` is.
   ``AgentList(model, n, AgentClass)`` is the list of its ``n`` agents, as before.

@@ -80,6 +80,27 @@ from .agent import (
 
 if TYPE_CHECKING:
     from .agent import Agent
+    from .sequences import AgentList
+
+
+class _AgentsAttribute:
+    """What an assignment to ``model.agents`` does.
+
+    The value is an ordinary entry of the model's ``__dict__``, where it is
+    read. The view that ``add_agents`` returns lists agents that are in
+    ``model.agents`` already, so assigning it leaves the list in place.
+    """
+
+    def __set__(self, model: Any, agents: Any) -> None:
+        state = model.__dict__
+        attrs = getattr(agents, "__dict__", {})
+        added_to = attrs.get("_added_to")
+        if added_to is not None and state.get("agents") is added_to:
+            return
+        state["agents"] = agents
+        if state.get("_removed_ids") and "_agent_objects" in attrs:
+            for agent in agents:
+                agents._take_back(agent)
 
 
 class _AgentLists:
@@ -556,6 +577,8 @@ class Model(BaseModel):
     #: on the subclass, ``self.p.name`` is pre-coerced to ``type`` at init
     #: (missing -> default). Default ``None`` avoids shared mutable state.
     params: Optional[Dict[str, Any]] = None
+    #: The agents of the model, an :class:`~ambr.AgentList`.
+    agents: "AgentList" = _AgentsAttribute()  # type: ignore[assignment]
 
     def __init__(self, parameters: Dict[str, Any]):
         """Initialize a new model.
@@ -4512,7 +4535,9 @@ class Model(BaseModel):
             wolves.energy = 10
 
         The view lists the agents made by this call; ``self.agents`` lists
-        every agent of the model.
+        every agent of the model. ``self.agents = self.add_agents(...)``
+        leaves ``self.agents`` as it is, the list of every agent, also when
+        an earlier call made agents.
 
         A NumPy array or Polars Series keeps its type. An existing column
         keeps its type when the new values convert to it exactly, and
@@ -4674,6 +4699,7 @@ class Model(BaseModel):
             return agents
         ids = pl.int_range(start_id, start_id + n, dtype=pl.Int64, eager=True).alias("id")
         view = FilteredAgentList(self, ids, parent=agents)
+        object.__setattr__(view, "_added_to", agents)
         if agent_class is not None:
             object.__setattr__(view, "agent_type", agent_class)
         return view

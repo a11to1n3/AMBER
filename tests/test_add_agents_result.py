@@ -51,6 +51,79 @@ def test_add_agents_returns_the_agents_it_made():
     assert len(model.agents) == 5
 
 
+def test_assigning_the_result_to_model_agents_keeps_the_list_of_every_agent():
+    class Births(am.Model):
+        def setup(self):
+            self.agents = self.add_agents(2, agent_class=Sheep)
+
+        def step(self):
+            self.agents.graze()
+            self.agents = self.add_agents(1, agent_class=Sheep)
+
+    model = Births(_params())
+    roster = model.agents
+    results = model.run()
+    assert model.agents is roster and type(roster) is am.AgentList
+    assert len(model.agents) == 5
+    assert results.agents["energy"].to_list() == [8, 8, 7, 6, 5]
+
+
+def test_assigning_the_result_for_rows_only_to_model_agents():
+    class Rows(am.Model):
+        def setup(self):
+            self.agents = self.add_agents(2, energy=1)
+            self.agents = self.add_agents(1, energy=4)
+
+        def step(self):
+            self.agents.energy = self.agents.energy + 1
+
+    model = Rows(_params())
+    results = model.run()
+    assert results.agents["energy"].to_list() == [4, 4, 7]
+
+
+def test_other_values_can_be_assigned_to_model_agents():
+    model = _meadow()
+    roster = model.agents
+    strong = roster.where(roster.energy > 4)
+    model.agents = strong
+    assert model.agents is strong
+    model.agents = wolves = am.AgentList(model, list(model.wolves))
+    assert model.agents is wolves
+    # The view lists agents of another list than this one.
+    model.agents = model.sheep
+    assert model.agents is model.sheep
+
+
+def test_a_sum_of_lists_assigned_to_model_agents_takes_removed_agents_back():
+    model = _meadow()
+    sheep = model.sheep[0]
+    model.agents.remove(sheep)
+    model.agents = model.agents + [sheep]
+    model.agents.where(model.agents.id < 3).graze()
+    assert [agent.id for agent in model.agents] == [1, 2, 3, 4, 0]
+    assert model.agents_df["id"].to_list() == [1, 2, 3, 4, 0]
+    assert model.agents.energy.to_list() == [6, 6, 3, 3, 6]
+
+
+def test_a_model_class_can_define_agents_itself():
+    class Own(am.Model):
+        @property
+        def agents(self):
+            return self._mine
+
+        @agents.setter
+        def agents(self, value):
+            self._mine = value
+
+        def setup(self):
+            self.add_agents(2, agent_class=Sheep)
+
+    model = Own(_params())
+    model._ensure_setup()
+    assert [agent.id for agent in model.agents] == [0, 1]
+
+
 def test_the_returned_view_reads_and_writes_columns():
     model = _meadow()
     model.wolves.energy = 10
