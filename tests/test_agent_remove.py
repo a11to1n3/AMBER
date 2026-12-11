@@ -153,6 +153,20 @@ def test_a_removed_agent_keeps_its_id_and_values():
     assert "id" not in vars(agent)
 
 
+def test_an_agent_of_another_list_keeps_the_values_it_reads():
+    model = am.Model(_params())
+    people = am.AgentList(model, 2, Sheep)
+    others = am.AgentList(model, 1, Spouse)
+    people.energy = [8, 9]
+    gone, other = people[0], others[0]
+    gone.remove()
+    other.remove()
+    assert (gone.energy, gone.tags) == (8, [0])
+    assert (other.energy, other.partner) == (5, 7)
+    assert not hasattr(other, "tags")
+    assert people.energy.to_list() == [9]
+
+
 def test_a_write_on_a_removed_agent_stays_on_the_object():
     model = _flock()
     agent = model.agents.by_id(1)

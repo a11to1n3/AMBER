@@ -1093,7 +1093,7 @@ class Model(BaseModel):
         names = dict.fromkeys((*frame.columns, *pending))
         if listed.get(agent_id) is not agent:
             own = self._written_columns if self._listed_agents.get(agent_id) is agent else ()
-            names = {name: None for name in names if name in own or name not in attrs}
+            names = {name: None for name in names if name in own}
         for name in names:
             # None for ``id``, ``model`` and ``p``, for a private name and for
             # a name that the class defines itself.
