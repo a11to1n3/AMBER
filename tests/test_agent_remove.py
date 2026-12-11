@@ -319,6 +319,19 @@ def test_a_column_named_remove_keeps_working():
     assert agent.remove is True
 
 
+def test_a_column_named_remove_that_the_agents_never_set_is_read_from_the_table():
+    class Plain(am.Agent):
+        pass
+
+    class Model(am.Model):
+        def setup(self):
+            self.add_agents(2, agent_class=Plain, remove=[False, True])
+
+    model = Model(_params())
+    model._ensure_setup()
+    assert [agent.remove for agent in model.agents] == [False, True]
+
+
 def test_a_class_can_define_its_own_remove():
     class Custom(am.Agent):
         def remove(self):
@@ -524,6 +537,122 @@ def test_a_grid_cell_is_empty_after_the_removal():
     model.agents.by_id(1).remove()
     assert model.grid.get_agent_at_pos((1, 0)) is None
     assert len(model.grid.empty_positions()) == 7
+
+
+# --- the grid's index and the rows that add_agent holds back ------------------
+
+
+class Grazer(am.Agent):
+    """An agent whose row fits the table as it is: ``add_agent`` holds it back."""
+
+    def setup(self):
+        self.energy = 5
+
+
+class Ram(Grazer):
+    pass
+
+
+class Pasture(am.Model):
+    def setup(self):
+        self.grid = am.GridEnvironment(self, (4, 4))
+        self.add_agents(4, agent_class=Grazer)
+        for agent in self.agents:
+            self.grid.add_agent(agent, (agent.id, 0))
+
+
+def _pasture():
+    model = Pasture(_params())
+    model._ensure_setup()
+    # The grid's helpers answer from their index of the cells from here on.
+    assert model.grid.get_agent_at_pos((1, 0)) == 1
+    return model
+
+
+def test_the_grid_helpers_leave_out_an_agent_removed_since_the_table_was_read():
+    model = _pasture()
+    grid = model.grid
+    model.agents.by_id(1).remove()
+    assert grid.get_agent_at_pos((1, 0)) is None
+    assert (1, 0) in grid.empty_positions() and len(grid.empty_positions()) == 13
+    assert grid.get_empty_cells_in_radius((0, 0), 1) == [(0, 1), (1, 0), (1, 1)]
+    with pytest.raises(KeyError, match="not in model population"):
+        grid.add_agent_from_id(1, (3, 3))
+    assert model.agents_df["id"].to_list() == [0, 2, 3]
+
+
+def test_a_placement_queued_before_the_removal_stays_out_of_the_grid():
+    model = _pasture()
+    grid = model.grid
+    agent = model.agents.by_id(2)
+    grid.add_agent_from_id(2, (2, 3))
+    assert grid.get_agent_at_pos((2, 3)) == 2
+    agent.remove()
+    assert agent.grid_position == (2, 3)
+    assert grid.get_agent_at_pos((2, 3)) is None and grid.get_agent_at_pos((2, 0)) is None
+    assert model.agents_df["id"].to_list() == [0, 1, 3]
+    assert len(grid.empty_positions()) == 13
+    # Later placements and reads of the table do not bring the agent back.
+    grid.add_agent_from_id(3, (3, 3))
+    assert model.population.data["grid_position"].to_list() == [(0, 0), (1, 0), (3, 3)]
+    assert grid.get_agent_at_pos((2, 3)) is None
+
+
+def test_a_removed_agent_whose_row_was_held_back_leaves_the_table_and_the_grid():
+    model = _pasture()
+    newcomer = Grazer(model, 4)
+    newcomer.energy = 7
+    model.add_agent(newcomer)
+    assert [row["id"] for row in model.population._added] == [4]
+    model.grid.add_agent_from_id(4, (3, 3))
+    assert model.grid.get_agent_at_pos((3, 3)) == 4
+    newcomer.remove()
+    assert (newcomer.id, newcomer.energy, newcomer.grid_position) == (4, 7, (3, 3))
+    assert model.grid.get_agent_at_pos((3, 3)) is None
+    assert [agent.id for agent in model.agents] == [0, 1, 2, 3]
+    assert model.agents_df["id"].to_list() == [0, 1, 2, 3]
+    assert model.population.size == 4 and not model.population._added
+    assert [agent.id for agent in model.add_agents(1, agent_class=Grazer)] == [5]
+
+
+@pytest.mark.parametrize("order", ["remove, then add_agent", "add_agent, then remove"])
+def test_no_id_names_two_agents_after_add_agent_and_remove(order):
+    model = _pasture()
+
+    def add():
+        newcomer = Grazer(model, 4)
+        newcomer.energy = 6
+        model.add_agent(newcomer)
+        assert model.population._added
+
+    def remove():
+        model.agents.by_id(3).remove()
+
+    for call in (remove, add) if order.startswith("remove") else (add, remove):
+        call()
+    made = model.add_agents(2, agent_class=Grazer)
+    assert [agent.id for agent in made] == [5, 6]
+    ids = model.agents_df["id"].to_list()
+    assert ids == [0, 1, 2, 4, 5, 6]
+    assert [agent.id for agent in model.agents] == ids
+    assert model.agents_df["energy"].to_list() == [5, 5, 5, 6, 5, 5]
+
+
+def test_of_type_reads_and_writes_a_row_that_add_agent_holds_back():
+    model = _pasture()
+    ram = Ram(model, 4)
+    ram.energy = 9
+    model.add_agent(ram)
+    assert model.population._added
+    rams = model.agents.of_type(Ram)
+    assert rams.energy.to_list() == [9]
+    rams.energy = 1
+    assert ram.energy == 1
+    assert model.agents_df["energy"].to_list() == [5, 5, 5, 5, 1]
+    assert len(model.add_agents(0, agent_class=Ram)) == 0
+    assert model.agents.of_type(Ram).energy.to_list() == [1]
+    ram.remove()
+    assert len(model.agents.of_type(Ram)) == 0 and ram.energy == 1
 
 
 # --- calls that are running ---------------------------------------------------

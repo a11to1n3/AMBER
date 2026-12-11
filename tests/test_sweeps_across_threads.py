@@ -188,7 +188,7 @@ def begun(monkeypatch):
     return found
 
 
-@pytest.mark.parametrize("other", ["run", "read", "write", "add"])
+@pytest.mark.parametrize("other", ["run", "read", "write", "add", "remove"])
 def test_a_sweep_outlasts_what_another_thread_does_with_another_model(other):
     alone = outcome(run(make()))
     bystander = run(make(steps=1))
@@ -208,12 +208,18 @@ def test_a_sweep_outlasts_what_another_thread_does_with_another_model(other):
             assert table(bystander, "wealth") == {key: value + 1 for key, value in wealth.items()}
             assert set(table(bystander, "age").values()) == {7}
             assert {agent.age for agent in bystander.agents} == {7}
-        else:
+        elif other == "add":
             bystander.add_agents(2, agent_class=Saver)
             added = list(bystander.agents)[N:]
             assert [agent.age for agent in added] == [0, 0]
             assert [agent.wealth for agent in added] == [1.0 + agent.id for agent in added]
             assert bystander.agents_df.height == N + 2
+        else:
+            removed = bystander.agents.by_id(5)
+            removed.remove()
+            assert (removed.id, removed.age, removed.wealth) == (5, 1, wealth[5])
+            assert len(bystander.agents) == N - 1
+            assert table(bystander, "wealth") == {key: value for key, value in wealth.items() if key != 5}
         # The stopped thread's sweep still holds its columns.
         assert base._active_sweep is sweep
         assert sorted(_held_columns) == ["age", "wealth"]
@@ -565,7 +571,9 @@ def test_a_dataclass_of_agents_runs_while_another_threads_sweep_holds_its_bases_
     assert_no_sweep(Local, Made)
 
 
-@pytest.mark.parametrize("work", ["table", "view", "column write", "copy", "delete", "add"])
+@pytest.mark.parametrize(
+    "work", ["table", "view", "column write", "copy", "delete", "add", "remove"]
+)
 def test_work_that_a_step_hands_to_another_thread_and_waits_for_is_done_as_in_the_step(begun, work):
     def task(model):
         agent = model.agents[3]
@@ -581,8 +589,15 @@ def test_work_that_a_step_hands_to_another_thread_and_waits_for_is_done_as_in_th
         elif work == "delete":
             del agent.note
             return agent.wealth
-        else:
+        elif work == "add":
             return len(model.add_agents(1, agent_class=Saver))
+        else:
+            # An agent whose turn in this call has come, and one whose turn
+            # has not: each keeps the values that its row has now.
+            called, waiting = model.agents.by_id(AT[1] - 1), model.agents.by_id(N - 1)
+            called.remove()
+            waiting.remove()
+            return [(a.age, a.wealth) for a in (called, waiting)], len(model.agents)
 
     def done(helper):
         seen = []
