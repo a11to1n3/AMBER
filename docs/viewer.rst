@@ -50,7 +50,8 @@ Color and size
 --------------
 
 ``color`` takes an agent column, a function of the agent table that returns
-one value per agent, or a CSS color for every agent:
+one value per agent, or a color for every agent (a CSS color name,
+``"#rrggbb"``, ``"rgb(r, g, b)"`` or ``"hsl(h, s%, l%)"``):
 
 .. code-block:: python
 

@@ -158,8 +158,8 @@ def test_palette_and_labels_name_categories():
     assert spec["labels"] == ["zero", "1", "2"]
     assert spec["colors"][0] == "#00ff00" and spec["colors"][2] == "red"
     assert spec["colors"][1] not in ("red", "#00ff00")
-    listed = view(Walkers({"seed": 1}), steps=1, color="kind", palette=["a", "b"]).document
-    assert listed["color"]["colors"] == ["a", "b", "a"]
+    listed = view(Walkers({"seed": 1}), steps=1, color="kind", palette=["red", "tan"]).document
+    assert listed["color"]["colors"] == ["red", "tan", "red"]
 
 
 def test_booleans_and_strings_are_categorical():
@@ -189,6 +189,45 @@ def test_a_css_color_paints_every_agent():
     doc = view(Walkers({"seed": 1}), steps=1, color="tomato").document
     assert doc["color"] == {"kind": "constant", "name": None, "colors": ["tomato"]}
     assert "col" not in doc["frames"][0]
+
+
+COLORS = {"Tomato": (255, 99, 71), "#0af": (0, 170, 255), "#00AAff": (0, 170, 255),
+          "rgb(1, 2,3)": (1, 2, 3), "rgba(0%,50%,100%,1)": (0, 128, 255),
+          "hsl(120, 100%, 50%)": (0, 255, 0)}
+NOT_COLORS = ["welth", "k", "C0", "tab:blue", "transparent", "", "#ff000080", "#ff", "red ",
+              "rgb(255 0 0)", "rgb(1.5,2,3)", "RGB(1,2,3)", "hsl(1,2,3)", "oklch(0.7 0.1 200)",
+              (1, 0, 0), 3]
+
+
+@pytest.mark.parametrize("color", NOT_COLORS, ids=repr)
+def test_a_color_is_a_column_or_a_color_the_player_draws(color):
+    with pytest.raises(ValueError, match="neither an agent column nor a color") as raised:
+        view(Walkers({"seed": 1}), steps=1, color=color)
+    assert "'kind', 'w', 'flag'" in str(raised.value)  # it names the columns
+    for option in ({"palette": {0: color}}, {"palette": ["red", color]},
+                   {"cells_palette": [color]}, {"background": color}):
+        with pytest.raises(ValueError, match="which is not a color"):
+            view(Walkers({"seed": 1}), steps=1, color="kind", **option)
+
+
+def test_the_player_draws_the_colors_that_are_accepted():
+    n = len(COLORS)
+    rec = view(Walkers({"seed": 1, "n": n}), steps=1, color=lambda df: df["id"].to_numpy(),
+               palette=list(COLORS))
+    played = play(rec)
+    assert played["errors"] == []  # the player warns about a color it does not know
+    assert np.reshape(played["states"][0]["colors"], (n, 3)).tolist() == [
+        list(c) for c in COLORS.values()]
+    for color in COLORS:
+        view(Walkers({"seed": 1}), steps=1, color=color, background=color)
+
+
+def test_color_names_are_those_of_the_player():
+    from ambr.viewer import _COLOR_NAMES
+
+    text = resources.files("ambr").joinpath("_viewer/player.js").read_text(encoding="utf-8")
+    names = re.search(r"\{(aliceblue:\d+(?:,\w+:\d+)*)\}", text).group(1)
+    assert _COLOR_NAMES == {entry.split(":")[0] for entry in names.split(",")}
 
 
 def test_size_column_scales_points():
@@ -378,10 +417,11 @@ def test_cell_layer_is_indexed_x_then_y():
         def setup(self):
             self.add_agents(1, x=[0], y=[0])
 
-    doc = view(Field({"seed": 1}), steps=1, cells=cells, cells_palette=["a", "b", "c"]).document
+    doc = view(Field({"seed": 1}), steps=1, cells=cells,
+               cells_palette=["red", "tan", "blue"]).document
     assert doc["grid"] == [3, 4]
     assert doc["cells"]["width"] == 3 and doc["cells"]["height"] == 4
-    assert doc["cells"]["color"]["colors"] == ["a", "b", "c"]
+    assert doc["cells"]["color"]["colors"] == ["red", "tan", "blue"]
     assert decode(doc, doc["frames"][0]["cells"]).tolist() == (np.arange(12) % 3).tolist()
     with pytest.raises(ValueError, match="does not match the grid"):
         view(Field({"seed": 1}), steps=1, cells=cells, grid=(4, 4))

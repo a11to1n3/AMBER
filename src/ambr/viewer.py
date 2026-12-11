@@ -32,6 +32,7 @@ import base64
 import html as _html
 import json
 import math
+import re
 import warnings
 import zlib
 from dataclasses import dataclass
@@ -51,6 +52,34 @@ DEFAULT_PALETTE = [
 ]
 DEFAULT_COLOR = "#0072B2"
 
+#: The color names of CSS, which the player knows. It also reads #rgb, #rrggbb, rgb() and hsl().
+_COLOR_NAMES = frozenset("""
+    aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+    blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+    crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+    darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+    darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
+    dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
+    gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+    lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+    lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
+    lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
+    magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+    mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
+    mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+    palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+    powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+    seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+    steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
+    yellowgreen
+""".split())
+_NUMBER = r"(\d+(\.\d+)?|\.\d+)"
+_COLOR = re.compile(
+    "#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})"
+    r"|rgba?\(\s*(\d+\s*,\s*\d+\s*,\s*\d+|N%\s*,\s*N%\s*,\s*N%)\s*(,\s*N\s*)?\)"
+    r"|hsla?\(\s*[+-]?N\s*,\s*N%\s*,\s*N%\s*(,\s*N\s*)?\)".replace("N", _NUMBER), re.ASCII)
+_COLOR_HELP = "a CSS color name, '#rgb', '#rrggbb', 'rgb(r, g, b)' or 'hsl(h, s%, l%)'"
+
 #: Color-map anchors, interpolated to 256 colors.
 COLORMAPS: Dict[str, List[str]] = {
     "viridis": ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c",
@@ -67,6 +96,21 @@ COLORMAPS: Dict[str, List[str]] = {
 _CATEGORICAL_INT_LIMIT = 10
 _LAYOUT_SPRING_LIMIT = 2000
 _LARGE_RECORDING_BYTES = 100 * 1024 * 1024
+
+
+def _is_color(value: Any) -> bool:
+    """Whether the player can draw ``value``; it draws any other color as white."""
+    return isinstance(value, str) and (value.lower() in _COLOR_NAMES
+                                       or _COLOR.fullmatch(value) is not None)
+
+
+def _check_colors(name: str, colors: Any) -> None:
+    if colors is None:
+        return
+    for color in colors.values() if isinstance(colors, Mapping) else colors:
+        if not _is_color(color):
+            raise ValueError(f"{name} holds {color!r}, which is not a color. "
+                             f"A color is {_COLOR_HELP}.")
 
 
 def _player_js() -> str:
@@ -193,7 +237,8 @@ def view(
             :class:`~ambr.GridEnvironment` or :class:`~ambr.SpaceEnvironment`,
             or, with ``edges``, by a network layout.
         color: An agent column, a function of the agent table returning one
-            value per agent, or a CSS color for all agents.
+            value per agent, or a color for all agents: a CSS color name,
+            ``"#rrggbb"``, ``"rgb(r, g, b)"`` or ``"hsl(h, s%, l%)"``.
         palette: Colors for category values: a mapping ``value -> color`` or
             a list in category order. Giving a palette makes ``color``
             categorical.
@@ -244,6 +289,9 @@ def view(
         raise ValueError("every must be >= 1")
     if theme not in ("auto", "light", "dark"):
         raise ValueError("theme must be 'auto', 'light' or 'dark'")
+    _check_colors("palette", palette)
+    _check_colors("cells_palette", cells_palette)
+    _check_colors("background", None if background is None else [background])
     recorder = _Recorder(
         model, x=x, y=y, z=z, color=color, size=size, edges=edges, cells=cells, every=every,
     )
@@ -405,6 +453,9 @@ class _Recorder:
             return values[keep]
         if spec in frame.columns:
             return _column(frame, spec)[keep]
+        if not _is_color(spec):
+            raise ValueError(f"color={spec!r} is neither an agent column nor a color. The columns "
+                             f"are {frame.columns}; a color is {_COLOR_HELP}.")
         self.constant_color = spec
         return None
 
