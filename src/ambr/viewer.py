@@ -255,14 +255,16 @@ def view(
             each point between 0.35 and 1.65 times the default diameter.
         shape: ``"circle"``, ``"square"`` or ``"sphere"``. Defaults to squares
             on grids, spheres in 3D and circles otherwise.
-        edges: Network edges between agents: ``True`` for the model's
+        edges: Network edges: ``True`` for the model's
             :class:`~ambr.NetworkEnvironment`, a networkx graph whose nodes are
             agent ids (or ``node_id`` values when agents have that column),
             or a function of the model returning such a graph or
             ``(agent_id, agent_id)`` pairs. Edges are read at every frame.
-        layout: Node placement when agents have no coordinates: ``"spring"``,
-            ``"circle"``, ``"random"`` or a mapping ``agent_id -> (x, y)``.
-            Defaults to ``"spring"`` up to 2,000 agents, else ``"circle"``.
+        layout: Network layout when agents have no coordinates: ``"spring"``,
+            ``"circle"``, ``"random"`` or a mapping from node (or agent id) to
+            ``(x, y)``. Defaults to ``"spring"`` up to 2,000 nodes, else
+            ``"circle"``. Agents with a ``node_id`` are drawn at their node,
+            side by side where they share one.
         cells: A function of the model returning a 2D array indexed
             ``[x, y]``, drawn under the agents (for example a property layer).
             It covers the model's grid or space, else ``bounds``; without
@@ -388,6 +390,7 @@ class _Recorder:
         self.every = every
         self.target = 0
         self.frames: List[Dict[str, Any]] = []
+        self.nodes: Dict[Any, int] = {}  # number of each network node
         self.source: Optional[str] = None
         self.constant_color: Optional[str] = None
 
@@ -407,7 +410,10 @@ class _Recorder:
         if isinstance(self.size, str):
             record["size"] = (np.asarray(_column(frame, self.size)[keep], dtype=float)
                               if frame.height else np.zeros(0))
-        record["edges"] = self._edges(model, frame) if self.edges is not None else None
+        record["edges"], record["node"] = (None, None)
+        if self.edges is not None:
+            record["edges"], node = self._edges(model, frame)
+            record["node"] = None if node is None else node[keep]
         record["cells"] = np.array(self.cells(model), copy=True) if self.cells is not None else None
         self.frames.append(record)
 
@@ -464,7 +470,13 @@ class _Recorder:
         self.constant_color = spec
         return None
 
-    def _edges(self, model: Any, frame: Any) -> np.ndarray:
+    def _edges(self, model: Any, frame: Any) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        """Edges as pairs, and the node of every agent.
+
+        The edges of a graph are pairs of node numbers (see ``self.nodes``),
+        and an agent without a node has node -1. Edges given as pairs of agent
+        ids are returned as they are, without nodes.
+        """
         import networkx as nx
 
         spec = self.edges
@@ -477,17 +489,24 @@ class _Recorder:
             source = spec(model)
         else:
             source = spec
-        if isinstance(source, nx.Graph):
-            pairs = np.asarray(list(source.edges()), dtype=object).reshape(-1, 2)
-            if "node_id" in frame.columns and frame["node_id"].null_count() < frame.height:
-                to_agent = {node: aid for aid, node in zip(frame["id"].to_list(),
-                                                           frame["node_id"].to_list())
-                            if node is not None}
-                mapped = [(to_agent.get(a), to_agent.get(b)) for a, b in pairs]
-                pairs = np.asarray([p for p in mapped if None not in p], dtype=object).reshape(-1, 2)
-        else:
-            pairs = np.asarray(list(source), dtype=object).reshape(-1, 2)
-        return pairs.astype(np.int64) if pairs.size else np.zeros((0, 2), dtype=np.int64)
+        if not isinstance(source, nx.Graph):
+            return _id_pairs(source), None
+        number = self.nodes
+        for node in source.nodes():
+            number.setdefault(node, len(number))
+        edges = [(number[a], number[b]) for a, b in source.edges()]
+        at = frame["node_id"].to_list() if "node_id" in frame.columns else [None] * frame.height
+        return (np.asarray(edges, dtype=np.int64).reshape(-1, 2),
+                np.asarray([number.get(node, -1) for node in at], dtype=np.int64))
+
+
+def _id_pairs(pairs: Any) -> np.ndarray:
+    try:
+        return np.asarray([(int(a), int(b)) for a, b in pairs], dtype=np.int64).reshape(-1, 2)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "edges join agents by id, and these ends are not ids. For a graph with other node "
+            "names, give the agents a node_id column that holds the node of each.") from None
 
 
 # --------------------------------------------------------------------------- #
@@ -656,16 +675,47 @@ def _whole(frames: List[Dict[str, Any]]) -> bool:
                if f["pos"] is not None)
 
 
-def _layout_positions(frames: List[Dict[str, Any]], layout: Any) -> Dict[int, Tuple[float, float]]:
+def _network(frames: List[Dict[str, Any]], nodes: Mapping[Any, int], *, layout: bool) -> bool:
+    """Turn the edges of graphs into pairs of agent ids, or leave them between nodes.
+
+    Returns whether the edges join nodes, which is so when the network places
+    the agents: their nodes are laid out, and agents that have none are left
+    out of the frame.
+    """
+    graphs = [f for f in frames if f["node"] is not None]
+    placed = any((f["node"] >= 0).any() for f in graphs)
+    if layout and placed and len(graphs) == len(frames):
+        for f in frames:
+            on_node = f["node"] >= 0
+            for key in ("ids", "node", "color", "size"):
+                if f.get(key) is not None:
+                    f[key] = f[key][on_node]
+        return True
+    names = list(nodes)
+    for f in graphs:
+        if not placed:  # the nodes are the agents
+            f["edges"] = _id_pairs((names[a], names[b]) for a, b in f["edges"])
+            continue
+        agents: Dict[int, List[int]] = {}
+        for agent, node in zip(f["ids"].tolist(), f["node"].tolist()):
+            agents.setdefault(node, []).append(agent)
+        f["edges"] = _id_pairs((a, b) for u, v in f["edges"].tolist()
+                               for a in agents.get(u, ()) for b in agents.get(v, ()) if a != b)
+    return False
+
+
+def _layout_positions(nodes: Sequence[Any], edges: Sequence[Tuple[Any, Any]],
+                      layout: Any) -> Dict[Any, Tuple[float, float]]:
     import networkx as nx
 
-    graph = nx.Graph()
-    for f in frames:
-        graph.add_nodes_from(int(i) for i in f["ids"])
-        if f["edges"] is not None:
-            graph.add_edges_from((int(a), int(b)) for a, b in f["edges"])
     if isinstance(layout, Mapping):
-        return {int(k): (float(v[0]), float(v[1])) for k, v in layout.items()}
+        absent = [n for n in nodes if n not in layout]
+        if absent:
+            raise ValueError(f"layout has no position for {absent[:5]}")
+        return {n: (float(layout[n][0]), float(layout[n][1])) for n in nodes}
+    graph = nx.Graph()
+    graph.add_nodes_from(nodes)
+    graph.add_edges_from(edges)
     method = layout or ("spring" if graph.number_of_nodes() <= _LAYOUT_SPRING_LIMIT else "circle")
     if method == "spring":
         placed = nx.spring_layout(graph, seed=0)
@@ -675,7 +725,21 @@ def _layout_positions(frames: List[Dict[str, Any]], layout: Any) -> Dict[int, Tu
         placed = nx.random_layout(graph, seed=0)
     else:
         raise ValueError(f"unknown layout {method!r}; use 'spring', 'circle', 'random' or a mapping")
-    return {int(k): (float(v[0]), float(v[1])) for k, v in placed.items()}
+    return {k: (float(v[0]), float(v[1])) for k, v in placed.items()}
+
+
+def _on_nodes(node: np.ndarray, place: np.ndarray) -> np.ndarray:
+    """Positions of agents on the nodes ``node``, side by side where they share one."""
+    n, count = len(node), np.bincount(node, minlength=len(place))
+    order = np.argsort(node, kind="stable")
+    rank = np.empty(n)
+    rank[order] = np.arange(n) - np.repeat(np.cumsum(count) - count, count)
+    # A disk around the node, well inside the mean distance between nodes.
+    span = float(np.ptp(place, axis=0).max()) or 1.0
+    radius = np.where(count[node] > 1, 0.3 * span / math.sqrt(len(place)), 0.0)
+    radius *= np.sqrt((rank + 0.5) / count[node])
+    angle = rank * math.pi * (3.0 - math.sqrt(5.0))
+    return place[node] + np.column_stack([radius * np.cos(angle), radius * np.sin(angle)])
 
 
 def _chart(results: Any, chart: Union[None, bool, Sequence[str]]) -> Optional[Dict[str, Any]]:
@@ -721,10 +785,27 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             warnings.warn("no agent had a position in any frame, so the player shows none",
                           stacklevel=3)
 
+    if source != "layout":
+        for f in frames:  # agents that only a network placed, before they had coordinates
+            if f["pos"] is None:
+                f.update({key: f[key][:0] for key in ("ids", "node", "color", "size")
+                          if f.get(key) is not None})
+    on_nodes = _network(frames, rec.nodes, layout=source == "layout")
+    place = np.zeros((0, 2))
     if source == "layout":
-        placed = _layout_positions(frames, layout)
-        for f in frames:
-            f["pos"] = np.asarray([placed[int(i)] for i in f["ids"]], dtype=float).reshape(-1, 2)
+        pairs = np.concatenate([f["edges"] for f in frames] or [np.zeros((0, 2), dtype=np.int64)])
+        joined = [(int(a), int(b)) for a, b in np.unique(pairs, axis=0)]
+        if on_nodes:
+            names = list(rec.nodes)
+            spots = _layout_positions(names, [(names[a], names[b]) for a, b in joined], layout)
+            place = np.asarray([spots[name] for name in names], dtype=float).reshape(-1, 2)
+            for f in frames:
+                f["pos"] = _on_nodes(f["node"], place)
+        else:
+            ids = list(dict.fromkeys(int(i) for f in frames for i in f["ids"]))
+            spots = _layout_positions(ids, joined, layout)
+            for f in frames:
+                f["pos"] = np.asarray([spots[int(i)] for i in f["ids"]], dtype=float).reshape(-1, 2)
 
     dims = 3 if (rec.z or source == "space3") else 2
 
@@ -776,7 +857,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
     elif source.startswith("space") and "space" in rec.envs:
         world = [(float(a), float(b)) for a, b in rec.envs["space"].bounds][:dims]
     else:
-        stacked = [f["pos"] for f in frames if f["pos"] is not None and len(f["pos"])]
+        stacked = [p for p in [place, *(f["pos"] for f in frames)] if p is not None and len(p)]
         if stacked:
             allpos = np.concatenate(stacked)
             lo, hi = allpos.min(axis=0), allpos.max(axis=0)
@@ -808,7 +889,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
         encode_color = None
 
     # Sizes, in world units.
-    n_max = max((len(f["ids"]) for f in frames), default=1) or 1
+    n_max = max(len(place), *(len(f["ids"]) for f in frames), 1)
     if isinstance(size, (int, float)) and not isinstance(size, bool):
         base = float(size)
     elif offset:
@@ -841,16 +922,21 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
 
     ids_fit = all(len(f["ids"]) == 0 or (f["ids"].min() >= -2**31 and f["ids"].max() < 2**31)
                   for f in frames)
+    def encode_positions(pos: np.ndarray) -> np.ndarray:
+        q = np.empty((len(pos), dims), dtype=np.uint16)
+        for d, (a, b) in enumerate(world):
+            span = (b - a) or 1.0
+            q[:, d] = np.clip(np.round((pos[:, d] - a) / span * 65535.0), 0, 65535)
+        return q.ravel()
+
+    nodes_spec = {"n": len(place), "pos": blobs.add(encode_positions(place), "u16")} if on_nodes \
+        else None
     out_frames = []
     for number, f in enumerate(frames):
         n = len(f["ids"])
         entry: Dict[str, Any] = {"t": f["t"], "n": n}
         pos = f["pos"] if f["pos"] is not None else np.zeros((n, dims))
-        q = np.empty((n, dims), dtype=np.uint16)
-        for d, (a, b) in enumerate(world):
-            span = (b - a) or 1.0
-            q[:, d] = np.clip(np.round((pos[:, d] - a) / span * 65535.0), 0, 65535)
-        entry["pos"] = pos_field.add(q.ravel())
+        entry["pos"] = pos_field.add(encode_positions(pos))
         if encode_color is not None:
             entry["col"] = col_field.add(encode_color(colors[number]))
         if size_spec["name"] is not None:
@@ -858,7 +944,9 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             entry["size"] = size_field.add(np.where(np.isfinite(s), s, 0).astype(np.uint8))
         if ids_fit:
             entry["ids"] = ids_field.add(f["ids"].astype(np.int32))
-        if f["edges"] is not None:
+        if on_nodes:
+            entry["edges"] = edge_field.add(f["edges"].astype(np.uint32).ravel())
+        elif f["edges"] is not None:
             order = np.argsort(f["ids"], kind="stable")
             sorted_ids = f["ids"][order]
             e = f["edges"]
@@ -891,6 +979,7 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
         "color": color_spec,
         "cells": cells_spec,
         "edges": rec.edges is not None,
+        "nodes": nodes_spec,
         "chart": _chart(results, chart),
         "height": int(height),
         "fps": int(fps),

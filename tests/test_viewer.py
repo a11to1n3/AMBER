@@ -482,6 +482,80 @@ def test_network_edges_follow_the_graph_and_node_ids():
     assert np.unique(np.round(pos, 3), axis=0).shape[0] == 4  # a circle, no overlaps
 
 
+class Travellers(am.Model):
+    """Three agents on a path of four nodes: agent 0 walks along it, agent 2 stays at node 3,
+    where agent 1 is too. A fourth agent has no node."""
+
+    def setup(self):
+        self.add_agents(4, value=np.arange(4.0))
+        if "at" in self.p:
+            self.agents.set(x=[0.0, 1.0, 2.0, 3.0], y=[0.0, 0.0, 1.0, 2.0])
+        self.net = am.NetworkEnvironment(self, graph=nx.path_graph(4))
+        for agent_id, node in [(0, 0), (1, 3), (2, 3)]:
+            self.net.move_agent(agent_id, Position((node,), "network"))
+
+    def step(self):
+        self.net.move_agent(0, Position((int(self.t) + 1,), "network"))
+
+
+def test_agents_move_along_the_network():
+    line = {node: (float(node), 0.0) for node in range(4)}
+    rec = view(Travellers({"seed": 1}), steps=3, edges=True, layout=line, color="value")
+    doc = rec.document
+    for f in doc["frames"]:
+        assert decode(doc, f["ids"]).tolist() == [0, 1, 2]  # agent 3 has no node
+        assert decode(doc, f["edges"]).reshape(-1, 2).tolist() == [[0, 1], [1, 2], [2, 3]]
+        pos = positions(doc, f)
+        np.testing.assert_allclose(pos[0, 0], f["t"], atol=0.5)
+        # Agents that share a node are next to each other, close to the node.
+        shared = pos if f["t"] == 3 else pos[1:]
+        assert (np.hypot(shared[:, 0] - 3, shared[:, 1]) < 0.5).all()
+        assert len(np.unique(shared.round(3), axis=0)) == len(shared)
+        if f["t"] < 3:
+            np.testing.assert_allclose(pos[0], [f["t"], 0.0], atol=1e-3)
+    # The player draws the whole network, also to the nodes that agents have left.
+    for state in play(rec, ["show", 1], ["show", 3])["states"]:
+        ends = np.reshape(state["edges"], (3, 2, 3))
+        np.testing.assert_allclose(ends[..., 0], [[0, 1], [1, 2], [2, 3]], atol=1e-3)
+
+
+def test_agents_that_share_a_node_share_its_links():
+    rec = view(Travellers({"seed": 1, "at": "x, y"}), steps=2, edges=True)
+    doc = rec.document
+    assert doc["nodes"] is None and all(f["n"] == 4 for f in doc["frames"])
+    drawn = [decode(doc, f["edges"]).reshape(-1, 2).tolist() for f in doc["frames"]]
+    assert drawn == [[], [], [[0, 1], [0, 2]]]  # agent 0 is at node 2 after two steps
+
+
+def test_nodes_may_have_any_name():
+    class Towns(am.Model):
+        def setup(self):
+            self.graph = nx.Graph([("Ulm", "Bonn"), ("Bonn", (0, 1))])
+            self.add_agents(2, node_id=["Ulm", "Bonn"])
+
+        def step(self):
+            self.graph.add_edge("Ulm", "Kiel")
+
+    rec = view(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph)
+    doc = rec.document
+    assert doc["nodes"]["n"] == 4
+    assert [len(decode(doc, f["edges"])) // 2 for f in doc["frames"]] == [2, 3]
+    with pytest.raises(ValueError, match="layout has no position for .*Kiel"):
+        view(Towns({"seed": 1}), steps=1, edges=lambda m: m.graph,
+             layout={"Ulm": (0, 0), "Bonn": (1, 0), (0, 1): (2, 0)})
+
+    class Unnamed(am.Model):
+        def setup(self):
+            self.add_agents(4)
+
+        def step(self):
+            pass
+
+    for graph in (nx.grid_2d_graph(2, 2), nx.Graph([("a", "b")])):
+        with pytest.raises(ValueError, match="node_id column"):
+            view(Unnamed({"seed": 1}), steps=1, edges=graph)
+
+
 def test_edges_from_a_function_of_the_model():
     def ring(model):
         ids = model.agents_df["id"].to_list()

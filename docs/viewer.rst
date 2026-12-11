@@ -76,14 +76,19 @@ point between 0.35 and 1.65 times the default diameter. ``shape`` is
 Networks and cell layers
 ------------------------
 
-``edges`` draws links between agents: ``True`` for the model's
+``edges`` draws a network: ``True`` for the model's
 :class:`~ambr.NetworkEnvironment`, a networkx graph, or a function of the
 model that returns a graph or ``(agent_id, agent_id)`` pairs. Edges are read
 at every recorded frame, so links that form or break during the run are
-shown. Graph nodes are matched to agents through the ``node_id`` column when
-agents have one, else they are agent ids. Agents without coordinates are
-placed by ``layout``: ``"spring"`` (default up to 2,000 agents), ``"circle"``,
-``"random"`` or a mapping ``agent_id -> (x, y)``.
+shown. The nodes of a graph are agent ids, unless agents have a ``node_id``
+column, as a ``NetworkEnvironment`` gives them, that holds the node of each.
+
+A network also places agents that have no coordinates, by ``layout``:
+``"spring"`` (default up to 2,000 nodes), ``"circle"``, ``"random"`` or a
+mapping from node, or agent id, to ``(x, y)``. Agents with a ``node_id`` are
+drawn at their node, so they can move along the network, and agents on the
+same node are drawn side by side. The player draws the links of every node,
+with or without an agent.
 
 .. code-block:: python
 

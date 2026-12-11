@@ -360,8 +360,12 @@ class Player {
       this.scene.add(plane);
     }
 
-    // Network edges.
+    // Network edges, between agents or between nodes with positions of their own.
     if (data.edges) {
+      if (data.nodes) {
+        this.nodePositions = new Float32Array(data.nodes.n * 3);
+        this.unpack(this.blob(data.nodes.pos), data.nodes.n, this.nodePositions);
+      }
       this.edgeGeometry = new THREE.BufferGeometry();
       this.edgeLines = new THREE.LineSegments(this.edgeGeometry, new THREE.LineBasicMaterial({
         color: lineColor, transparent: true, opacity: 0.45 }));
@@ -471,6 +475,17 @@ class Player {
     return ref === null || ref === undefined ? null : this.blobs[ref];
   }
 
+  // Positions: uint16 quantised over the bounds, interleaved by dimension.
+  unpack(q, n, out) {
+    const { data, dims } = this;
+    for (let d = 0; d < 3; d++) {
+      const [lo, hi] = d < dims ? data.bounds[d] : [0, 0];
+      const scale = (hi - lo) / 65535;
+      const offset = d < dims ? data.offset : 0;
+      for (let i = 0; i < n; i++) out[i * 3 + d] = d < dims ? lo + q[i * dims + d] * scale + offset : 0;
+    }
+  }
+
   show(index) {
     const { data } = this;
     const count = data.frames.length;
@@ -480,17 +495,7 @@ class Player {
     const n = f.n;
     this.n = n;
 
-    // Positions: uint16 quantised over the bounds, interleaved by dimension.
-    const q = this.blob(f.pos);
-    const dims = this.dims;
-    for (let d = 0; d < 3; d++) {
-      const [lo, hi] = d < dims ? data.bounds[d] : [0, 0];
-      const scale = (hi - lo) / 65535;
-      const offset = d < dims ? data.offset : 0;
-      for (let i = 0; i < n; i++) {
-        this.positions[i * 3 + d] = d < dims ? lo + q[i * dims + d] * scale + offset : 0;
-      }
-    }
+    this.unpack(this.blob(f.pos), n, this.positions);
     this.positionAttr.needsUpdate = true;
 
     // Colors: one byte per agent, an index into the palette or the color map. The index
@@ -528,15 +533,17 @@ class Player {
       const e = this.blob(f.edges);
       const m = e ? e.length / 2 : 0;
       const arr = new Float32Array(m * 6);
+      const ends = this.nodePositions || this.positions;
+      const below = this.dims === 2 ? 0.01 : 0;
       for (let k = 0; k < m; k++) {
         const a = e[2 * k] * 3;
         const b = e[2 * k + 1] * 3;
-        arr[k * 6] = this.positions[a];
-        arr[k * 6 + 1] = this.positions[a + 1];
-        arr[k * 6 + 2] = this.positions[a + 2] - (dims === 2 ? 0.01 : 0);
-        arr[k * 6 + 3] = this.positions[b];
-        arr[k * 6 + 4] = this.positions[b + 1];
-        arr[k * 6 + 5] = this.positions[b + 2] - (dims === 2 ? 0.01 : 0);
+        arr[k * 6] = ends[a];
+        arr[k * 6 + 1] = ends[a + 1];
+        arr[k * 6 + 2] = ends[a + 2] - below;
+        arr[k * 6 + 3] = ends[b];
+        arr[k * 6 + 4] = ends[b + 1];
+        arr[k * 6 + 5] = ends[b + 2] - below;
       }
       this.edgeGeometry.setAttribute('position', new THREE.BufferAttribute(arr, 3));
       this.edgeGeometry.computeBoundingSphere();
