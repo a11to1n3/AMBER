@@ -222,7 +222,12 @@ def _read(agent: Any, attrs: Dict[str, Any], name: str, column: Optional["_Colum
             return AgentMemory(agent, declared[name])
     root = model_attrs.get("agents")
     tracked = getattr(root, "__dict__", _NO_ATTRS).get("_agents_by_id", _NO_ATTRS)
-    if tracked.get(agent_id) is agent:
+    holder = tracked.get(agent_id)
+    if holder is not agent and name in model_attrs.get("_written_columns", ()):
+        # An agent made for a list other than ``model.agents`` reads the
+        # columns that were written as a whole from the table.
+        holder = model_attrs["_listed_agents"].get(agent_id)
+    if holder is agent:
         pending = model_attrs["_pending_writes"].get(name)
         if pending is not None and agent_id in pending:
             value = pending[agent_id]

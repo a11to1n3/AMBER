@@ -19,6 +19,10 @@
 - An attribute that only some agents set in `setup()` is null for the other
   agents created by the same call. `add_agents(n, agent_class=...)` raised
   `ValueError: Attribute ... length mismatch` for such a class.
+- A column written through a list that is not `model.agents`, such as
+  `self.people.wealth = values` on `self.people = AgentList(self, n, Person)`,
+  reaches the agents of the list. Before, `agent.wealth` kept the value the
+  agent had set, and its next write replaced the column value.
 - Agents can have an attribute named `count` or `step` with
   `add_agents`, and `add_agents(n, count=...)` makes a column of that name.
   Before, both raised `TypeError`.

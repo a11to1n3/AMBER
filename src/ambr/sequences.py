@@ -1051,6 +1051,8 @@ class _BaseView:
 
         # Reductions may commit repeatedly within a step.
         model._set_frame(df.with_columns(new_columns))
+        if model._listed_agents:
+            model._written_columns.update(values)
         for column in new_columns:
             if column.name in resident:
                 current = execution.device_columns[column.name]
@@ -1190,9 +1192,10 @@ class AgentList(_BaseView):
     it calls ``setup()`` on each and gives each a row in the agent table and
     the next free id, as ``model.add_agents(n, agent_class=AgentClass)``
     does, so the whole columns of the new list can be read and written at
-    once. ``AgentClass`` can be a function of the model and an id that makes
-    an agent. ``AgentList(model, agents)`` lists agents that exist already
-    and adds no rows.
+    once, and an agent reads the values written that way, also when the list
+    is not ``model.agents``. ``AgentClass`` can be a function of the model and
+    an id that makes an agent. ``AgentList(model, agents)`` lists agents that
+    exist already and adds no rows.
     """
 
     def __init__(
