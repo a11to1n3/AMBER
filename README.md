@@ -41,9 +41,9 @@ wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba),
 `ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames), and
 `ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
-To watch a run, `am.view(model, steps=50, color="wealth")` plays it in
-Jupyter, and `.save("run.html")` writes the player to one file (three.js, no
-extra packages; see the
+To watch agents that have positions, `am.view(model, steps=50)` runs the
+model and plays the run in Jupyter, and `.save("run.html")` writes the player
+to one file (three.js, no extra packages; see the
 [viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html)).
 
 ## Example

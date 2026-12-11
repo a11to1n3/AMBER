@@ -5,13 +5,16 @@
 - `am.view(model, steps=...)` runs a model and records its agents after
   setup and after every step for a browser player drawn with three.js. In
   Jupyter the returned `Recording` shows as the player (play, pause, single
-  steps, frame slider, zoom and pan, 3D rotation); `Recording.save()` writes
-  it to one HTML file that opens offline. Agents are placed by `x`/`y`
-  (and `z`) columns, a `GridEnvironment`, a `SpaceEnvironment` or a network
-  layout, and colored and sized by agent columns. `edges=` draws network
-  links read at every frame, `cells=` draws a 2D layer under the agents, and
-  a chart follows the model reporters. It needs no extra Python packages.
-  See `docs/viewer.rst`.
+  steps, frame slider, zoom and pan, 3D rotation, and the agent under the
+  pointer); `Recording.save()` writes it to one HTML file that opens offline
+  in a browser with WebGL 2. Agents are placed by `x`/`y` (and `z`) columns,
+  a 2D `GridEnvironment`, a `SpaceEnvironment` or a network layout, and are
+  colored and sized by agent columns; they may appear, move and disappear at
+  any step. Missing color values are drawn in gray. `edges=` draws a network
+  as it is at every frame, with agents at their nodes, `cells=` draws a 2D
+  layer under the agents, over the model's grid or space, and a chart follows
+  the model reporters. `view` takes a model that has not run yet and needs no
+  extra Python packages. See `docs/viewer.rst`.
 - The README and the docs home page show three example models running: a
   forest fire, Schelling segregation and flocking. The examples page of the
   docs is a gallery with a picture of each model (wealth, forest fire,
