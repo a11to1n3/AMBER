@@ -278,8 +278,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
     rows of the agent table, and a generation is computed from the ``alive``
     column with array operations.
   * ``examples/wolf_sheep.py``: wolf-sheep predation with grass. Sheep and
-    wolves are two agent classes of one model, and animals are born
-    (``add_agents``) and die (``agents.remove()``) during the run.
+    wolves are two agent classes of one model (``agents.of_type()`` selects
+    one), and animals are born (``add_agents``) and die (``agent.remove()``)
+    during the run.
   * ``examples/sugarscape.py``: Sugarscape with constant growback. The agents
     act one after another in a random order (``activate_agents``), each moves
     to the free cell with the most sugar in its sight, and an agent whose
@@ -297,9 +298,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
     only along links. Further tests run the code that the pages print and
     compare every number that the pages state with a new run.
 
-* ``docs/environments_schelling.rst`` explains the two Schelling examples and
-  states that the occupancy helpers of ``GridEnvironment`` read the whole
-  ``grid_position`` column on each call.
+* ``docs/environments_schelling.rst`` explains the two Schelling examples.
 * ``docs/from_mesa.rst`` ("Coming from Mesa") is a page for readers who know
   Mesa 3. It shows the wealth exchange of Mesa's tutorial in Mesa and in
   AMBER, where the agent's ``step()`` is the same text and both programs
