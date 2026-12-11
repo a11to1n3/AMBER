@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.8.0** is the current release. This page lists what each release
+Status: **0.9.0** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -35,7 +35,10 @@ Version     Intent
 0.7.1       Correctness fixes and batching diagnostics (**done**)
 0.8.0       Agent memory and networks that stay in columns (**done**;
             conda-forge package pending)
-0.9.0       Broader exact batching; API freeze candidate
+0.9.0       Agents that leave, a faster Python loop, branched batching and a
+            browser player (**done**)
+0.10.0      Batched helper calls; reference models; Mesa 3 adapter; API
+            freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
 ==========  ================================================================
 
@@ -83,21 +86,42 @@ Version     Intent
   ``packaging/conda-forge/recipe.yaml``; the conda-forge package is still to
   be submitted.
 
-0.9.0 — broader exact batching and API freeze candidate
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+0.9.0 — agents that leave, a faster Python loop and a browser player (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* Batch own-field rules with ``if``/``elif``/``else`` branches and calls to
-  pure helper methods, lowered to masked column operations on CPU and GPU.
-  Batched results stay identical to the Python loop. Operations whose results
-  differ between CPU, GPU and Python in the last digits, such as ``math.exp``,
-  batch only when the user opts in.
-* A collection of reference models (Schelling, Sugarscape, Epstein civil
-  violence, spatial SEIR and a limit order book among them) that also serves
-  as the batching coverage suite. Each model states what
-  ``contract="check"`` reported for it; most will not earn the
+* ``agent.remove()`` takes an agent's row out of the agent table,
+  ``agents.of_type(AgentClass)`` selects the agents of one class, and
+  ``add_agents`` returns the agents it made.
+* Own-field rules with ``if``/``elif``/``else`` branches, local variables,
+  comparisons and arithmetic batch as column operations on CPU and GPU and
+  give the agent table of the Python loop.
+* The Python loop keeps the columns a sweep reads and writes,
+  ``GridEnvironment`` keeps an index of its cells, and ``add_agent`` appends
+  its rows together. Models that run in parallel threads give the results
+  they give alone. The changelog gives the timings.
+* ``Experiment(..., iterations=k)`` runs ``k`` different replicates of a
+  seeded combination, and a default ``seed`` that a model class declares
+  seeds its runs.
+* A method call on a whole agent list, such as ``agents.step()``, calls the
+  agents the list holds when it starts.
+* ``ambr.animate`` records a run and plays it in a browser.
+* Reference models with pages and tests: Game of Life, wolf-sheep,
+  Sugarscape and a virus on a network, next to the Schelling examples, and
+  :doc:`from_mesa`, a guide for Mesa users.
+
+0.10.0 — batched helper calls, reference models, Mesa 3 adapter, API freeze candidate
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* Batch own-field rules that call pure helper methods, lowered to masked
+  column operations on CPU and GPU. Batched results stay identical to the
+  Python loop. Operations whose results differ between CPU, GPU and Python
+  in the last digits, such as ``math.exp``, batch only when the user opts in.
+* Extend the reference models (Epstein civil violence, spatial SEIR and a
+  limit order book among them) into the batching coverage suite. Each model
+  states what ``contract="check"`` reported for it; most will not earn the
   order-independence certificate, whose rule class is narrow.
 * A thin adapter for Mesa 3 ``Agent``, ``Model`` and ``AgentSet.do`` /
-  ``shuffle_do``, with a migration guide.
+  ``shuffle_do``, next to :doc:`from_mesa`.
 * API freeze: the deprecation inventory and migration guide below.
 
 After 1.0 (research, not scheduled)
@@ -110,8 +134,8 @@ After 1.0 (research, not scheduled)
   a different activation scheme from sequential activation and would be a
   separately named mode.
 * GPU back ends other than NVIDIA CUDA, through the Python array API.
-* Interactive browser visualisation of large populations, in a separate
-  package.
+* Live browser dashboards that change a model while it runs, in a separate
+  package. ``ambr.animate`` plays runs it has recorded.
 
 Remove in 1.0 (inventory)
 -------------------------
@@ -120,7 +144,7 @@ See :doc:`deprecations` and :mod:`ambr.deprecation_inventory`
 (``DEPRECATIONS_TO_REMOVE_IN_1_0``). Tests enforce that every
 ``warn_deprecated(...)`` call site is listed.
 
-Soft legacy **kept** unless a later 0.9 decision says otherwise:
+Soft legacy **kept** unless a later decision says otherwise:
 
 * ``self.rng`` / ``self.random`` (canonical)
 * ``self.nprandom`` (compat shim — prefer ``rng``)
