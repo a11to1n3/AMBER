@@ -74,8 +74,8 @@ class _GridWrites(_ColumnWrites):
     dict itself shows both, the other code's entry first, to the agents
     that read their position. The flush writes the moves as the Object
     column and then applies the other entries one by one, like any pending
-    writes (``parts``). The next helper call flushes them and builds the
-    index again.
+    writes (``parts``). The next helper call flushes them and takes the
+    positions they leave into the index.
 
     Code that reads the table from the ``Population`` itself, or changes
     positions, ids or rows there, finds each placement in the table, as
@@ -317,6 +317,13 @@ def _cell_number(position: Tuple, sizes: Tuple[int, ...]) -> int:
     return number
 
 
+def _holds_positions(dtype: Any) -> bool:
+    """Whether a column of this type can hold tuples or lists; False for None, a missing column."""
+    return dtype is not None and (
+        dtype in (pl.Object, pl.Null) or dtype.base_type() in (pl.List, pl.Array)
+    )
+
+
 class _Unindexed(Exception):
     """The table's ids or positions are not ones the index holds."""
 
@@ -444,9 +451,8 @@ class _Occupancy:
         if _GRID_POSITION not in frame.columns:
             return
         column = frame.get_column(_GRID_POSITION)
-        dtype = column.dtype
-        self.object_column = dtype == pl.Object
-        if not self.object_column and dtype != pl.Null and dtype.base_type() not in (pl.List, pl.Array):
+        self.object_column = column.dtype == pl.Object
+        if not _holds_positions(column.dtype):
             raise _Unindexed
         self.cells = cells = column.to_list()
         agents_at = self.agents_at
@@ -477,6 +483,45 @@ class _Occupancy:
         if _GRID_POSITION not in frame.columns:
             return self.cells is None
         return self.cells is not None and frame.get_column(_GRID_POSITION).to_list() == self.cells
+
+    def reread(self, population: Population, hand_outs: int) -> bool:
+        """Take over the cells of the table; False when the index must be built again.
+
+        That is when the table's rows are not those the index knows, or
+        when many agents, an eighth of a large table, have another position:
+        each of these costs more here than a row costs in a build.
+        """
+        frame = population._data
+        kinds = self._kinds(frame)
+        if (
+            not self.regular or self.cells is None or frame.height != self.height
+            or kinds[0] != self.kinds[0] or not _holds_positions(kinds[1])
+        ):
+            return False
+        ids = frame.get_column("id").to_list()
+        if ids != list(self.rows):
+            return False
+        cells = frame.get_column(_GRID_POSITION).to_list()
+        positions = [tuple(cell) if type(cell) is list else cell for cell in cells]
+        known = map(self.cell_of.get, ids)
+        try:
+            changed = list(compress(zip(ids, positions), map(operator.ne, known, positions)))
+            if len(changed) * 8 > len(ids) + 64:
+                return False
+            for agent_id, position in changed:
+                if position is not None and type(position) is not tuple:
+                    return False
+                self.move(agent_id, position)
+        except (TypeError, ValueError):  # values that cannot be hashed or compared
+            return False
+        self.cells = cells
+        self.kinds = kinds
+        self.object_column = kinds[1] == pl.Object
+        self.position_count = population._change_count(_GRID_POSITION)
+        self.id_count = population._change_count("id")
+        self.hand_outs = hand_outs
+        self.queue = None
+        return True
 
     def first_at(self, position: Any) -> Optional[int]:
         """The agent at ``position``: the first in table order when several share it."""
@@ -994,7 +1039,7 @@ class GridEnvironment(Environment):
         if bool(queued) if own is None else own.others is not None:
             # Other code queued position writes (``agent.grid_position =
             # ...``). The table takes them now, as with a call that reads
-            # the table, and the index is built from it.
+            # the table, and the index takes them from it.
             return self._index(model, state, population, dimensions)
         sweep = base._active_sweep
         if sweep is not None or len(pending) > (own is not None):
@@ -1022,10 +1067,17 @@ class GridEnvironment(Environment):
 
     def _index(self, model: Any, state: Dict[str, Any], population: Population,
                dimensions: Tuple) -> Optional[_Occupancy]:
-        """Flush the pending writes and build the index from the agent table."""
+        """Flush the pending writes and bring the index in step with the agent table, or build it."""
         model._flush_pending_writes()
-        occupancy = _Occupancy(population, dimensions, state.get("_ambr_hand_outs", 0))
-        _INDEXES[self] = occupancy
+        hand_outs = state.get("_ambr_hand_outs", 0)
+        occupancy = _INDEXES.get(self)
+        if (
+            occupancy is None
+            or occupancy.population() is not population
+            or occupancy.dimensions != dimensions
+            or not occupancy.reread(population, hand_outs)
+        ):
+            occupancy = _INDEXES[self] = _Occupancy(population, dimensions, hand_outs)
         if not occupancy.regular:
             return None
         self._keep_table(state, population)

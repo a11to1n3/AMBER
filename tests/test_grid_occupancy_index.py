@@ -557,6 +557,63 @@ def test_a_whole_column_write_is_seen():
     twin.check(table=True)
 
 
+def test_positions_written_by_other_code_do_not_build_the_index_again(monkeypatch):
+    twin = placed_twin()
+    builds = count_calls(monkeypatch, environments._Occupancy, "__init__")
+    for agent_id in range(6):
+        twin.same(lambda side: setattr(side.model.agents.by_id(agent_id), "grid_position",
+                                       side.grid().get_random_empty_cell()))
+        twin.check(table=agent_id % 2 == 0)
+    twin.same(lambda side: setattr(side.model.agents.by_id(1), "grid_position", None))
+    twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 2))
+    twin.same(lambda side: side.model.agents.at[[2, 3]].set(grid_position=[(0, 0), (0, 0)]))
+    twin.check(table=True)
+    assert twin.indexed() and not builds
+
+
+CHANGED_CELLS = {
+    "a cell that another agent leaves": {1: (2, 2), 2: (1, 1)},
+    "a cell that two agents share": {5: (0, 0), 1: (0, 0)},
+    "no cell": {0: None, 5: None},
+    "a cell as floats": {1: (3.0, 5.0)},
+    "a cell outside the grid": {2: (9, 9), 3: (0.5, 0)},
+    "a list": {1: [0, 5]},
+    "a string": {1: "ab"},
+    "a position that cannot be hashed": {0: (0, 5), 1: ([1], 2)},
+    "a cell for every agent": {n: (n, 5 - n) for n in range(6)},
+}
+
+
+@pytest.mark.parametrize("name", sorted(CHANGED_CELLS))
+@pytest.mark.parametrize("agent_class", [Walker, None])
+def test_positions_of_any_kind_written_by_other_code_are_seen(name, agent_class):
+    twin = placed_twin(agent_class=agent_class)
+    twin.same(lambda side: side.grid().get_random_empty_cell())
+    cells = [CHANGED_CELLS[name].get(n, (n, n)) for n in range(6)]
+    def assign(side):
+        side.model.agents_df = side.model.agents_df.with_columns(object_column(cells))
+    twin.same(assign)
+    for _ in range(2):
+        twin.same(lambda side: [side.grid().get_agent_at_pos(c) for c in side.grid().positions])
+        twin.same(lambda side: side.grid().empty_positions())
+        twin.same(lambda side: side.grid().get_random_empty_cell())
+        twin.same(lambda side: side.grid().get_empty_cells_in_radius((1, 1), 1))
+        twin.same(lambda side: side.grid().add_agent_from_id(4, (1, 3)))
+        twin.same(lambda side: side.grid().remove_agent_from_pos((0, 0)))
+        twin.same(table_of)
+
+
+def test_a_large_table_whose_positions_change_is_seen():
+    twin = Twin(size=(30, 30), agents=400)
+    cells = random.Random(1).sample(twin.fast.grid().positions, 400)
+    for count in (400, 30, 300):
+        cells[:count] = random.Random(count).sample(twin.fast.grid().positions, count)
+        twin.same(lambda side: side.model.agents.set(grid_position=cells))
+        twin.check(table=True)
+        twin.same(lambda side: side.grid().get_random_empty_cell())
+        twin.same(lambda side: side.grid().move_agent(7, Position((29, 29), "grid")))
+
+
 def test_added_agents_are_read_without_building_the_index_again(monkeypatch):
     twin = placed_twin()
     builds = count_calls(monkeypatch, environments._Occupancy, "__init__")
@@ -771,7 +828,7 @@ def test_the_table_read_from_the_population_has_the_queued_placements(monkeypatc
     assert model.population.data["grid_position"].to_list()[2:4] == [(0, 4), (3, 3)]
     assert model._pending_writes["grid_position"] == {3: (0, 5)}  # the agent's write stays queued
     assert grid.get_agent_at_pos((0, 5)) == 3 and grid.get_agent_at_pos((0, 4)) == 2
-    assert len(builds) == 1  # for the agent's write; the reads of the table kept the index
+    assert not builds  # the reads of the table, and the agent's write, kept the index
 
 
 @pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
@@ -1382,6 +1439,7 @@ def segregation_model(agents):
 WHOLE_COLUMN_WORK = [
     (environments._Occupancy, "__init__"),          # the index is built
     (environments._Occupancy, "matches"),           # the table is compared with it
+    (environments._Occupancy, "reread"),            # it takes over the table's positions
     (environments, "_with_object_values"),          # a placement is written at once
     (GridEnvironment, "_ensure_grid_position_column"),
     (GridEnvironment, "_keep_table"),
@@ -1434,7 +1492,7 @@ def test_whole_column_work_of_the_helpers_does_not_grow_with_the_agents(monkeypa
     # column. update() reads the table after each step: that writes the
     # queued placements (3 times), and the first helper call of the next
     # step compares the table and puts a copy in its place (2 times).
-    assert work[50] == [2, 2, 1, 1, 4, 3]
+    assert work[50] == [2, 2, 1, 1, 1, 4, 3]
 
 
 def test_the_segregation_example_builds_and_compares_the_index_no_more_often_with_more_agents(monkeypatch):
