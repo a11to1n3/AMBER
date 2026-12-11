@@ -85,6 +85,32 @@
   - The notebooks for the forest fire, flocking and button network models
     install AMBER in their first code cell, and the gallery links to them on
     Colab.
+- Four classic models are added to the example gallery. Each has a script
+  in `examples/`, a picture drawn by `docs/make_gallery.py`, and a docs page
+  that describes the model, shows its code and says what a changed parameter
+  does.
+  - `examples/game_of_life.py`: Conway's Game of Life. The cells are the
+    rows of the agent table, and a generation is computed from the `alive`
+    column with array operations.
+  - `examples/wolf_sheep.py`: wolf-sheep predation with grass. Sheep and
+    wolves are two agent classes of one model, and animals are born
+    (`add_agents`) and die (`agents.remove()`) during the run.
+  - `examples/sugarscape.py`: Sugarscape with constant growback. The agents
+    act one after another in a random order (`activate_agents`), each moves
+    to the free cell with the most sugar in its sight, and an agent whose
+    sugar runs out is removed.
+  - `examples/virus_on_network.py`: a virus that spreads over the links of
+    an `am.NetworkEnvironment`. Nodes are susceptible, infected or
+    resistant, and a step is computed with array operations over the links.
+  - Tests check each model against its rule. The Game of Life equals a
+    cell-by-cell implementation for 50 steps, a blinker has period 2 and a
+    glider moves one cell in four steps. In the wolf-sheep model every
+    living animal acts once per step, no dead one acts, and the recorded
+    counts equal the numbers of living animals. In Sugarscape the sugar
+    harvested equals the sugar that left the grid. On the network the three
+    counts sum to the number of nodes at every step, and the virus passes
+    only along links. Further tests run the code that the pages print and
+    compare every number that the pages state with a new run.
 - `docs/environments_schelling.rst` explains the two Schelling examples and
   states that the occupancy helpers of `GridEnvironment` read the whole
   `grid_position` column on each call.
