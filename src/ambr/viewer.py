@@ -182,7 +182,8 @@ def view(
     The model runs through :meth:`~ambr.Model.run` with ``steps`` and
     ``run_kwargs`` (``mode=``, ``device=``, ``auto_batch=``, ``contract=``).
     One frame is recorded after setup and one after every ``every``-th step,
-    plus the last step.
+    plus the last step. ``view`` runs the model itself, so it takes a model
+    that has not run yet; one that has run part of the way goes on from there.
 
     Args:
         model: The model to run.
@@ -243,8 +244,11 @@ def view(
     recorder = _Recorder(
         model, x=x, y=y, z=z, color=color, size=size, edges=edges, cells=cells, every=every,
     )
-    target = steps if steps is not None else model.p.get("steps", 100)
-    recorder.target = int(target)
+    recorder.target = int(steps if steps is not None else model.p.get("steps", 100))
+    if model.t > 0 and model.t >= recorder.target:
+        raise RuntimeError(
+            f"this model has already run to t={model.t}, so a run to t={recorder.target} takes no "
+            "step. view() runs the model itself: give it a new model.")
     _refuse_private_gpu_loop(model, run_kwargs)
     model._step_observers.append(recorder)
     try:
@@ -333,7 +337,7 @@ class _Recorder:
 
     def __call__(self, model: Any) -> None:
         t = int(model.t)
-        if t % self.every and t < self.target:
+        if self.frames and t % self.every and t < self.target:
             return
         # Models usually create their environments in setup(), after view() starts.
         self.envs = _environments(model)

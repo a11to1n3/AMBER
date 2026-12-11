@@ -112,6 +112,17 @@ def test_every_keeps_the_last_step():
         view(Walkers({"seed": 1}), steps=1, every=0)
 
 
+def test_a_model_that_has_run_is_not_viewed():
+    model = Walkers({"seed": 1})
+    model.run(steps=5)
+    for steps in (5, 3):
+        with pytest.raises(RuntimeError, match="already run to t=5"):
+            view(model, steps=steps)
+    assert model._step_observers == []
+    # A model that has run part of the way goes on, from the state it is in.
+    assert [f["t"] for f in view(model, steps=9, every=4).document["frames"]] == [5, 8, 9]
+
+
 def test_unchanged_arrays_are_stored_once():
     doc = view(Walkers({"seed": 1}), steps=3, color="kind").document
     assert len({f["col"] for f in doc["frames"]}) == 1

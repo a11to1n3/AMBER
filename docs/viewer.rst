@@ -26,8 +26,9 @@ Display it in a notebook cell or save it:
    recording.save("forest_fire.html")
    recording.results["model"]         # the run's results, as from model.run()
 
-``view`` passes ``steps`` and any further keyword arguments (``mode=``,
-``device=``, ``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`.
+``view`` runs the model itself: give it a model that has not run yet. It
+passes ``steps`` and any further keyword arguments (``mode=``, ``device=``,
+``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`.
 
 Placing agents
 --------------
