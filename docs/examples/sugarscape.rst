@@ -32,8 +32,9 @@ capacity of the cell.
 
 The agents gather on the hills. Those that see far and need little are more
 likely to stay alive, so the mean vision of the living rises and their mean
-metabolism falls, and the number of agents settles at what the sugar that
-grows back can feed.
+metabolism falls. Most deaths come in the first 25 steps, of agents that find
+less sugar within their sight than they need. After that the number of agents
+stays nearly the same.
 
 The code
 --------
@@ -64,8 +65,8 @@ have left and emptied.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.grow_back
 
-The landscape is made by a function, and the model takes it from its method
-``landscape``:
+The landscape is made by a function and is not a copy of the book's. The
+model takes it from its method ``landscape``:
 
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: sugar_hills

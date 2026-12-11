@@ -282,6 +282,10 @@ def test_the_sugarscape_page_states_what_its_runs_give():
         f"{table['mean_metabolism'][0]:.2f} to {table['mean_metabolism'][-1]:.2f}."
     ) in words
 
+    agents = table["agents"].to_list()
+    assert 400 - agents[24] > 5 * (agents[24] - agents[-1])
+    assert "Most deaths come in the first 25 steps" in words
+
     def alive(**changed):
         return int(run(**changed)["agents"][-1])
 

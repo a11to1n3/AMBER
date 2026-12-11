@@ -279,8 +279,8 @@ Sugarscape
 This is the Sugarscape of Epstein and Axtell with constant growback. Each
 agent moves to the free cell with the most sugar that it can see, takes the
 sugar, uses up some of its stock and dies when nothing is left. The agents
-gather on the hills, and their number falls to what the sugar that grows
-back can feed.
+gather on the hills, and most deaths come in the first steps, of agents that
+find less sugar within their sight than they need.
 
 - Script: `examples/sugarscape.py <https://github.com/a11to1n3/AMBER/blob/main/examples/sugarscape.py>`_
 - Explained in :doc:`sugarscape`, with what to change to experiment
