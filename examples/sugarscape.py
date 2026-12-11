@@ -124,7 +124,10 @@ class SugarscapeModel(am.Model):
 
     def living(self):
         """The agents that are alive."""
-        return self.agents.where(self.agents.alive)
+        agents = self.agents
+        if len(agents) == 0:  # a run with n=0
+            return agents
+        return agents.where(agents.alive)
 
     def grow_back(self):
         self.sugar = np.minimum(self.sugar + self.p.growback, self.capacity)

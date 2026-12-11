@@ -133,6 +133,8 @@ class WolfSheepModel(am.Model):
     def living(self, kind):
         """The living animals of one kind."""
         agents = self.agents
+        if len(agents) == 0:  # a run that starts without animals
+            return agents
         return agents.where((agents.kind == kind) & agents.alive)
 
     def add_young(self, agent_class):

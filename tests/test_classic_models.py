@@ -397,9 +397,22 @@ def test_wolf_sheep_without_wolves_and_births_only_loses_sheep(monkeypatch):
     assert sorted(sheep, reverse=True) == sheep and sheep[-1] < 60
     assert results.model["wolves"].to_list() == [0] * 40
     assert all(len(table[0]) == 60 for table in tables)
-    # Nobody eats the dead: a sheep dies only with less than no energy.
+    # Nobody eats the sheep: one dies only when its energy is below zero.
     _, _, alive, _, _, energy = tables[-1]
     assert (energy[~alive] < 0).all() and (energy[alive] >= 0).all()
+
+
+@pytest.mark.unit
+def test_wolf_sheep_runs_without_animals():
+    wolf_sheep = _example("wolf_sheep")
+    model = wolf_sheep.WolfSheepModel(
+        {"size": 8, "sheep": 0, "wolves": 0, "grass_regrowth": 5, "steps": 6,
+         "show_progress": False}
+    )
+    table = model.run().model
+    assert table["sheep"].to_list() == table["wolves"].to_list() == [0] * 6
+    # All grass is grown after as many steps as it takes.
+    assert table["grass"].to_list()[4:] == [64, 64]
 
 
 # -- Sugarscape ---------------------------------------------------------------
@@ -611,6 +624,18 @@ def test_sugarscape_records_no_agent_when_all_have_starved():
     assert results.model["mean_vision"][-1] == 0.0
     assert len(tables[-1][0]) == 10 and not tables[-1][0].any()
     assert not model.occupied.any() and list(model.agents) == []
+
+
+@pytest.mark.unit
+def test_sugarscape_runs_without_agents():
+    sugarscape = _example("sugarscape")
+    model = sugarscape.SugarscapeModel(
+        {"size": 10, "n": 0, "steps": 3, "show_progress": False}
+    )
+    table = model.run().model
+    assert table["agents"].to_list() == [0] * 3
+    assert table["mean_vision"].to_list() == table["mean_metabolism"].to_list() == [0.0] * 3
+    assert table["sugar_on_grid"].to_list() == [int(model.capacity.sum())] * 3
 
 
 # -- Virus on a network -------------------------------------------------------
