@@ -608,8 +608,9 @@ def test_a_population_of_its_own_holds_rows_back():
     assert plain(held.data) == plain(at_once.data)
 
 
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
 @pytest.mark.parametrize("waiting", [0, 2])
-def test_a_copy_of_a_population_does_not_get_the_rows_added_after_it(waiting):
+def test_a_copy_of_a_population_does_not_get_the_rows_added_after_it(waiting, copier):
     sizes = []
     for at_once in (False, True):
         population = Population()
@@ -618,7 +619,7 @@ def test_a_copy_of_a_population_does_not_get_the_rows_added_after_it(waiting):
         for agent_id in range(1 + waiting):
             population.add_agent(agent_id)
         assert len(population._added) == (0 if at_once else waiting)
-        kept = copy.copy(population)
+        kept = copier(population)
         population.add_agent(7)
         kept.add_agent(8)
         kept.add_agent(9)
@@ -662,6 +663,77 @@ def test_queued_placements_of_rows_that_wait_reach_the_table():
     twin.same(lambda side: side.model.population.data["grid_position"].to_list(), "the table")
     twin.check("grid")
     twin.check("table")
+
+
+@pytest.mark.parametrize("copier", [copy.copy, copy.deepcopy])
+def test_a_copy_of_a_population_has_the_rows_and_the_placements_that_wait(copier):
+    twin = filled_twin()
+
+    def place_and_copy(side):
+        side.grid.add_agent_from_id(5, (2, 2))
+        side.grid.add_agent_from_id(0, (3, 3))
+        kept = copier(side.model.population)
+        side.grid.add_agent_from_id(5, (4, 4))
+        side.model.add_agent(Mover(side.model, 7))
+        return kept.data["grid_position"].to_list(), kept.data["id"].to_list(), kept.size
+    cells = [(3, 3), None, None, None, None, (2, 2), None]
+    assert repr((cells, [0, 1, 2, 3, 4, 5, 6], 7)) in twin.same(place_and_copy)
+    twin.check("grid")
+    twin.check("table")
+
+
+def test_a_position_that_an_agent_writes_while_rows_wait_does_not_build_the_index_again(monkeypatch):
+    twin = filled_twin()
+    twin.check("grid")
+    builds = []
+    build = environments._Occupancy.__init__
+    monkeypatch.setattr(environments._Occupancy, "__init__",
+                        lambda self, *args: builds.append(self) or build(self, *args))
+
+    def add_and_write(side):
+        for agent_id in (7, 8):
+            side.model.add_agent(am.Agent(side.model, agent_id))
+        side.grid.get_random_empty_cell()
+        side.model.agents.by_id(8).grid_position = (1, 3)
+        return side.grid.get_agent_at_pos((1, 3))
+    assert "returned', 8)" in twin.same(add_and_write)
+    for what in ("grid", "reads", "table"):
+        twin.check(what)
+    assert not builds
+
+
+def test_rows_that_wait_after_positions_were_set_are_in_the_index():
+    twin = filled_twin()
+    twin.check("grid")
+    cells = [(0, 0), (1, 1), None, (2, 2), None, None, None]
+    twin.same(lambda side: side.model.agents.set(grid_position=pl.Series(cells, dtype=pl.Object)))
+    twin.same(lambda side: side.model.add_agent(am.Agent(side.model, 7)))  # no write is queued
+    assert twin.waiting() == 1 and not twin.held.model._pending_writes
+    twin.same(lambda side: (side.grid.add_agent_from_id(7, (4, 4)),
+                            side.grid.get_agent_at_pos((4, 4)), side.grid.get_agent_at_pos((1, 1))))
+    assert 7 in environments._INDEXES[twin.held.grid].rows
+    for what in ("grid", "reads", "table"):
+        twin.check(what)
+
+
+def test_a_refused_write_leaves_the_rows_and_the_placements_that_wait():
+    twin = Twin()
+    twin.same(lambda side: side.model.agents.set(load=[2 ** 60 + 1] * 4))
+
+    def add_place_and_write(side):
+        for agent_id in (4, 5):
+            side.model.add_agent(Mover(side.model, agent_id))
+            side.grid.add_agent_from_id(agent_id, side.grid.get_random_empty_cell())
+        side.model.agents.by_id(1).wealth = 9
+        side.grid.add_agent_from_id(0, (0, 0))
+        side.model.agents.by_id(2).load = 2.5
+    twin.same(add_place_and_write)
+    assert "TypeError" in twin.same(lambda side: side.model.agents_df)
+    for what in ("sizes", "grid", "reads", "table"):
+        twin.check(what)
+    frame = twin.held.model.agents_df
+    assert frame["id"].to_list() == [0, 1, 2, 3, 4, 5] and frame["wealth"].to_list()[1] == 9
+    assert frame["grid_position"].to_list()[0] == (0, 0) and frame["grid_position"][5] is not None
 
 
 def test_an_index_built_while_rows_wait_has_their_agents(monkeypatch):
