@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.9.0 - 2026-12-12
+
 - AMBER has a logo, an ant carrying a drop of amber, and a pattern of drops
   that turn to point the same way. The README shows the logo in its title,
   and the docs show it in the sidebar and the browser tab.
