@@ -151,9 +151,10 @@ The run call chooses how a model executes:
 ![Log-log runtime of AMBER's three execution modes and seven other frameworks on four workloads from 1,000 to 10 million agents.](https://raw.githubusercontent.com/a11to1n3/AMBER/main/benchmarks/results/framework_scaling_fix11.svg)
 
 Wealth transfer, random walk, SIR and Schelling from 1,000 to 10 million
-agents against AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames and
-SimPy (Threadripper PRO 7965WX and RTX 5090, AMBER `0.5.2+fix.11`, medians of
-five runs). [Protocol and other benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
+agents, against AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames
+and SimPy. The runs used a Threadripper PRO 7965WX and an RTX 5090. AMBER
+is a 0.5.2 development build. Each point is the median of five runs.
+[Protocol and other benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [the same rule in each framework](https://ambr.readthedocs.io/en/latest/comparison.html)
 
 ## Citation
