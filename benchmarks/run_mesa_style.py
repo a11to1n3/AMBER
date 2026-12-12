@@ -205,7 +205,7 @@ def revision():
 def relative(path):
     """``path`` relative to the repository, so records hold no local directories."""
     path = Path(path).resolve()
-    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else path.name
+    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
 
 
 def environment(lanes, mesa_version):
