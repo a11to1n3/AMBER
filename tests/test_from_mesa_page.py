@@ -783,7 +783,9 @@ def test_the_schelling_table_is_the_benchmark_record():
     environment, protocol = report["environment"], report["protocol"]
     assert environment["mesa"] == "3.5.4" and environment["cpu"] == "Apple M2 Pro"
     assert environment["python"].startswith("3.13")
-    assert f"``{environment['revision'][:7]}`` for Schelling's model" in FLAT
+    revision = environment["revision"][:7]
+    assert (f"``{revision}`` for Schelling's model" in FLAT
+            or f"``{revision}`` for the same agent code and for Schelling's model" in FLAT)
     assert (protocol["density"], protocol["threshold"], protocol["steps"], protocol["runs"]) == (
         0.8, 0.5, 20, 5)
     assert "80% occupied" in FLAT and "half of its" in FLAT

@@ -28,9 +28,9 @@ random-partner exchange, the Boltzmann wealth model, writes another agent's
 field and draws from the shared ``model.random`` stream, so AMBER runs it in
 the Python loop.
 
-From 10,000 agents up, AMBER runs the own-field rule 2.7–3.8 times faster
-than Mesa 3.5.4: 0.21 s instead of 0.71 s at 100,000 agents. The exchange
-runs about four times slower than in Mesa: 5.8 s instead of 1.4 s at 100,000
+From 10,000 agents up, AMBER runs the own-field rule 2.9–4.5 times faster
+than Mesa 3.5.4: 0.19 s instead of 0.76 s at 100,000 agents. The exchange
+runs about three times slower than in Mesa: 4.8 s instead of 1.7 s at 100,000
 agents. In the Python loop, each write of an agent field and each read of
 ``model.random`` costs more in AMBER than a plain attribute access does in
 Mesa. Both frameworks seed ``model.random`` as ``random.Random(42)``, and
@@ -42,8 +42,8 @@ all lanes end in the same final state in every case. See
 
    Medians and min–max whiskers from five timed runs after two warm-ups at
    seed 42. All runs cover 50 steps from construction through the read of
-   every agent's final wealth, on an Apple M2 Pro with AMBER at commit
-   ``b6bbf5b``. In panel (b) the two AMBER lines coincide: the exchange runs
+   every agent's final wealth, on an Apple M2 Pro with AMBER 0.9.0 at commit
+   ``9242652``. In panel (b) the two AMBER lines coincide: the exchange runs
    in the Python loop with or without automatic batching.
 
 Schelling examples

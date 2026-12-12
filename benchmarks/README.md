@@ -166,19 +166,19 @@ covers model construction, agent creation, the steps and the read of every
 agent's final `wealth` into a NumPy array. Both frameworks seed `model.random`
 as `random.Random(42)`, and all lanes end in the same final state in all
 eight cases. The runs used an Apple M2 Pro with Python 3.13.14, Polars 2.2.0,
-Mesa 3.5.4 and AMBER at commit `b6bbf5b`.
+Mesa 3.5.4 and AMBER 0.9.0 at commit `9242652`.
 
 Median seconds:
 
 | Agents | Own-field rule: AMBER | AMBER, `auto_batch=False` | Mesa | Exchange: AMBER | AMBER, `auto_batch=False` | Mesa |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 0.007 | 0.025 | 0.007 | 0.042 | 0.042 | 0.012 |
-| 10,000 | 0.025 | 0.281 | 0.068 | 0.492 | 0.496 | 0.133 |
-| 100,000 | 0.212 | 2.81 | 0.706 | 5.84 | 5.87 | 1.39 |
-| 1,000,000 | 2.13 | 32.4 | 8.14 | 86.5 | 87.0 | 20.8 |
+| 1,000 | 0.007 | 0.028 | 0.007 | 0.044 | 0.043 | 0.013 |
+| 10,000 | 0.024 | 0.240 | 0.070 | 0.394 | 0.383 | 0.140 |
+| 100,000 | 0.192 | 2.41 | 0.757 | 4.78 | 4.69 | 1.70 |
+| 1,000,000 | 1.97 | 27.0 | 8.86 | 56.7 | 57.7 | 21.6 |
 
-From 10,000 agents up, AMBER runs the own-field rule 2.7–3.8 times faster
-than Mesa. The exchange runs about four times slower than in Mesa: in the
+From 10,000 agents up, AMBER runs the own-field rule 2.9–4.5 times faster
+than Mesa. The exchange runs about three times slower than in Mesa: in the
 Python loop, each write of an agent field and each read of `model.random`
 costs more in AMBER than a plain attribute access does in Mesa.
 
@@ -219,22 +219,22 @@ Building the model is not timed. The AMBER times cover `model.run_step()`,
 which includes the model's reporters. Mesa's example is timed twice: without
 its `DataCollector`, and through its own `model.step()`, which also collects
 four model values and every household's group at each step. The runs used an
-Apple M2 Pro with Python 3.13.14, Polars 2.2.0, Mesa 3.5.4 and AMBER at
-commit `597db25`.
+Apple M2 Pro with Python 3.13.14, Polars 2.2.0, Mesa 3.5.4 and AMBER 0.9.0 at
+commit `9242652`.
 
 Median milliseconds per step:
 
 | Grid | Households | Mesa | Mesa with its `DataCollector` | AMBER, column operations | AMBER, method per household |
 |---|---:|---:|---:|---:|---:|
-| 10 × 10 | 80 | 0.084 | 0.13 | 0.20 | 0.74 |
-| 30 × 30 | 720 | 0.86 | 1.2 | 0.25 | 4.4 |
-| 100 × 100 | 8,000 | 12 | 17 | 0.68 | 46 |
-| 300 × 300 | 72,000 | 170 | 200 | 4.2 | 430 |
+| 10 × 10 | 80 | 0.082 | 0.11 | 0.19 | 0.76 |
+| 30 × 30 | 720 | 0.85 | 1.1 | 0.23 | 4.5 |
+| 100 × 100 | 8,000 | 12 | 17 | 0.66 | 47 |
+| 300 × 300 | 72,000 | 160 | 180 | 4.2 | 430 |
 
 On the 10 × 10 grid Mesa's example is the fastest of the three. From the
-30 × 30 grid up, the column version is 3 to 41 times faster than Mesa's
-example without its collector, and the method-per-household version is 2.5
-to 5.1 times slower.
+30 × 30 grid up, the column version is 4 to 38 times faster than Mesa's
+example without its collector, and the method-per-household version is 2.7
+to 5.3 times slower.
 
 [Timing samples and environment](results/schelling_examples.json)
 

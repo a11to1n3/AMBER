@@ -1,9 +1,9 @@
 {
- "started_utc": "2026-12-10T08:11:41.883700+00:00",
+ "started_utc": "2026-12-11T23:13:38.686436+00:00",
  "environment": {
-  "ambr": "0.8.0",
+  "ambr": "0.9.0",
   "ambr_path": "src/ambr",
-  "revision": "b6bbf5b673be5de3309d2816a684adbe89778def",
+  "revision": "92426523a553fdf888fa0802b88cee39e7348e2a",
   "python": "3.13.14",
   "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
   "cpu": "Apple M2 Pro",
@@ -40,37 +40,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.01901745900977403
+     "seconds": 0.026490582968108356
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.006932042015250772
+     "seconds": 0.007386540994048119
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.006804124976042658
+     "seconds": 0.00720970903057605
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.0068714580265805125
+     "seconds": 0.007428999990224838
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.007340250012930483
+     "seconds": 0.007698750006966293
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.00729320797836408
+     "seconds": 0.006955957971513271
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.007321209006477147
+     "seconds": 0.007064583012834191
     }
    ],
    "auto_batch": {
@@ -79,9 +79,9 @@
     "agent_calls": 50000,
     "fallbacks": []
    },
-   "median_s": 0.00729320797836408,
-   "minimum_s": 0.006804124976042658,
-   "maximum_s": 0.007340250012930483,
+   "median_s": 0.00720970903057605,
+   "minimum_s": 0.006955957971513271,
+   "maximum_s": 0.007698750006966293,
    "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
   },
   {
@@ -93,37 +93,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.025209958956111223
+     "seconds": 0.029052875004708767
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.025149083987344056
+     "seconds": 0.028361250064335763
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.024713125021662563
+     "seconds": 0.02811158401891589
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.02493337501073256
+     "seconds": 0.0273105000378564
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.02521870902273804
+     "seconds": 0.028046792023815215
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.025522332987748086
+     "seconds": 0.028101208969019353
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.025426624983083457
+     "seconds": 0.02790970797650516
     }
    ],
    "auto_batch": {
@@ -132,9 +132,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 0.02521870902273804,
-   "minimum_s": 0.024713125021662563,
-   "maximum_s": 0.025522332987748086,
+   "median_s": 0.028046792023815215,
+   "minimum_s": 0.0273105000378564,
+   "maximum_s": 0.02811158401891589,
    "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
   },
   {
@@ -146,42 +146,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.007224083004985005
+     "seconds": 0.007335499976761639
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.006964458036236465
+     "seconds": 0.007126999902538955
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.007004374987445772
+     "seconds": 0.007262084051035345
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.006956917000934482
+     "seconds": 0.007189125055447221
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.007154666003771126
+     "seconds": 0.007252249983139336
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.0071620409726165235
+     "seconds": 0.007295291987247765
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.0071186250424943864
+     "seconds": 0.007234874996356666
     }
    ],
-   "median_s": 0.0071186250424943864,
-   "minimum_s": 0.006956917000934482,
-   "maximum_s": 0.0071620409726165235,
+   "median_s": 0.007252249983139336,
+   "minimum_s": 0.007189125055447221,
+   "maximum_s": 0.007295291987247765,
    "state_sha256": "1153f3452145b906b29b911e9ffe2e927aa22c3efb9c481ddf39a5c399ac2ac9"
   },
   {
@@ -193,37 +193,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.023335250036325306
+     "seconds": 0.02447158400900662
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.02288758399663493
+     "seconds": 0.024175207945518196
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.022646915982477367
+     "seconds": 0.024026207975111902
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.02544337505241856
+     "seconds": 0.023816415923647583
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.02540195797337219
+     "seconds": 0.024055208079516888
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.026636208000127226
+     "seconds": 0.023855915991589427
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.025488083017989993
+     "seconds": 0.024271833011880517
     }
    ],
    "auto_batch": {
@@ -232,9 +232,9 @@
     "agent_calls": 500000,
     "fallbacks": []
    },
-   "median_s": 0.02544337505241856,
-   "minimum_s": 0.022646915982477367,
-   "maximum_s": 0.026636208000127226,
+   "median_s": 0.024026207975111902,
+   "minimum_s": 0.023816415923647583,
+   "maximum_s": 0.024271833011880517,
    "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
   },
   {
@@ -246,37 +246,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.2159057919634506
+     "seconds": 0.2377369999885559
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.21673145901877433
+     "seconds": 0.23961074999533594
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.21712433401262388
+     "seconds": 0.26022116700187325
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.3038045840221457
+     "seconds": 0.23852695792447776
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.2805241249734536
+     "seconds": 0.2550069160060957
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.2810079589835368
+     "seconds": 0.24026458396110684
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.2786717080161907
+     "seconds": 0.23830358299892396
     }
    ],
    "auto_batch": {
@@ -285,9 +285,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 0.2805241249734536,
-   "minimum_s": 0.21712433401262388,
-   "maximum_s": 0.3038045840221457,
+   "median_s": 0.24026458396110684,
+   "minimum_s": 0.23830358299892396,
+   "maximum_s": 0.26022116700187325,
    "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
   },
   {
@@ -299,42 +299,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.06713462504558265
+     "seconds": 0.07046970794908702
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.0677809999906458
+     "seconds": 0.07151508401148021
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.06758791697211564
+     "seconds": 0.06994399998802692
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.07237554201856256
+     "seconds": 0.07047174999024719
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.06777504197089002
+     "seconds": 0.0695123749319464
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.06734862498706207
+     "seconds": 0.07009554095566273
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.06755579198943451
+     "seconds": 0.07155004097148776
     }
    ],
-   "median_s": 0.06758791697211564,
-   "minimum_s": 0.06734862498706207,
-   "maximum_s": 0.07237554201856256,
+   "median_s": 0.07009554095566273,
+   "minimum_s": 0.0695123749319464,
+   "maximum_s": 0.07155004097148776,
    "state_sha256": "e7ee1ce55bc3fbd829d266b25968b16ba76b415792d87b41a08a6fb2e86d362c"
   },
   {
@@ -346,37 +346,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.21647079096874222
+     "seconds": 0.19653808302246034
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.21356574998935685
+     "seconds": 0.1893314589979127
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.2137422920204699
+     "seconds": 0.19091358303558081
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.21181016694754362
+     "seconds": 0.1951577499276027
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.21618520800257102
+     "seconds": 0.19102150003891438
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.21050704101799056
+     "seconds": 0.19248850003350526
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.20940900000277907
+     "seconds": 0.1921024170005694
     }
    ],
    "auto_batch": {
@@ -385,9 +385,9 @@
     "agent_calls": 5000000,
     "fallbacks": []
    },
-   "median_s": 0.21181016694754362,
-   "minimum_s": 0.20940900000277907,
-   "maximum_s": 0.21618520800257102,
+   "median_s": 0.1921024170005694,
+   "minimum_s": 0.19091358303558081,
+   "maximum_s": 0.1951577499276027,
    "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
   },
   {
@@ -399,37 +399,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 2.799736083019525
+     "seconds": 2.3820300420047715
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 2.8337655420182273
+     "seconds": 2.389584208955057
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 2.814353417023085
+     "seconds": 2.4073783340863883
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 2.7729841669788584
+     "seconds": 2.406451208051294
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 2.7886197500047274
+     "seconds": 2.4534226659452543
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 2.899530249997042
+     "seconds": 2.4108673750888556
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 3.0084816670278087
+     "seconds": 2.4108150829561055
     }
    ],
    "auto_batch": {
@@ -438,9 +438,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 2.814353417023085,
-   "minimum_s": 2.7729841669788584,
-   "maximum_s": 3.0084816670278087,
+   "median_s": 2.4108150829561055,
+   "minimum_s": 2.406451208051294,
+   "maximum_s": 2.4534226659452543,
    "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
   },
   {
@@ -452,42 +452,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.6892274579731748
+     "seconds": 0.802416916936636
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.6985911660012789
+     "seconds": 0.768723624991253
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.7026888750260696
+     "seconds": 0.7544482500525191
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.6963292500004172
+     "seconds": 0.7566644999897107
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.7262504999525845
+     "seconds": 0.7715062500210479
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.7144006249727681
+     "seconds": 0.756647540954873
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.7060324579942971
+     "seconds": 0.7577086249366403
     }
    ],
-   "median_s": 0.7060324579942971,
-   "minimum_s": 0.6963292500004172,
-   "maximum_s": 0.7262504999525845,
+   "median_s": 0.7566644999897107,
+   "minimum_s": 0.7544482500525191,
+   "maximum_s": 0.7715062500210479,
    "state_sha256": "264a39c2dd5c02f562630d935b642eb6e15968eca41a56011ce138b470fe2e6e"
   },
   {
@@ -499,37 +499,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 2.2388635000097565
+     "seconds": 1.9915546670090407
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 2.1411059999954887
+     "seconds": 1.9844842500751838
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 2.121251625008881
+     "seconds": 1.9834060829598457
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 2.1121037080301903
+     "seconds": 1.9715902910102159
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 2.1303710840293206
+     "seconds": 1.9663429169449955
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 2.1605703340028413
+     "seconds": 1.963686167029664
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 2.147285917017143
+     "seconds": 1.9619239170569927
     }
    ],
    "auto_batch": {
@@ -538,9 +538,9 @@
     "agent_calls": 50000000,
     "fallbacks": []
    },
-   "median_s": 2.1303710840293206,
-   "minimum_s": 2.1121037080301903,
-   "maximum_s": 2.1605703340028413,
+   "median_s": 1.9663429169449955,
+   "minimum_s": 1.9619239170569927,
+   "maximum_s": 1.9834060829598457,
    "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
   },
   {
@@ -552,37 +552,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 35.06817033397965
+     "seconds": 28.134052957990207
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 34.267901374958456
+     "seconds": 27.504065749933943
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 31.962675415968988
+     "seconds": 26.735854417085648
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 32.118189625034574
+     "seconds": 26.87213979102671
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 32.42380112502724
+     "seconds": 26.951212666928768
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 34.11864187498577
+     "seconds": 26.98877774993889
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 33.942025999946054
+     "seconds": 27.4359123329632
     }
    ],
    "auto_batch": {
@@ -591,9 +591,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 32.42380112502724,
-   "minimum_s": 31.962675415968988,
-   "maximum_s": 34.11864187498577,
+   "median_s": 26.951212666928768,
+   "minimum_s": 26.735854417085648,
+   "maximum_s": 27.4359123329632,
    "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
   },
   {
@@ -605,42 +605,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 8.43959999998333
+     "seconds": 9.588944041985087
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 8.193487790995277
+     "seconds": 9.13267070800066
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 8.016470792004839
+     "seconds": 8.842515749973245
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 8.297773958998732
+     "seconds": 8.661089166998863
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 8.137196332972962
+     "seconds": 8.861272832960822
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 8.154150540998671
+     "seconds": 9.005497582955286
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 8.111055582994595
+     "seconds": 9.046072750003077
     }
    ],
-   "median_s": 8.137196332972962,
-   "minimum_s": 8.016470792004839,
-   "maximum_s": 8.297773958998732,
+   "median_s": 8.861272832960822,
+   "minimum_s": 8.661089166998863,
+   "maximum_s": 9.046072750003077,
    "state_sha256": "0c90dbe606eb1c1e2ec4a83ffc02f361526f80ad11665957907bd6c6f88c1a12"
   },
   {
@@ -652,37 +652,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.042485165991820395
+     "seconds": 0.04264783300459385
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.04118562501389533
+     "seconds": 0.04501949995756149
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.04152316600084305
+     "seconds": 0.04503520799335092
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.04190470901085064
+     "seconds": 0.04128512495663017
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.041948541009332985
+     "seconds": 0.04118116700556129
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.052214916970115155
+     "seconds": 0.04464516695588827
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.052439458027947694
+     "seconds": 0.04381779208779335
     }
    ],
    "auto_batch": {
@@ -694,18 +694,18 @@
       "class": "AmberExchangeAgent",
       "method": "step",
       "file": "benchmarks/run_mesa_style.py",
-      "line": 88,
+      "line": 90,
       "kind": "shared_random",
       "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
-      "reason_line": 90,
+      "reason_line": 92,
       "sweeps": 50,
       "agent_calls": 50000
      }
     ]
    },
-   "median_s": 0.041948541009332985,
-   "minimum_s": 0.04152316600084305,
-   "maximum_s": 0.052439458027947694,
+   "median_s": 0.04381779208779335,
+   "minimum_s": 0.04118116700556129,
+   "maximum_s": 0.04503520799335092,
    "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
   },
   {
@@ -717,37 +717,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.04128745896741748
+     "seconds": 0.04482958291191608
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.04096020798897371
+     "seconds": 0.04393158305902034
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.041739124979358166
+     "seconds": 0.04466420807875693
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.04095758398761973
+     "seconds": 0.04331804206594825
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.040902750042732805
+     "seconds": 0.042571375030092895
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.05176750000100583
+     "seconds": 0.043338250019587576
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.051408540981356055
+     "seconds": 0.04348074994049966
     }
    ],
    "auto_batch": {
@@ -756,9 +756,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 0.041739124979358166,
-   "minimum_s": 0.040902750042732805,
-   "maximum_s": 0.05176750000100583,
+   "median_s": 0.043338250019587576,
+   "minimum_s": 0.042571375030092895,
+   "maximum_s": 0.04466420807875693,
    "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
   },
   {
@@ -770,42 +770,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.012297208013478667
+     "seconds": 0.013503417023457587
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.012249374995008111
+     "seconds": 0.013456084067001939
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.012285124976187944
+     "seconds": 0.01326641603372991
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.012179250014014542
+     "seconds": 0.01315654197242111
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.012251292006112635
+     "seconds": 0.013062499929219484
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.01223479100735858
+     "seconds": 0.013707042089663446
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.01238158403430134
+     "seconds": 0.013269999995827675
     }
    ],
-   "median_s": 0.012251292006112635,
-   "minimum_s": 0.012179250014014542,
-   "maximum_s": 0.01238158403430134,
+   "median_s": 0.01326641603372991,
+   "minimum_s": 0.013062499929219484,
+   "maximum_s": 0.013707042089663446,
    "state_sha256": "f2c83d96a84719aaf2a685987ebf799b9df479103a95bca4a071c48d3018f609"
   },
   {
@@ -817,37 +817,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.4846336250193417
+     "seconds": 0.39532712497748435
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.49683354201260954
+     "seconds": 0.376479750033468
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.49092204199405387
+     "seconds": 0.39090495905838907
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.48714054201263934
+     "seconds": 0.39695550000760704
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.5114732080255635
+     "seconds": 0.38041266601067036
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.4919033329933882
+     "seconds": 0.39355091704055667
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.5112994160153903
+     "seconds": 0.3952988750534132
     }
    ],
    "auto_batch": {
@@ -859,18 +859,18 @@
       "class": "AmberExchangeAgent",
       "method": "step",
       "file": "benchmarks/run_mesa_style.py",
-      "line": 88,
+      "line": 90,
       "kind": "shared_random",
       "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
-      "reason_line": 90,
+      "reason_line": 92,
       "sweeps": 50,
       "agent_calls": 500000
      }
     ]
    },
-   "median_s": 0.4919033329933882,
-   "minimum_s": 0.48714054201263934,
-   "maximum_s": 0.5114732080255635,
+   "median_s": 0.39355091704055667,
+   "minimum_s": 0.38041266601067036,
+   "maximum_s": 0.39695550000760704,
    "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
   },
   {
@@ -882,37 +882,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.4977535830112174
+     "seconds": 0.3909854580415413
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.49291720800101757
+     "seconds": 0.3843471249565482
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.4801455410197377
+     "seconds": 0.3724640420405194
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.48619141697417945
+     "seconds": 0.38690862501971424
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.5314547090092674
+     "seconds": 0.3746071250643581
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.5599194170208648
+     "seconds": 0.3833835000405088
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.4959419170045294
+     "seconds": 0.3892956250347197
     }
    ],
    "auto_batch": {
@@ -921,9 +921,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 0.4959419170045294,
-   "minimum_s": 0.4801455410197377,
-   "maximum_s": 0.5599194170208648,
+   "median_s": 0.3833835000405088,
+   "minimum_s": 0.3724640420405194,
+   "maximum_s": 0.3892956250347197,
    "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
   },
   {
@@ -935,42 +935,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 0.13214050000533462
+     "seconds": 0.14044287498109043
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 0.13172479200875387
+     "seconds": 0.13564391701947898
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 0.13800054200692102
+     "seconds": 0.13761233305558562
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 0.1306940410286188
+     "seconds": 0.13721704203635454
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 0.13269570900592953
+     "seconds": 0.14006945805158466
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 0.13556566595798358
+     "seconds": 0.13991370797157288
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 0.13333641696954146
+     "seconds": 0.13985137501731515
     }
    ],
-   "median_s": 0.13333641696954146,
-   "minimum_s": 0.1306940410286188,
-   "maximum_s": 0.13800054200692102,
+   "median_s": 0.13985137501731515,
+   "minimum_s": 0.13721704203635454,
+   "maximum_s": 0.14006945805158466,
    "state_sha256": "ff92bc878ff7f1afc74883b70d503e846d9778b6258109a7fe3b02ce4482b71f"
   },
   {
@@ -982,37 +982,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 5.956855042022653
+     "seconds": 4.406361625064164
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 6.08127050002804
+     "seconds": 4.751800374942832
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 5.840329582977574
+     "seconds": 4.777632292010821
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 5.829515667050146
+     "seconds": 4.78465345792938
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 5.574071959010325
+     "seconds": 4.801205374998972
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 5.863795959041454
+     "seconds": 4.835683292010799
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 5.867285375017673
+     "seconds": 4.731933666975237
     }
    ],
    "auto_batch": {
@@ -1024,18 +1024,18 @@
       "class": "AmberExchangeAgent",
       "method": "step",
       "file": "benchmarks/run_mesa_style.py",
-      "line": 88,
+      "line": 90,
       "kind": "shared_random",
       "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
-      "reason_line": 90,
+      "reason_line": 92,
       "sweeps": 50,
       "agent_calls": 5000000
      }
     ]
    },
-   "median_s": 5.840329582977574,
-   "minimum_s": 5.574071959010325,
-   "maximum_s": 5.867285375017673,
+   "median_s": 4.78465345792938,
+   "minimum_s": 4.731933666975237,
+   "maximum_s": 4.835683292010799,
    "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
   },
   {
@@ -1047,37 +1047,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 6.35085170896491
+     "seconds": 4.457029624958523
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 5.675549042003695
+     "seconds": 4.493358416017145
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 5.988513707998209
+     "seconds": 4.637399708037265
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 5.872375666047446
+     "seconds": 4.717245833016932
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 5.853203875012696
+     "seconds": 4.757749125012197
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 5.850667417049408
+     "seconds": 4.648842874914408
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 5.939500042004511
+     "seconds": 4.688495667069219
     }
    ],
    "auto_batch": {
@@ -1086,9 +1086,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 5.872375666047446,
-   "minimum_s": 5.850667417049408,
-   "maximum_s": 5.988513707998209,
+   "median_s": 4.688495667069219,
+   "minimum_s": 4.637399708037265,
+   "maximum_s": 4.757749125012197,
    "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
   },
   {
@@ -1100,42 +1100,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 1.3075896250084043
+     "seconds": 1.6222744589904323
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 1.358112208021339
+     "seconds": 1.636833457974717
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 1.3885330419871025
+     "seconds": 1.6232839579461142
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 1.398779458948411
+     "seconds": 1.7188858750741929
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 1.3660778749617748
+     "seconds": 1.7044642079854384
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 1.3067829170031473
+     "seconds": 1.7048490829765797
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 1.4312638340052217
+     "seconds": 1.6924377919640392
     }
    ],
-   "median_s": 1.3885330419871025,
-   "minimum_s": 1.3067829170031473,
-   "maximum_s": 1.4312638340052217,
+   "median_s": 1.7044642079854384,
+   "minimum_s": 1.6232839579461142,
+   "maximum_s": 1.7188858750741929,
    "state_sha256": "4013ec777cef3b9d66ae6ef88df8cb1f49dcc5bb6ec8ae0ad5eaddcf7bff2820"
   },
   {
@@ -1147,37 +1147,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 83.6794006669661
+     "seconds": 58.60533991700504
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 86.96251391700935
+     "seconds": 55.746154792024754
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 86.86372441705316
+     "seconds": 56.95790641696658
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 88.33084170799702
+     "seconds": 58.71278970898129
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 86.52910220902413
+     "seconds": 56.70969845796935
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 83.63961070799269
+     "seconds": 56.22127099998761
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 82.86555495799985
+     "seconds": 56.30689262493979
     }
    ],
    "auto_batch": {
@@ -1189,18 +1189,18 @@
       "class": "AmberExchangeAgent",
       "method": "step",
       "file": "benchmarks/run_mesa_style.py",
-      "line": 88,
+      "line": 90,
       "kind": "shared_random",
       "reason": "The method uses self.model.random, which draws from a random stream shared by all agents. Batched methods use keyed draws, such as self.draw(\"event\") < 0.5.",
-      "reason_line": 90,
+      "reason_line": 92,
       "sweeps": 50,
       "agent_calls": 50000000
      }
     ]
    },
-   "median_s": 86.52910220902413,
-   "minimum_s": 82.86555495799985,
-   "maximum_s": 88.33084170799702,
+   "median_s": 56.70969845796935,
+   "minimum_s": 56.22127099998761,
+   "maximum_s": 58.71278970898129,
    "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
   },
   {
@@ -1212,37 +1212,37 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 83.26846816699253
+     "seconds": 57.533528040978126
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 82.17135124997003
+     "seconds": 57.015963749960065
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 87.04501724999864
+     "seconds": 57.70123595802579
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 88.33430495799985
+     "seconds": 58.63513158308342
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 95.5651941660326
+     "seconds": 58.72150158393197
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 81.88388295902405
+     "seconds": 56.27410116698593
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 80.45854474999942
+     "seconds": 56.402839291025884
     }
    ],
    "auto_batch": {
@@ -1251,9 +1251,9 @@
     "agent_calls": 0,
     "fallbacks": []
    },
-   "median_s": 87.04501724999864,
-   "minimum_s": 80.45854474999942,
-   "maximum_s": 95.5651941660326,
+   "median_s": 57.70123595802579,
+   "minimum_s": 56.27410116698593,
+   "maximum_s": 58.72150158393197,
    "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
   },
   {
@@ -1265,42 +1265,42 @@
     {
      "repeat": 0,
      "phase": "warmup",
-     "seconds": 20.662109416967724
+     "seconds": 21.482606500037946
     },
     {
      "repeat": 1,
      "phase": "warmup",
-     "seconds": 21.53173029201571
+     "seconds": 20.815769958077
     },
     {
      "repeat": 2,
      "phase": "timed",
-     "seconds": 20.512607874989044
+     "seconds": 21.21599737496581
     },
     {
      "repeat": 3,
      "phase": "timed",
-     "seconds": 21.542572458041832
+     "seconds": 22.560775708057918
     },
     {
      "repeat": 4,
      "phase": "timed",
-     "seconds": 22.003366250020918
+     "seconds": 21.692767458036542
     },
     {
      "repeat": 5,
      "phase": "timed",
-     "seconds": 20.774541041988414
+     "seconds": 21.47878091596067
     },
     {
      "repeat": 6,
      "phase": "timed",
-     "seconds": 19.25248866697075
+     "seconds": 21.595517500070855
     }
    ],
-   "median_s": 20.774541041988414,
-   "minimum_s": 19.25248866697075,
-   "maximum_s": 22.003366250020918,
+   "median_s": 21.595517500070855,
+   "minimum_s": 21.21599737496581,
+   "maximum_s": 22.560775708057918,
    "state_sha256": "6637c0fdef5d80a4150fa5c5b28f851b51096adb55186ffc43419f44296a62ff"
   }
  ],
@@ -1386,5 +1386,5 @@
    "same_final_state": true
   }
  ],
- "finished_utc": "2026-12-10T08:41:35.732317+00:00"
+ "finished_utc": "2026-12-11T23:36:03.539791+00:00"
 }

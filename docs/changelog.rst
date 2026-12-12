@@ -324,7 +324,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 * ``benchmarks/run_schelling_examples.py`` times a step of the Schelling
   example that ships with Mesa 3 and of AMBER's two Schelling examples. On an
   Apple M2 Pro with Mesa 3.5.4, a step with 8,000 households takes 12 ms in
-  Mesa's example, 0.68 ms in ``examples/schelling_vectorized.py`` and 46 ms in
+  Mesa's example, 0.66 ms in ``examples/schelling_vectorized.py`` and 47 ms in
   ``examples/segregation_model.py``. With 80 households Mesa's example is the
   fastest of the three. Results: ``benchmarks/results/schelling_examples.json``.
 * ``docs/from_agentpy.rst`` no longer says that Mesa has schedulers, which
@@ -417,9 +417,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   (an agent class with ``step()``, activated by ``self.agents.step()`` or
   Mesa's ``self.agents.do("step")``) in AMBER and Mesa 3, and checks that
   every lane ends in the same state. On an Apple M2 Pro at 100,000 agents and
-  50 steps, an own-field rule takes 0.21 s in AMBER and 0.71 s in Mesa 3.5.4;
-  the Boltzmann wealth exchange with a random partner takes 5.8 s in AMBER
-  and 1.4 s in Mesa. Results and figure: ``benchmarks/results/mesa_style.json``
+  50 steps, an own-field rule takes 0.19 s in AMBER and 0.76 s in Mesa 3.5.4;
+  the Boltzmann wealth exchange with a random partner takes 4.8 s in AMBER
+  and 1.7 s in Mesa. Results and figure: ``benchmarks/results/mesa_style.json``
   and ``.svg``.
 * ``agents.random()`` draws an index into the kept agent ids instead of
   converting every id to a Python list on each call. With a NumPy generator

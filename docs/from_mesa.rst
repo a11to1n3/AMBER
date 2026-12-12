@@ -292,22 +292,22 @@ Speed
 -----
 
 Which framework is faster depends on how the rule is written. All times
-below are from an Apple M2 Pro with Python 3.13, Mesa 3.5.4 and the
-development version of AMBER after 0.8.0: commit ``b6bbf5b`` for the same
-agent code, ``597db25`` for Schelling's model. On AMBER 0.8.0, rules in the
-Python loop are much slower, and the own-field rule below is one of them.
+below are from an Apple M2 Pro with Python 3.13, Mesa 3.5.4 and AMBER 0.9.0
+at commit ``9242652`` for the same agent code and for Schelling's model. On
+AMBER 0.8.0, rules in the Python loop are much slower, and the own-field rule
+below is one of them.
 
 **The same agent code.** ``benchmarks/run_mesa_style.py`` runs one agent
 class in both frameworks, activated in creation order, and checks that both
 end in the same state. Its exchange workload uses the agent class at the top
 of this page.
 
-A numeric rule on the agent's own field runs 2.7–3.8 times faster in AMBER
-than in Mesa from 10,000 agents up: 0.21 s instead of 0.71 s for 50 steps of
+A numeric rule on the agent's own field runs 2.9–4.5 times faster in AMBER
+than in Mesa from 10,000 agents up: 0.19 s instead of 0.76 s for 50 steps of
 100,000 agents. AMBER runs that rule as column operations. With 1,000 agents
 the two frameworks take the same time. The exchange, which writes another
-agent's field, runs 3.4–4.2 times slower in AMBER than in Mesa: 5.8 s instead
-of 1.4 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
+agent's field, runs 2.6–3.3 times slower in AMBER than in Mesa: 4.8 s instead
+of 1.7 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
 the protocol.
 
 **Schelling's segregation model.** ``benchmarks/run_schelling_examples.py``
@@ -327,26 +327,26 @@ neighbours to be of its own group.
      - AMBER, column operations
      - AMBER, method per household
    * - 80
-     - 0.084
-     - 0.20
-     - 0.74
+     - 0.082
+     - 0.19
+     - 0.76
    * - 720
-     - 0.86
-     - 0.25
-     - 4.4
+     - 0.85
+     - 0.23
+     - 4.5
    * - 8,000
      - 12
-     - 0.68
-     - 46
+     - 0.66
+     - 47
    * - 72,000
-     - 170
+     - 160
      - 4.2
      - 430
 
 With 80 households, Mesa's example is the fastest of the three. From 720
-households up, the column version is 3 to 41 times faster than Mesa's
+households up, the column version is 4 to 38 times faster than Mesa's
 example, and more so the larger the grid. The method-per-household version is
-2.5 to 5.1 times slower than Mesa's example at those sizes.
+2.7 to 5.3 times slower than Mesa's example at those sizes.
 
 The three models differ in detail, so the table compares what a step costs
 and not identical runs. Mesa's example and the method-per-household version
