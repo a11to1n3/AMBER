@@ -39,15 +39,52 @@ def test_every_lane_ends_in_the_same_state(runner, tmp_path):
         assert cell["minimum_s"] <= cell["median_s"] <= cell["maximum_s"]
     batched = {(cell["workload"], cell["n"]): cell["auto_batch"]
                for cell in report["cells"] if cell["lane"] == "amber"}
-    # The own-field rule runs as one batch per step; the exchange reads the
-    # shared random stream and runs in the Python loop.
+    # The own-field rule and the random-partner exchange each run as one batch
+    # per step. The exchange pass makes the same draws as the Python loop.
     assert all(batched["decay", n]["batches"] == 4 for n in (64, 300))
-    assert all(batched["exchange", n]["batches"] == 0 for n in (64, 300))
-    assert {entry["kind"] for entry in batched["exchange", 300]["fallbacks"]} == {"shared_random"}
+    assert all(batched["exchange", n]["batches"] == 4 for n in (64, 300))
+    assert all(batched["exchange", n]["agent_calls"] == 4 * n for n in (64, 300))
+    assert all(batched["exchange", n]["fallbacks"] == [] for n in (64, 300))
     # Records name paths relative to the repository, not local directories.
     assert not Path(report["environment"]["ambr_path"]).is_absolute()
-    assert all(not Path(entry["file"]).is_absolute()
-               for entry in batched["exchange", 300]["fallbacks"])
+    assert runner.relative(runner.ROOT / "src" / "ambr" / "model.py") == "src/ambr/model.py"
+
+
+def _rng_digest(rng):
+    import hashlib
+
+    import numpy as np
+
+    version, state, gauss = rng.getstate()
+    digest = hashlib.sha256()
+    digest.update(int(version).to_bytes(4, "little"))
+    digest.update(np.asarray(state, dtype=np.uint32).tobytes())
+    if gauss is None:
+        digest.update(b"\x00")
+    else:
+        digest.update(b"\x01")
+        digest.update(np.float64(gauss).tobytes())
+    return digest.hexdigest()
+
+
+def test_exchange_final_state_is_pinned(runner):
+    # Release loop at d9835a9, n=128, 15 steps, seed 42. Wealth is the int64
+    # column in id order. The RNG digest is the MT version, the state words
+    # and the cached Gaussian.
+    wealth_hash = "3ebba34cf4dc4334d1fbc235d4d20f823b531aec39523507247e566071585621"
+    rng_hash = "81d37acd858b31cceae573d39c8929a1abde2305caa530b6dc5aaa6b06a22a4a"
+    for auto_batch in (True, False):
+        model = runner.AmberModel({
+            "n": 128, "workload": "exchange", "steps": 15, "seed": 42, "show_progress": False,
+        })
+        results = model.run(auto_batch=auto_batch)
+        wealth = results.agents.sort("id")["wealth"].to_numpy()
+        assert wealth.dtype == runner.np.int64 and int(wealth.sum()) == 128
+        assert runner.digest(wealth) == wealth_hash
+        assert _rng_digest(model.random) == rng_hash
+        if auto_batch:
+            assert results.info["auto_batch"]["batches"] == 15
+            assert results.info["auto_batch"]["fallbacks"] == []
 
 
 def test_an_existing_report_is_not_overwritten(runner, tmp_path):

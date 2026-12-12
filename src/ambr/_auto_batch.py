@@ -7,6 +7,7 @@ from inspect import getattr_static
 from itertools import islice, takewhile
 from math import isfinite
 import operator
+import random
 import sys
 from sys import getprofile, gettrace
 from types import CodeType, FunctionType
@@ -163,6 +164,25 @@ _DYNAMIC_METHOD = _Reason(
 _BORROWED = _Reason(
     "column_data", "A batched field is borrowed with agents.borrow() in this step.",
 )
+_GIFT_LIST = _Reason(
+    "partner_list",
+    "The exchange draws from a model list that is not the agents of this sweep in sweep order. "
+    "The Python loop runs the method.",
+)
+_GIFT_RNG = _Reason(
+    "shared_random",
+    "model.random is not the model's random.Random, so the exchange runs in the Python loop.",
+)
+_GIFT_GPU = _Reason(
+    "column_data",
+    "This exchange runs as a pass over the host column. A GPU run keeps it in the Python loop.",
+)
+_GIFT_JUMPS = {"POP_JUMP_IF_FALSE", "POP_JUMP_FORWARD_IF_FALSE"}
+_GIFT_SKIP = _IGNORED_OPS | {"PRECALL", "PUSH_NULL"}
+_GIFT_CALLS = {"CALL", "CALL_FUNCTION", "CALL_METHOD"}
+_GIFT_ATTRS = {"LOAD_ATTR", "LOAD_METHOD"}
+_AUG_COPY = {("COPY", 1), ("DUP_TOP", None)}
+_AUG_SWAP = {("SWAP", 2), ("ROT_TWO", None)}
 
 
 def _not_memory(field):
@@ -1185,6 +1205,241 @@ def _apply_clipped_draw_plan(agents, method, plan, cls, state, frame, ids, bindi
     return None
 
 
+class _GiftPlan(NamedTuple):
+    """A gift of a constant from an agent's own integer field to one partner.
+
+    The partner is ``self.model.random.choice(self.model.<list>)``. The list
+    has to be the sweep's agents in sweep order, so the index ``choice`` would
+    return is the row of the field.
+    """
+
+    field: str
+    threshold: int
+    list_attr: str
+    delta: int
+
+
+def _comparison(op):
+    if op.argval in _COMPARISONS:
+        return op.argval
+    text = op.argrepr
+    if text.startswith("bool(") and text.endswith(")"):
+        text = text[5:-1]
+    return text if text in _COMPARISONS else None
+
+
+def _gift_condition(ops, receiver):
+    """``self.<field> > <int>``, or ``None``."""
+    if len(ops) == 5 and ops[4].opname == "TO_BOOL":
+        ops = ops[:4]
+    if (
+        len(ops) != 4 or ops[0].opname not in _RECEIVER_LOADS or ops[0].argval != receiver
+        or ops[1].opname != "LOAD_ATTR" or ops[2].opname not in _CONSTANT_LOADS
+        or type(ops[2].argval) is not int or ops[3].opname != "COMPARE_OP"
+        or _comparison(ops[3]) != ">"
+    ):
+        return None
+    field = ops[1].argval
+    if type(field) is not str or field.startswith("_") or field in _AGENT_PROTECTED_ATTRS:
+        return None
+    return field, ops[2].argval
+
+
+def _aug_field(ops, index, local, which):
+    """One ``local.field += constant`` or ``-=``, or ``None``.
+
+    Return the index after the statement, the field and the positive constant.
+    """
+    if index >= len(ops) or ops[index].opname not in _RECEIVER_LOADS or ops[index].argval != local:
+        return None
+    index += 1
+    if index >= len(ops) or (ops[index].opname, ops[index].arg) not in _AUG_COPY:
+        return None
+    index += 1
+    if index >= len(ops) or ops[index].opname != "LOAD_ATTR":
+        return None
+    field = ops[index].argval
+    index += 1
+    if index >= len(ops) or ops[index].opname not in _CONSTANT_LOADS or type(ops[index].argval) is not int:
+        return None
+    delta = ops[index].argval
+    index += 1
+    if index >= len(ops):
+        return None
+    op = ops[index]
+    if which == "+=":
+        matches = op.opname == "INPLACE_ADD" or (op.opname == "BINARY_OP" and op.argrepr == "+=")
+    else:
+        matches = op.opname == "INPLACE_SUBTRACT" or (op.opname == "BINARY_OP" and op.argrepr == "-=")
+    if not matches:
+        return None
+    index += 1
+    if index >= len(ops) or (ops[index].opname, ops[index].arg) not in _AUG_SWAP:
+        return None
+    index += 1
+    if index >= len(ops) or ops[index].opname != "STORE_ATTR" or ops[index].argval != field:
+        return None
+    return index + 1, field, delta
+
+
+def _gift_body(ops, receiver, field):
+    """The choice and the two updates, or ``None``."""
+    index = 0
+
+    def take(names, arg=_MISSING):
+        nonlocal index
+        if index >= len(ops) or ops[index].opname not in names:
+            return None
+        if arg is not _MISSING and ops[index].argval != arg:
+            return None
+        op = ops[index]
+        index += 1
+        return op
+
+    def chain(names):
+        if take(_RECEIVER_LOADS, receiver) is None:
+            return False
+        return all(take(_GIFT_ATTRS, name) is not None for name in names)
+
+    if not chain(("model", "random", "choice")) or not chain(("model",)):
+        return None
+    list_op = take(_GIFT_ATTRS)
+    called = take(_GIFT_CALLS)
+    stored = take({"STORE_FAST"})
+    if (
+        list_op is None or called is None or called.arg != 1 or stored is None
+        or stored.argval == receiver or type(stored.argval) is not str
+    ):
+        return None
+    list_attr = list_op.argval
+    if (
+        type(list_attr) is not str or not list_attr or list_attr.startswith("_")
+        or list_attr in _AGENT_PROTECTED_ATTRS
+    ):
+        return None
+    added = _aug_field(ops, index, stored.argval, "+=")
+    if added is None:
+        return None
+    index, add_field, delta = added
+    removed = _aug_field(ops, index, receiver, "-=")
+    if removed is None:
+        return None
+    index, sub_field, sub_delta = removed
+    if index != len(ops) or add_field != field or sub_field != field or sub_delta != delta:
+        return None
+    return list_attr, delta
+
+
+@lru_cache(maxsize=256)
+def _gift_plan(code: CodeType) -> Optional[_GiftPlan]:
+    """Recognize a gift of a constant to one agent drawn with ``model.random.choice``."""
+    unsupported = CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    if (
+        code.co_argcount != 1 or code.co_kwonlyargcount or code.co_flags & unsupported
+        or getattr(code, "co_exceptiontable", b"")
+    ):
+        return None
+    instructions = [op for op in dis.get_instructions(code) if op.opname not in _GIFT_SKIP]
+    end = _return_size(instructions)
+    if not end or len(instructions) > 64:
+        return None
+    jump_at = next((i for i, op in enumerate(instructions) if op.opname in _GIFT_JUMPS), None)
+    if jump_at is None or instructions[jump_at].argval != instructions[-end].offset:
+        return None
+    receiver = code.co_varnames[0]
+    compared = _gift_condition(instructions[:jump_at], receiver)
+    if compared is None:
+        return None
+    field, threshold = compared
+    body = instructions[jump_at + 1:-end]
+    body_end = _return_size(body)
+    if not body_end:
+        return None
+    parsed = _gift_body(body[:-body_end], receiver, field)
+    if parsed is None or not _MIN_I64 <= threshold <= _MAX_I64:
+        return None
+    list_attr, delta = parsed
+    if not 0 < delta <= _MAX_I64:
+        return None
+    return _GiftPlan(field, threshold, list_attr, delta)
+
+
+def _same_agents(partners, objects):
+    """True when ``partners`` is the sweep's agent objects in sweep order."""
+    if type(partners) is not list or len(partners) != len(objects):
+        return False
+    for partner, agent in zip(partners, objects):
+        if partner is not agent:
+            return False
+    return True
+
+
+def _give_in_order(values, randrange, threshold, delta):
+    """Move ``delta`` from each value above ``threshold`` to ``randrange(len(values))``.
+
+    ``random.Random.randrange(n)`` consumes the same draw as ``choice`` on a
+    sequence of length ``n``.
+    """
+    count = len(values)
+    for index in range(count):
+        if values[index] > threshold:
+            chosen = randrange(count)
+            values[chosen] += delta
+            values[index] -= delta
+
+
+def _std_random(rng):
+    """True when ``rng`` is a ``random.Random`` whose ``choice`` and ``randrange`` are its own.
+
+    ``choice(seq)`` is ``seq[randrange(len(seq))]``. The pass calls ``randrange``
+    and writes that index, so a replacement of either method stays in the loop.
+    """
+    if type(rng) is not random.Random:
+        return False
+    choice = getattr(rng, "choice", None)
+    draw = getattr(rng, "randrange", None)
+    return (
+        getattr(choice, "__func__", None) is random.Random.choice
+        and getattr(draw, "__func__", None) is random.Random.randrange
+    )
+
+
+def _apply_gift(agents, plan, state, frame, ids, bindings):
+    """Apply a gift plan. Return ``None``, or the reason the Python loop runs.
+
+    Every refusal happens before the first draw. A later miss could not be
+    replayed: the stream and the column would already have moved.
+    """
+    execution = state["_execution"]
+    if execution.config.device == "gpu":
+        return _GIFT_GPU
+    if plan.field in execution.borrowed_columns:
+        return _BORROWED
+    column = _read_column(frame, state["_pending_writes"], ids, plan.field)
+    if column is None:
+        return _not_int64(plan.field)
+    if not _same_agents(state.get(plan.list_attr), agents._agent_objects):
+        return _GIFT_LIST
+    if getattr_static(type(agents.model), "random", _MISSING) is not Model.__dict__["random"]:
+        return _GIFT_RNG
+    rng = state.get("random")
+    if not _std_random(rng):
+        return _GIFT_RNG
+    count = column.len()
+    span = plan.delta * count
+    low, high = column.min(), column.max()
+    # Each agent gives at most once, so one cell can move by less than ``span``.
+    # The bound is wide on purpose: it refuses before any draw.
+    if low - span < _MIN_I64 or high + span > _MAX_I64:
+        return _overflow(plan.field)
+    values = column.to_list()
+    _give_in_order(values, rng.randrange, plan.threshold, plan.delta)
+    _queue_batch_columns(state["_pending_writes"], frame, ids, bindings, [
+        pl.Series(plan.field, values, dtype=pl.Int64)
+    ])
+    return None
+
+
 def try_batch(agents, method_name: str) -> int:
     """Apply an equivalent batch and return the number of calls replaced.
 
@@ -1236,12 +1491,15 @@ def _batch(agents, method_name):
     clipped_plan = _clipped_draw_plan(method.__code__) if plan is None else ()
     push_plan = _memory_push_plan(method.__code__) if plan is None and not clipped_plan else ()
     rule = None
+    gift = None
     if plan is None and not clipped_plan and not push_plan:
         rule = _rule_plan(method.__code__)
         if rule is None:
-            if _wrapped(method) is not None:
-                return 0, _decorated(method)
-            return 0, _method_reason(method.__code__)
+            gift = _gift_plan(method.__code__)
+            if gift is None:
+                if _wrapped(method) is not None:
+                    return 0, _decorated(method)
+                return 0, _method_reason(method.__code__)
     if plan is not None:
         fields = _plan_fields(plan)
     elif clipped_plan:
@@ -1250,8 +1508,10 @@ def _batch(agents, method_name):
         fields = {push.memory for push in push_plan} | {
             push.field for push in push_plan if push.field is not None
         }
-    else:
+    elif rule is not None:
         fields = set(rule.fields)
+    else:
+        fields = {gift.field}
     reason = _claim_fields(agents, cls, fields)
     if reason is not None:
         return 0, reason
@@ -1273,8 +1533,10 @@ def _batch(agents, method_name):
             rule = _rule_plan(method.__code__)
             if rule is not None and rule.fields <= fields:
                 reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
-    else:
+    elif rule is not None:
         reason = _apply_rule(agents, rule, method, state, frame, ids, bindings)
+    else:
+        reason = _apply_gift(agents, gift, state, frame, ids, bindings)
     if reason is not None:
         return 0, reason
     state["_auto_batches"] += 1
