@@ -22,7 +22,8 @@ python:
       extra_requirements:
         - dev
 
-# Optional but recommended, declare the formats you want to build
+# htmlzip is built with the HTML. PDF is omitted. The latex builder
+# fails while reading docs/_static/logo/README.md, and Read the Docs
+# then withholds the HTML.
 formats:
-  - pdf
   - htmlzip
