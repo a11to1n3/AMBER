@@ -130,7 +130,8 @@ The run call chooses how a model executes:
 
 - **Automatic batching** of supported agent rules on CPU and GPU, such as
   own-field updates with `if`/`elif`/`else` over integer, float and Boolean
-  fields, and bounded random walks, with the Python loop's results
+  fields, bounded random walks, and, on CPU, a gift of a constant to one
+  agent drawn with `model.random.choice`, with the Python loop's results
   ([which rules](https://ambr.readthedocs.io/en/latest/going_faster.html)).
 - **Column operations** when you want them: `agents.where(...)`,
   `agents.at[ids].scatter_add(...)` and a `step_vectorized()` hook.

@@ -85,6 +85,43 @@ Boolean constants:
            else:
                self.wealth = self.wealth + 0.1
 
+One transfer between agents also batches. The method tests one of its own
+integer fields with ``>``, draws one agent with ``self.model.random.choice``
+from a list of every agent of the sweep in that order, adds a positive
+integer constant to that agent's field and subtracts the same constant from
+its own:
+
+.. code-block:: python
+
+   import ambr as am
+
+   class Person(am.Agent):
+       def setup(self):
+           self.wealth = 1
+
+       def step(self):
+           if self.wealth > 0:
+               other = self.model.random.choice(self.model.everyone)
+               other.wealth += 1
+               self.wealth -= 1
+
+   class Gift(am.Model):
+       def setup(self):
+           self.add_agents(64, agent_class=Person)
+           self.everyone = list(self.agents)
+
+       def step(self):
+           self.agents.step()
+
+   Gift({"seed": 1, "steps": 1}).run()
+
+The pass walks the agents in order, draws only for agents that pass the test,
+and writes the column once. It leaves the same wealth and the same
+``random.Random`` state as the Python loop. It does not run for fewer than
+64 agents, when ``model.random`` is not a ``random.Random`` whose ``choice``
+and ``randrange`` are the originals, when the list is not those agents in
+that order, while a contract monitor is recording, or on a GPU run.
+
 A batch writes each field only for the agents that assign it, and gives the
 same agent table and the same values on the agent objects as the Python loop.
 A batch that writes a field for every agent stores the new values on the
@@ -99,8 +136,8 @@ divides by zero (Python raises ``ZeroDivisionError``), when an integer result
 leaves the Int64 range (Python integers grow), when an integer beyond 2**53
 meets a float, or when a value's type differs from its column's, such as an
 ``int`` assigned to a Float64 field. The original Python loop also handles
-other methods, including transfers between agents, shared random draws, and
-methods with custom attribute access. Monitoring and debuggers retain the
+other methods, including other transfers between agents, shared random draws,
+and methods with custom attribute access. Monitoring and debuggers retain the
 Python calls.
 Inspect ``results.info["auto_batch"]`` for the number of batches and agent
 calls replaced, or use ``run(auto_batch=False)`` to compare with the loop.
@@ -127,7 +164,8 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
   model, or a global variable, or assigns an item of a container held by the
   model, such as ``self.model.counts[k] += 1``.
 * ``shared_random``: the method draws from a stream shared by all agents, such
-  as ``self.model.random``; use keyed draws instead.
+  as ``self.model.random``, and is not the one-partner gift above; use keyed
+  draws instead.
 * ``unsupported_operation``: the method contains a construct that no batched
   form has, such as a call to a function other than ``abs()``, ``min()`` and
   ``max()``, a loop, a ``match`` statement, the ``**`` operator, a string
@@ -138,6 +176,8 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``call_arguments``: the call passes arguments to the method.
 * ``agent_selection``: the call runs on a selection such as ``where(...)``
   or on an agent list other than ``model.agents``.
+* ``partner_list``: the exchange above draws from a model list that is not
+  the agents of the sweep in sweep order.
 * ``contract_check``: ``run(contract=...)`` records every call.
 * ``debugger``: a debugger, tracer, profiler or coverage tool is active.
 * ``custom_attribute_access``: the agent or model class changes attribute

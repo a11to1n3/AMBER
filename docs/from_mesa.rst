@@ -307,8 +307,11 @@ than in Mesa from 10,000 agents up: 0.19 s instead of 0.76 s for 50 steps of
 100,000 agents. AMBER runs that rule as column operations. With 1,000 agents
 the two frameworks take the same time. The exchange, which writes another
 agent's field, runs 2.6–3.3 times slower in AMBER than in Mesa: 4.8 s instead
-of 1.7 s for 50 steps of 100,000 agents. :doc:`benchmarks` has the figure and
-the protocol.
+of 1.7 s for 50 steps of 100,000 agents. Those exchange times are for that
+commit, when the exchange stayed in the Python loop. ``run()`` now applies
+this exchange as one sequential pass per step, with the same draws and the
+same wealth as ``run(auto_batch=False)``. :doc:`benchmarks` has the figure
+and the protocol.
 
 **Schelling's segregation model.** ``benchmarks/run_schelling_examples.py``
 times a step of the Schelling example that ships with Mesa and of AMBER's two

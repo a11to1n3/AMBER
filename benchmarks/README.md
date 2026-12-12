@@ -156,9 +156,10 @@ in Mesa 3). Both frameworks run the same agent code.
   as column operations.
 - **Random-partner exchange** (`exchange`): the Boltzmann wealth model. An
   agent with wealth gives one unit to a partner drawn with
-  `self.model.random.choice` from a list of the agents. The method writes
-  another agent's field and draws from the shared random stream, so AMBER
-  runs it in the Python loop with or without automatic batching.
+  `self.model.random.choice` from a list of the agents. The published
+  `exchange` column below is commit `9242652`, when both AMBER lanes stayed
+  in the Python loop. A rerun of the `amber` lane now uses one sequential
+  pass with the same draws. `amber-loop` is still one Python call per agent.
 
 Each case uses seed 42, 50 steps and five timed runs after two warm-ups, with
 the lane order rotated between repeats and a 600-second guard. Wall time

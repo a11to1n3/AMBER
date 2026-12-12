@@ -19,9 +19,11 @@ Workloads
 ``exchange``
     The Boltzmann wealth model: an agent with wealth gives one unit to a
     partner drawn with ``self.model.random.choice`` from a list of the agents.
-    The method writes another agent's field, so AMBER runs it in the Python
-    loop. Both frameworks seed ``model.random`` as ``random.Random(seed)``
-    and draw nothing else from it, so the runs make the same draws.
+    With automatic batching, AMBER applies that gift as one sequential pass.
+    The pass makes the same draws as the Python loop, which is the
+    ``amber-loop`` lane. Both frameworks seed ``model.random`` as
+    ``random.Random(seed)`` and draw nothing else from it, so the runs make
+    the same draws.
 
 Lanes
 -----

@@ -24,17 +24,20 @@ creation order (``self.agents.step()`` in AMBER, ``self.agents.do("step")`` in
 Mesa 3). Both frameworks run the same agent code. The own-field rule
 (``if self.wealth > 0.5: self.wealth = self.wealth * 0.99``, ``else:
 self.wealth = self.wealth + 0.1``) runs as column operations in AMBER. The
-random-partner exchange, the Boltzmann wealth model, writes another agent's
-field and draws from the shared ``model.random`` stream, so AMBER runs it in
-the Python loop.
+random-partner exchange gives one unit of wealth to an agent drawn with
+``model.random.choice`` from a list of the same agents in the same order.
+``run()`` applies that exchange as one sequential pass per step, with the
+same draws as the Python loop. ``run(auto_batch=False)`` stays one Python
+call per agent.
 
-From 10,000 agents up, AMBER runs the own-field rule 2.9–4.5 times faster
-than Mesa 3.5.4: 0.19 s instead of 0.76 s at 100,000 agents. The exchange
-runs about three times slower than in Mesa: 4.8 s instead of 1.7 s at 100,000
-agents. In the Python loop, each write of an agent field and each read of
-``model.random`` costs more in AMBER than a plain attribute access does in
-Mesa. Both frameworks seed ``model.random`` as ``random.Random(42)``, and
-all lanes end in the same final state in every case. See
+The figure below is a measurement of AMBER 0.9.0 at commit ``9242652``,
+before that pass. From 10,000 agents up, AMBER ran the own-field rule 2.9–4.5
+times faster than Mesa 3.5.4: 0.19 s instead of 0.76 s at 100,000 agents. The
+exchange ran about three times slower than in Mesa: 4.8 s instead of 1.7 s at
+100,000 agents. In the Python loop, each write of an agent field and each
+read of ``model.random`` cost more in AMBER than a plain attribute access
+does in Mesa. Both frameworks seeded ``model.random`` as ``random.Random(42)``,
+and all lanes ended in the same final state in every case. See
 ``benchmarks/README.md`` for the table and the commands.
 
 .. figure:: ../benchmarks/results/mesa_style.svg
@@ -43,8 +46,8 @@ all lanes end in the same final state in every case. See
    Medians and min–max whiskers from five timed runs after two warm-ups at
    seed 42. All runs cover 50 steps from construction through the read of
    every agent's final wealth, on an Apple M2 Pro with AMBER 0.9.0 at commit
-   ``9242652``. In panel (b) the two AMBER lines coincide: the exchange runs
-   in the Python loop with or without automatic batching.
+   ``9242652``. In panel (b) the two AMBER lines coincide: at that commit the
+   exchange ran in the Python loop with or without automatic batching.
 
 Schelling examples
 ------------------

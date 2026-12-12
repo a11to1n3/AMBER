@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- An agent method that gives a positive integer constant from one of its own
+  Int64 fields to one agent runs as one sequential pass when automatic
+  batching is on. The method tests that field with `>`, draws the agent with
+  `self.model.random.choice` from a list of the sweep's agents in sweep order,
+  adds the constant to that agent's field and subtracts it from its own. The
+  pass makes the same draws and leaves the same values as the Python loop.
+  `run(auto_batch=False)`, `run(contract="check")`, sweeps of fewer than 64
+  agents, a `model.random` that is not `random.Random` or whose `choice` or
+  `randrange` has been replaced, a list in any other order, and a GPU run stay
+  in the Python loop.
+
 ## v0.9.0 - 2026-12-12
 
 - AMBER has a logo, an ant carrying a drop of amber, and a pattern of drops
