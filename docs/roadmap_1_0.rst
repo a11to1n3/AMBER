@@ -18,8 +18,8 @@ Goals for 1.0
 3. **Stable public surface** — :doc:`public_api` + :doc:`versioning`.
 4. **Legacy purge** — remove every entry in
    :mod:`ambr.deprecation_inventory`.
-5. **One story** — package docs are the software source of truth
-   (:doc:`paper_and_package`).
+5. **Paper and package.** :doc:`benchmarks` says the arXiv table measured
+   an earlier release at a smaller population.
 
 Version train
 -------------
@@ -171,7 +171,6 @@ Checklist before tagging 1.0.0
 * [ ] ``scripts/run_gpu_claims.py`` green on CUDA hardware
 * [ ] Batched and GPU runs of the reference models match the Python loop at
   every step (``compare_modes``)
-* [ ] :doc:`paper_and_package` reviewed
 * [ ] CHANGELOG ``v1.0.0`` with migration notes
 
 Contributors: prefer canonical APIs only in new code and examples.

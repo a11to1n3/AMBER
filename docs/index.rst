@@ -129,7 +129,6 @@ Table of Contents
    environments_schelling
    tutorial
    reproducibility
-   paper_and_package
    versioning
    public_api
    roadmap_1_0
