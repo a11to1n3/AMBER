@@ -26,29 +26,30 @@ stacks — those are optional for this directory.
 
 Missing optional software → that framework is **skipped**, not timed as zero.
 
-## Missing cells (not zeros)
+## Missing cells
 
-Large-N multi-framework runs may **OOM** (e.g. mesa-frames SIR ≥100k) or hit
-per-run **budgets**. Do not impute missing cells as 0 s. Prefer JSON rows that
-record a status, or document skips in the campaign notes.
+Large multi-framework runs may run out of memory (for example, mesa-frames SIR
+at 100,000 agents or more) or hit a per-run time budget. A missing cell has
+no recorded time. Prefer JSON rows that record a status, or write down which
+runs were skipped.
 
-## Headline README numbers (single source of truth)
+## 10 million agent comparison
 
-**Only these files** back the package README / Sphinx headline table:
+These files are the 10 million agent comparison of AMBER on GPU with FLAME GPU 2.
+Each file has 10 runs, and every sample is kept.
 
-| File | Role |
-|------|------|
-| `results/benchmark_results_snapshot_correct_10run_10m.json` | **Source of truth** (10 runs, 10M, AMBER GPU vs FLAME) |
-| `results/summary_table_snapshot_correct_10run_10m.md` | Human-readable summary of that JSON |
+| File | What it holds |
+|------|----------------|
+| `results/benchmark_results_snapshot_correct_10run_10m.json` | 10 runs at 10 million agents, AMBER on GPU and FLAME GPU 2 |
+| `results/summary_table_snapshot_correct_10run_10m.md` | The same runs, as a table |
 
-**Do not** mix in `results/summary_table.md` or other campaign JSONs when quoting
-headline speedups — those are **exploratory / historical** (different protocols,
-peers, or incomplete cells). Schelling ratios in the snapshot are
-setup-inclusive for the FLAME harness — exploratory, not pure kernel speedup.
+`results/summary_table.md` uses trimmed means, other peers, and cells that did
+not finish. Quote those times with that file, under its own protocol. The Schelling
+ratio in the 10 million agent table includes FLAME's Python setup.
 
-### GPU claim verification (CUDA host)
+### GPU samples
 
-Default CI has no GPU. On a machine with NVIDIA + CuPy:
+The default tests do not run on a GPU. On a machine with NVIDIA and CuPy:
 
 ```bash
 pip install -e '.[perf,gpu]'   # or cupy-cuda12x / cuda13x matching the driver
@@ -91,56 +92,27 @@ python run_all_frameworks.py --agents 10000000 --steps 50 --runs 10 \
 2. **SIR Epidemic** — Spatial disease spread model
 3. **Random Walk** — Basic 2D random walk
 
-## Correctness audit
+## Correctness checks
 
-Runtime numbers are meaningless if two frameworks are computing different
-things. Before reporting any timings, every framework in this repo is run
-through [`correctness_check.py`](correctness_check.py), which executes each
-model at a fixed `(n=500, steps=50, initial_infected=5)` configuration and
-checks observable invariants:
+[`correctness_check.py`](correctness_check.py) runs each model at `n=500`,
+`steps=50`, and `initial_infected=5` before a framework is timed. It checks:
 
-* **wealth_transfer** — total wealth must equal `n × initial_wealth` (strict
-  Boltzmann conservation). All seven frameworks report `total=500`, `mean=1.00`.
-* **random_walk** — all agent positions must be inside `[0, world_size]`.
-  All seven frameworks report `out_of_bounds = 0`.
-* **sir_epidemic** — `S + I + R` must equal `n`, and initial `I` must equal
+* **wealth_transfer.** Total wealth equals `n * initial_wealth`. All seven
+  frameworks report `total=500` and `mean=1.00`.
+* **random_walk.** Every position stays inside `[0, world_size]`. All seven
+  frameworks report `out_of_bounds = 0`.
+* **sir_epidemic.** `S + I + R` equals `n`, and the initial `I` equals
   `initial_infected`. All seven frameworks report `total=500`.
 
-Three correctness bugs in the checked-in **SimPy** benchmarks were found and
-fixed during this audit before timing was repeated:
+Every framework passes these checks before it is timed. The master runner
+passes `--steps` and `--agents` through to Agents.jl. SimPy, Melodie, and
+Agents.jl use the same independent x and y displacement as AMBER, AgentPy,
+and Mesa. Agents.jl uses the same run count and the same slowest-sample trim
+as the Python frameworks.
 
-1. **`wealth_transfer` race condition.** The original SimPy `wealth_agent`
-   kept a local `wealth` counter and only ever decremented it, silently
-   discarding all gifts it received from other agents. Over 50 steps, 47%
-   of the population's wealth simply disappeared — total went from 500 to
-   265. Fixed by reading the shared dict each iteration.
-2. **`random_walk` missing boundary clamp.** The SimPy walker never clamped
-   its position, so agents drifted outside `[0, 100]`. 47/500 agents were
-   out of bounds after 50 steps. Fixed by adding the clamp every other
-   framework uses.
-3. **`sir_epidemic` 100 % initially infected.** A hardcoded
-   `status = 1 # Force 100% infected for Dense Benchmark` line meant every
-   SimPy agent started infected — the SIR dynamics were reduced to "wait 14
-   steps for everyone to recover" with no actual infection spread. Fixed
-   to match the other frameworks' `initial_infected = 5` semantics.
-
-A fourth issue was a **step-count mismatch for Agents.jl**: the Julia
-script had `steps=100` hardcoded into its `run_benchmarks` call, meaning
-every Agents.jl timing reported in older runs was for twice the work the
-Python frameworks were doing. The script now accepts `--steps` and
-`--agents` on the command line and the master runner passes them through.
-
-A later audit also aligned the **random-walk and SIR movement kernel**:
-SimPy, Melodie, and Agents.jl now use the same independent x/y displacement
-as AMBER, AgentPy, and Mesa. Agents.jl now also uses the same run count and
-slowest-sample trim protocol as the Python frameworks.
-
-After these fixes, every framework passes the structural invariants used for
-timing admission. The SIR benchmark still has a documented update-ordering
-caveat: AMBER (vectorized) and Melodie use a synchronous infection phase,
-while the other implementations use sequential/asynchronous infection. Treat
-the SIR timings as a comparison of the same spatial epidemic workload class,
-not as proof of identical stochastic trajectories.
+AMBER's vectorized SIR and Melodie infect in one synchronous phase. The other
+implementations infect one agent at a time. Read the SIR times as the same
+spatial epidemic workload. Each framework keeps its own trajectory.
 
 ## Published results
 
@@ -297,30 +269,32 @@ agent row.
 
 ### Matched-rule framework scaling
 
-The Round 75 RTX 5090 campaign timed AMBER `0.5.2+fix.11` in GPU,
-vectorized CPU, and loop CPU modes alongside AgentPy, Agents.jl, FLAME GPU 2,
-Melodie, Mesa, mesa-frames, and SimPy. Each port passed 1,007 shared-draw
-reference cases before admission to timing. The timed runs use each port's
-native execution and output assembly on the same workload rules.
+A 0.5.2 development build of AMBER was timed in GPU, vectorized CPU, and
+loop CPU modes, next to AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa,
+mesa-frames, and SimPy. Each port passed 1,007 shared-draw reference cases
+before it was timed. The timed runs use each port's own execution and output
+assembly on the same workload rules.
 
-The host had an NVIDIA RTX 5090 (driver 595.71.05) and AMD Ryzen Threadripper
-PRO 7965WX. The CPU lanes share the same four physical cores. Each case uses
-seed 42, 50 steps, and five timed runs after two warm-ups. Wall time includes
-construction, setup, steps, and final host export. The 600-second guard
-stopped 19 of 200 cells, with five larger cells skipped after a stop. The
-other 176 cells contribute a median and min–max whiskers.
+The host had an NVIDIA RTX 5090 (driver 595.71.05) and an AMD Ryzen
+Threadripper PRO 7965WX. The CPU lanes share the same four physical cores.
+Each case uses seed 42, 50 steps, and five timed runs after two warm-ups.
+Wall time includes construction, setup, steps, and final host export. A
+600-second guard stopped 19 of 200 cells. Five larger cells were skipped
+after a stop. The other 176 cells have a median, a minimum, and a maximum.
 
 [Timing samples and stop records](results/framework_scaling_fix11.json) ·
 [Scaling figure](results/framework_scaling_fix11.svg) ·
 [Plot script](plot_framework_scaling.py)
 
-The timing record comes from `evaluation/fix11-5090/complete-results.json`
-in the Round 75 evaluation archive. The archived workload drivers are from
-`a29811d8028380aab0ecd11aac652a83673be55f`. They load the installed AMBER
-`0.5.2+fix.11` wheel with SHA-256
+The workload drivers are commit
+`a29811d8028380aab0ecd11aac652a83673be55f`. They load an installed wheel
+whose SHA-256 is
 `7f16701b8d30fdfb2b4e70862d60ba361d153c90b26854e1370127946bb5331b`.
-Regenerate the figure with Matplotlib 3.11.1 and
-`python benchmarks/plot_framework_scaling.py` from the repository root.
+Regenerate the figure with Matplotlib 3.11.1 from the repository root:
+
+```bash
+python benchmarks/plot_framework_scaling.py
+```
 
 ### AMBER 0.6.0 automatic batching
 
@@ -334,47 +308,47 @@ repository root.
 
 ### Historical explicit GPU kernels at 10 million agents
 
-| File | Role |
-|------|------|
-| [`results/benchmark_results_snapshot_correct_10run_10m.json`](results/benchmark_results_snapshot_correct_10run_10m.json) | **Authoritative** 10M AMBER (GPU) vs FLAME, 10 runs, all samples |
-| [`results/summary_table_snapshot_correct_10run_10m.md`](results/summary_table_snapshot_correct_10run_10m.md) | Human-readable summary of that JSON |
+| File | What it holds |
+|------|----------------|
+| [`results/benchmark_results_snapshot_correct_10run_10m.json`](results/benchmark_results_snapshot_correct_10run_10m.json) | 10 runs of AMBER on GPU and FLAME GPU 2 at 10 million agents. Every sample is kept. |
+| [`results/summary_table_snapshot_correct_10run_10m.md`](results/summary_table_snapshot_correct_10run_10m.md) | The same runs, as a table |
 
-Wealth / walk / SIR ≈ **1.8–2.1×** FLAME/AMBER. Schelling ≈ **63×** is
-**setup-inclusive / exploratory** — not the same claim class.
+On wealth, random walk, and SIR, AMBER is about 1.8 to 2.1 times faster than
+FLAME GPU 2. The speedup is the FLAME time divided by the AMBER time. The
+Schelling ratio is about 63 times. It includes FLAME's Python setup.
 
-### Exploratory multi-framework sweep (historical)
+### Older multi-framework sweep
 
-| File | Role |
-|------|------|
-| [`results/summary_table.md`](results/summary_table.md) | Broader 1k→10M multi-framework table (**trimmed** means; older absolute times) |
-| [`results/scaling_chart.png`](results/scaling_chart.png) | Chart for that exploratory sweep |
+| File | What it holds |
+|------|----------------|
+| [`results/summary_table.md`](results/summary_table.md) | A wider table from 1,000 to 10 million agents. Means are trimmed, and the times are older. |
+| [`results/scaling_chart.png`](results/scaling_chart.png) | The chart for that sweep |
 
-Do **not** mix absolute times from `summary_table.md` with the snapshot_correct
-headline without an explicit “different campaign/protocol” caption. Missing
-cells (OOM / budget) are not zeros.
+Those times use a different protocol from the 10 million agent comparison
+above. A missing cell has no recorded time. The run ran out of memory or hit
+its time budget.
 
-![Exploratory multi-framework scaling](results/scaling_chart.png)
+![Older multi-framework scaling](results/scaling_chart.png)
 
-## Polars Lazy GPU probe (not product path)
+## Polars GPU engine probe
 
-`try_polars_gpu.py` is a **cautionary** experiment comparing Polars Lazy
-`engine="gpu"` against AMBER's native `model.gpu()` path. It is **not**
-AMBER's agent GPU runtime and is not used for published charts. Prefer
-`step_vectorized` + `model.gpu().run()` for production models.
+`try_polars_gpu.py` compares Polars Lazy `engine="gpu"` with AMBER's
+`model.gpu()` path. Polars Lazy is not AMBER's agent GPU runtime, and the
+published charts do not use it. For a model, use `step_vectorized` and
+`model.gpu().run()`.
 
-## Interpreting the numbers
+## How to read the times
 
-* **Headline class:** wealth / walk / SIR under snapshot_correct protocol.
-* **Schelling:** often setup-inclusive for FLAME; treat ratios carefully.
-* **SIR:** AMBER uses **cell-list** infection (work O(N + C + P) in the scale
-  kernels). Peers may use different infection ordering — structural
-  correctness, not identical trajectories.
-* Object OOP frameworks (Mesa, AgentPy, …) typically drop out above 100k–1M.
-
-**Sync vs async SIR update semantics.** AMBER (vectorized) uses a
-**synchronous** infection phase; several peers use sequential/async infection.
-Both are valid discretizations; correctness checks population conservation
-rather than identical trajectories.
+* Wealth, random walk, and SIR in the 10 million agent table are the
+  comparable cases.
+* The Schelling ratio often includes FLAME's Python setup.
+* AMBER's SIR kernels use a cell list. The work grows as O(N + C + P), with
+  N agents, C cells, and P pairs. The vectorized SIR infects in one
+  synchronous phase. Several other frameworks infect one agent at a time.
+  The check is that the population is conserved. Each framework keeps its
+  own trajectory.
+* Mesa, AgentPy, and the other object frameworks usually stop above 100,000
+  to 1 million agents.
 
 ## Reproducing these numbers
 
@@ -394,12 +368,12 @@ python benchmarks/plot_scaling_with_gpu_schelling.py \
 
 - Generated timing files are machine-local. The published snapshots are linked
   in [Published results](#published-results).
-- `results/summary_table.md` — full large-N tables (**checked in**)
-- `results/scaling_chart.png` — exploratory multi-framework scaling plot
+- `results/summary_table.md` holds the wider large-population tables. It is checked in.
+- `results/scaling_chart.png` is the chart for that older sweep.
 
-**AMBER (GPU) (0.4.3+):** the main harness times the same vectorized models as
-AMBER (vectorized) via `model.gpu().run()`. Do not keep or cite interim split
-logs from before that change as current GPU numbers.
+From AMBER 0.4.3 on, the GPU row times the same vectorized models as the
+vectorized CPU row, through `model.gpu().run()`. Logs from before 0.4.3 time
+an earlier GPU method.
 
 **Dependencies:**
 
@@ -417,10 +391,10 @@ row and still produce a six-framework comparison.
 
 ## Semantics-aligned SIR and dynamic graph runners
 
-The headline SIR benchmark intentionally preserves the checked-in framework
-implementations, so it mixes synchronous, sequential, and event-scheduled SIR
-conventions. The split runner below fixes initial positions, movement deltas,
-and pair-level transmission draws, then reports sync and async rows separately:
+The main SIR benchmark keeps each framework's own infection update, so the
+rows mix synchronous, sequential, and event-scheduled SIR. The split runner
+below fixes initial positions, movement deltas, and pair-level transmission
+draws, then reports synchronous and asynchronous rows separately:
 
 ```bash
 python benchmarks/run_sir_schedule_variants.py --agents 500 1000 --steps 50 --runs 10 \

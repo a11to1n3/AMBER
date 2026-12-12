@@ -1,11 +1,10 @@
-# Large-N multi-framework scaling (exploratory / historical)
+# Older multi-framework scaling, from 1,000 to 10 million agents
 
-> **Not the package headline.** For README / Sphinx AMBER-vs-FLAME @ 10M with
-> all 10 samples retained, use
+> This table is an older sweep, and its means are trimmed. For the 10 million
+> agent comparison of AMBER on GPU with FLAME GPU 2, with all 10 samples kept,
+> use
 > [`summary_table_snapshot_correct_10run_10m.md`](summary_table_snapshot_correct_10run_10m.md)
-> and `benchmark_results_snapshot_correct_10run_10m.json`. Absolute times below
-> come from an older multi-framework sweep (trimmed means) and must not be
-> mixed with the snapshot_correct table without a protocol caption.
+> and `benchmark_results_snapshot_correct_10run_10m.json`.
 
 _NVIDIA RTX 5090, 50 steps, trimmed mean (10 runs; vectorized SIR @ 10M used 3 runs). AMBER native placement; SIR = cell-list (max_per_cell=64). Lower is better._
 
