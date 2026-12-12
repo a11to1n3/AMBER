@@ -619,13 +619,11 @@
   self.wealth * 0.99`, `else: self.wealth = self.wealth + 0.1` runs 20 steps
   over 100,000 agents in 0.04 s instead of 0.84 s in the Python loop (Mesa
   3.5.4: 0.23 s); with agent creation, the run takes 0.18 s (Mesa: 0.32 s). On
-  an NVIDIA RTX 3090 under `gpu()`, each step calls
-  `cupy.cuda.Device().synchronize()` before the clock stops. After a warm-up
-  run of the same size in the same process, the best of three runs of 20 steps
-  takes 0.033 s at 100,000 agents and 0.306 s at 1,000,000. The first step of
-  the best run takes 0.024 s and 0.26 s. Later steps take 0.45 ms and 2.5 ms.
-  The warm-up is the first run in that process, and its 20 steps take 0.19 s
-  and 0.47 s. Its first step takes 0.18 s and 0.43 s.
+  an NVIDIA RTX 3090 under `gpu()`, with the device synchronized after each
+  step, the 20 steps take 0.033 s at 100,000 agents and 0.31 s at 1,000,000
+  after a warm-up run of the same size in the same process (best of three).
+  The first run in a process takes 0.19 s and 0.47 s, almost all of it in its
+  first step.
 - A batched CPU sweep that updates every agent keeps each updated field as
   one pending column and makes the per-agent pending entries only when code
   reads or changes them one by one; the next batch and the flush read the
