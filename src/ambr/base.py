@@ -365,7 +365,7 @@ class Calls:
     which shows whose turn came.
     """
 
-    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "turns", "dropped")
+    __slots__ = ("agents", "positions", "repeated", "skipped", "source", "turns", "dropped", "held")
 
     def __init__(self, agents: List[Any], source: Any = None) -> None:
         self.agents = agents
@@ -379,6 +379,9 @@ class Calls:
         # The places of agents that were dropped before their turn came, by
         # object id: an agent put back into the list gets them back.
         self.dropped: Dict[int, List[int]] = {}
+        # Those agents, kept so a new agent cannot reuse a dropped agent's id
+        # and take its turn. The id of a freed object is free for the next one.
+        self.held: List[Any] = []
 
     def start(self) -> Any:
         """The iterator over ``agents`` that makes the calls."""
@@ -417,6 +420,7 @@ class Calls:
         waiting = [index for index in places if index >= begun]
         if waiting and self.turns is not None:
             self.dropped[id(agent)] = waiting
+            self.held.append(agent)
         for index in places:
             agents[index] = SkippedAgent(self, index)
 
