@@ -39,7 +39,8 @@ CPU acceleration with Numba (great on Mac)
 
 Modern Macs have **no CUDA** and AMBER does **not** use Apple Metal/MPS.
 The GPU lane requires **NVIDIA + CuPy** (``pip install 'ambr[gpu]'`` or a
-CUDA-matched wheel). Re-check GPU claim samples on a CUDA host with::
+CUDA-matched wheel). On a machine with NVIDIA and CuPy, re-run the GPU
+samples with::
 
    python scripts/run_gpu_claims.py --quick
 
@@ -314,13 +315,13 @@ Then either:
        results = model.gpu().run()
    else:
        results = model.cpu(mode="vectorized").run()
-   # Optional private GPU loop (only if the model defines one; not monitored):
+   # Optional private GPU loop. AMBER does not monitor it.
    # model.approve_fast_path("my-label").gpu().run(contract="off")
    #
-   # ``approve_fast_path(evidence)`` is **caller-attested**: AMBER records the
-   # label and requires it (plus ``contract="off"``) before private loops run.
-   # It does **not** verify equivalence to a reference trajectory.
-   # Re-check GPU claims on NVIDIA hardware:
+   # approve_fast_path records the label you pass. A private loop also
+   # needs contract="off". AMBER does not check that the private loop
+   # matches a reference run.
+   # On NVIDIA hardware:
    #   python scripts/run_gpu_claims.py --quick
 
 **B. Array-kernel model —** :class:`~ambr.lanes.ArrayKernelModel`::
