@@ -122,11 +122,11 @@ Verify lanes after install::
    print(am.__version__)
    am.print_status()                 # GPU? Numba?
    print(am.recommend(10_000))
-   # GPU claim samples (on an NVIDIA host with CuPy):
+   # On a machine with NVIDIA and CuPy:
    #   python scripts/run_gpu_claims.py --quick
 
-See :doc:`going_faster` for lanes, :doc:`reproducibility` for seed/device
-policy, and :doc:`paper_and_package` for paper vs package numbers.
+See :doc:`going_faster` for lanes, :doc:`reproducibility` for seeds and
+devices, and :doc:`benchmarks` for measured run times.
 
 Troubleshooting
 ---------------

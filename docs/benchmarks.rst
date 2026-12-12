@@ -5,14 +5,12 @@ AMBER stores the population in a columnar Polars DataFrame and automatically
 batches supported ordinary agent methods. The explicit vectorized lane
 (``step_vectorized`` / legacy ``step``) runs on GPU via ``model.gpu().run()``
 (:doc:`api/gpu`) with device-resident columns when **NVIDIA + CuPy** are
-available (not Apple Metal/MPS). Published AMBER (GPU) rows may use an
-explicit ``approve_fast_path(evidence)`` label before placement; the label is
-**caller provenance**, not a runtime certificate. Batched calibration is
-separate (:doc:`api/gpu_ensemble`).
+available (not Apple Metal/MPS). Batched calibration is separate
+(:doc:`api/gpu_ensemble`).
 
 The full suite lives under ``benchmarks/`` (see ``benchmarks/README.md``).
-Default CI has no CUDA; re-check GPU claim samples on a GPU host with
-``python scripts/run_gpu_claims.py``. Large multi-framework runs use
+The default tests do not run on a GPU. On a machine with NVIDIA and CuPy,
+run ``python scripts/run_gpu_claims.py``. Large multi-framework runs use
 ``python benchmarks/run_all_frameworks.py``.
 
 Mesa-style agent code
@@ -74,11 +72,11 @@ the table, the machine and the protocol.
 Matched-rule framework scaling
 --------------------------------
 
-The Round 75 campaign compared three AMBER ``0.5.2+fix.11`` execution modes
-with AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames, and SimPy.
+A 0.5.2 development build was timed in three execution modes, next to
+AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames, and SimPy.
 The four workloads span 1,000 to 10 million agents on a Threadripper PRO
-7965WX and RTX 5090. See ``benchmarks/README.md`` for timing samples and
-protocol details.
+7965WX and an RTX 5090. See ``benchmarks/README.md`` for the samples and
+the protocol.
 
 .. figure:: ../benchmarks/results/framework_scaling_fix11.svg
    :alt: Log-log end-to-end scaling across four workloads for AMBER and seven peers.
@@ -104,13 +102,15 @@ in all 84 runs, including warm-ups.
 Historical explicit GPU comparison at 10M
 ------------------------------------------
 
-**Source of truth** (committed JSON, all 10 samples retained — no outlier
-trim): ``benchmarks/results/benchmark_results_snapshot_correct_10run_10m.json``
-and ``benchmarks/results/summary_table_snapshot_correct_10run_10m.md``.
+The times come from
+``benchmarks/results/benchmark_results_snapshot_correct_10run_10m.json``.
+``benchmarks/results/summary_table_snapshot_correct_10run_10m.md`` is the
+same runs as a table. All 10 samples are kept. None were dropped as outliers.
 
-**Protocol:** NVIDIA RTX 5090; 10M agents; 50 steps; 10 runs; one untimed
-warm-up; timed scope = construct + setup + steps + assemble. Implementation
-comparison under that protocol — not byte-identical dynamics across frameworks.
+The runs used an NVIDIA RTX 5090, 10 million agents, 50 steps, and 10 runs,
+with one untimed warm-up. The clock covers construction, setup, steps, and
+assembly. The table compares implementations under that protocol. Each
+framework keeps its own agent dynamics.
 
 ================  =============  =============  ==============================
 Model             AMBER (GPU)    FLAME GPU 2    Speedup (FLAME / AMBER)
@@ -118,33 +118,43 @@ Model             AMBER (GPU)    FLAME GPU 2    Speedup (FLAME / AMBER)
 Wealth            94 ms          194 ms         ~2.05×
 Random walk       80 ms          161 ms         ~2.00×
 SIR (cell-list)   2.08 s         3.68 s         ~1.77×
-Schelling         295 ms         18.7 s         ~63× (setup-inclusive; exploratory)
+Schelling         295 ms         18.7 s         ~63×, includes setup
 ================  =============  =============  ==============================
 
-- **Wealth / walk / SIR** are the comparable headline class (~1.8–2.1×).
-- **Schelling** includes heavy Python-side setup in the FLAME harness; do not
-  treat ~63× as a pure step-kernel speedup.
-- Multi-framework scale-out charts (Mesa, mesa-frames, Agents.jl, …) under
-  ``benchmarks/results/summary_table.md`` are **exploratory** (trimmed means,
-  older stack in places). Missing cells (OOM / budget) are not zeros.
-- **Reproduce:**
-  ``python benchmarks/run_all_frameworks.py --agents 10000000 --steps 50 --runs 10 --frameworks "AMBER (GPU)" "FLAME GPU 2"``
-- Production-scale SIR infection draws in the benchmark GPU kernels use a
-  **pair-keyed SplitMix64 counter tape** (``global_seed``, step, unordered
-  agent pair). The pure-Python reference is locked in
-  ``tests/test_sir_counter_tape.py``. This is a benchmark/internal path, not a
-  change to the public ``Model.step_vectorized`` API.
+Wealth, random walk, and SIR are the comparable cases. AMBER is about 1.8 to
+2.1 times faster than FLAME GPU 2 on those three. The Schelling time includes
+FLAME's Python setup. The ratio of about 63 times includes that setup.
 
-The exploratory multi-framework scaling plot is archived in
-``benchmarks/README.md`` alongside its own timing protocol.
+``benchmarks/results/summary_table.md`` uses trimmed means and, in places, an
+older stack. A missing cell has no recorded time. The run ran out of memory
+or hit its time budget.
+
+Reproduce the table with:
+
+.. code-block:: bash
+
+   python benchmarks/run_all_frameworks.py --agents 10000000 --steps 50 --runs 10 --frameworks "AMBER (GPU)" "FLAME GPU 2"
+
+The benchmark GPU kernels draw SIR infections from a pair-keyed SplitMix64
+counter. The key is ``global_seed``, the step, and the unordered agent pair.
+``tests/test_sir_counter_tape.py`` is the Python reference. That generator
+belongs to the benchmark kernels. It is not part of ``Model.step_vectorized``.
+
+``benchmarks/README.md`` has the older multi-framework plot and its protocol.
+
+What the paper measured
+-----------------------
+
+`The paper <https://arxiv.org/abs/2601.16292>`_ times an earlier release,
+reported as AMBER 0.1.x, at 10,000 agents or fewer on a CPU such as an
+Apple M2. The paper lists GPU execution as future work. The paper's table
+is a different measurement from the package benchmarks on this page.
 
 Calibration throughput
 ----------------------
 
-For derivative-free calibration, the GPU *ensemble* axis batches ``B``
-simulations of ``N`` agents into one device pass
-(:func:`ambr.gpu_ensemble.smac_batch_calibrate`). Reported speedups in older
-notes (e.g. “hundreds of times vs the slowest peer”) are **task- and
-stack-specific** exploratory results — not part of the snapshot_correct 10M
-headline table above. Prefer re-running the ensemble benchmarks on your host
-before citing absolute throughput.
+Derivative-free calibration can run many copies of one model in a single GPU
+pass (:func:`ambr.gpu_ensemble.smac_batch_calibrate`). Older notes that quote
+speedups of hundreds of times describe another task and another stack. The
+10 million agent table above is a separate measurement. Re-run the ensemble
+benchmarks on your machine before you quote a throughput.

@@ -9,6 +9,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* The docs drop the paper-versus-package audit page.
+  ``docs/from_agentpy.rst`` shows the wealth, virus, flocking, segregation,
+  forest fire, and button network demos from AgentPy 0.1.5 next to the
+  AMBER programs, and compares seeds 1 to 5. The README links that page.
+
 [0.9.1] - 2026-12-12
 --------------------
 

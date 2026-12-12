@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The docs drop the paper-versus-package audit page.
+  `docs/from_agentpy.rst` shows the wealth, virus, flocking, segregation,
+  forest fire, and button network demos from AgentPy 0.1.5 next to the
+  AMBER programs, and compares seeds 1 to 5. The README links that page.
+
 ## v0.9.1 - 2026-12-12
 
 - An agent method that gives a positive integer constant from one of its own

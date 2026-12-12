@@ -1,4 +1,4 @@
-"""Plot the Round 75 matched-rule RTX 5090 framework benchmark."""
+"""Plot the matched-rule RTX 5090 framework benchmark."""
 
 import argparse
 from io import StringIO

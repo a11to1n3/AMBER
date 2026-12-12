@@ -40,8 +40,9 @@ Features
 
 * **Automatic batching** of supported agent rules on CPU and GPU, such as
   own-field updates with ``if``/``elif``/``else`` over integer, float and
-  Boolean fields, and bounded random walks, with the Python loop's results
-  (:doc:`which rules <going_faster>`).
+  Boolean fields, bounded random walks, and, on CPU, a gift of a constant
+  to one agent drawn with ``model.random.choice``, with the Python loop's
+  results (:doc:`which rules <going_faster>`).
 * **Column operations** when you want them: ``agents.where(...)``,
   ``agents.at[ids].scatter_add(...)`` and a ``step_vectorized()`` hook.
 * **Order checks**: ``contract="check"`` reports activation races, replays a
@@ -129,7 +130,6 @@ Table of Contents
    environments_schelling
    tutorial
    reproducibility
-   paper_and_package
    versioning
    public_api
    roadmap_1_0

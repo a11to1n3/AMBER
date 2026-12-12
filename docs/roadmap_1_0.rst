@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.9.0** is the current release. This page lists what each release
+Status: **0.9.1** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -18,8 +18,8 @@ Goals for 1.0
 3. **Stable public surface** — :doc:`public_api` + :doc:`versioning`.
 4. **Legacy purge** — remove every entry in
    :mod:`ambr.deprecation_inventory`.
-5. **One story** — package docs are the software source of truth
-   (:doc:`paper_and_package`).
+5. **Paper and package.** :doc:`benchmarks` says the arXiv table measured
+   an earlier release at a smaller population.
 
 Version train
 -------------
@@ -37,6 +37,7 @@ Version     Intent
             conda-forge package pending)
 0.9.0       Agents that leave, a faster Python loop, branched batching and a
             browser player (**done**)
+0.9.1       A sequential gift to one random partner (**done**)
 0.10.0      Batched helper calls; reference models; Mesa 3 adapter; API
             freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
@@ -109,6 +110,14 @@ Version     Intent
   Sugarscape and a virus on a network, next to the Schelling examples, and
   :doc:`from_mesa`, a guide for Mesa users.
 
+0.9.1 — a sequential gift pass (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* An agent method that gives a positive integer constant from one of its own
+  Int64 fields to one agent runs as one sequential pass when automatic
+  batching is on. The pass makes the same draws and leaves the same values
+  as the Python loop.
+
 0.10.0 — batched helper calls, reference models, Mesa 3 adapter, API freeze candidate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -171,7 +180,6 @@ Checklist before tagging 1.0.0
 * [ ] ``scripts/run_gpu_claims.py`` green on CUDA hardware
 * [ ] Batched and GPU runs of the reference models match the Python loop at
   every step (``compare_modes``)
-* [ ] :doc:`paper_and_package` reviewed
 * [ ] CHANGELOG ``v1.0.0`` with migration notes
 
 Contributors: prefer canonical APIs only in new code and examples.
