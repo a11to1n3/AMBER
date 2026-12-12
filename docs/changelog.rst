@@ -9,6 +9,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.9.1] - 2026-12-12
+--------------------
+
 * An agent method that gives a positive integer constant from one of its own
   Int64 fields to one agent runs as one sequential pass when automatic
   batching is on. The method tests that field with ``>``, draws the agent
