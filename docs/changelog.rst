@@ -153,11 +153,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   that reads the table the same random calls, mixed with writes of
   ``grid_position`` by other code, and compare every answer, error and agent
   table. On an Apple M2 Pro, one step of the ``SegregationModel`` of
-  ``examples/smac_calibration_advanced.py`` takes 0.64, 1.30, 2.76 and 5.53
-  seconds at 500, 1,000, 2,000 and 4,000 agents, 8.6 times the time for 8
-  times the agents (before: 1.06, 2.76, 7.43 and 22.5 seconds, 21 times),
+  ``examples/smac_calibration_advanced.py`` takes 0.62, 1.27, 2.75 and 5.60
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 9.0 times the time for 8
+  times the agents (before: 0.86, 2.18, 6.29 and 19.2 seconds, 22 times),
   and the ``update()`` and recording that follow it 0.03, 0.05, 0.10 and
-  0.20 seconds (before: 0.18, 0.62, 2.23 and 9.02).
+  0.20 seconds (before: 0.17, 0.61, 2.25 and 8.68).
 * A placement, a move or a removal by these helpers is queued like an agent
   attribute write. ``agent.grid_position``, the helpers, ``model.agents_df``
   and ``model.population.data`` give the new position at once: the
@@ -200,9 +200,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   random calls and compare every answer, error, warning and agent table. On
   an Apple M2 Pro, ``setup()`` of the ``SegregationModel`` of
   ``examples/smac_calibration_advanced.py``, which adds its agents and places
-  them on the grid one at a time, takes 0.015, 0.029, 0.057 and 0.113
-  seconds at 500, 1,000, 2,000 and 4,000 agents, 7.6 times the time for 8
-  times the agents (before: 0.19, 0.48, 1.29 and 3.78 seconds, 19 times).
+  them on the grid one at a time, takes 0.018, 0.034, 0.068 and 0.129
+  seconds at 500, 1,000, 2,000 and 4,000 agents, 7.4 times the time for 8
+  times the agents (before: 0.15, 0.35, 0.93 and 2.89 seconds, 19 times).
 * On Polars 1.18, reading the agent table raised ``SchemaError`` when the
   pending agent attribute writes held values of one column for agents in
   another order than their rows (agent 4, then agent 2) together with a
@@ -355,7 +355,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   ``self.model.agents.random_agent().wealth += 1``. It takes the place of
   ``agents.by_id(agents.random())``, whose ``random()`` returns an id.
   ``agents.random()`` draws the same ids from the same seed as before, in less
-  time. On an Apple M2 Pro with 10,000 agents, a pick takes 0.5 microseconds
+  time. On an Apple M2 Pro with 10,000 agents, a pick takes 0.4 microseconds
   with ``random_agent()``, and an id from ``random()`` 1.2 instead of 2.0
   microseconds. ``model.rng`` takes about half the time it did to read.
 * ``ambr`` now requires Polars 1.18 (was 0.20) and networkx 2.6 (was 2.5);
@@ -392,8 +392,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   writes. Called while agents run, ``set_agent_value()``, ``batch_update()``
   and ``batch_update_by_ids()`` now first end the call's holding of columns,
   as the other two do, so the agents after them read the changed table. The
-  record costs about 15 ns per write in such a call: on an Apple
-  M2 Pro, 100,000 own-field writes take about 1.5 ms more per step.
+  record costs about 13 ns per write in such a call: on an Apple
+  M2 Pro, 100,000 own-field writes take about 1.3 ms more per step.
 * The type a column takes when agents write numbers of mixed types to it no
   longer depends on the order of the writes. NumPy scalars among values of
   other types count as the Python numbers they hold: ``np.float32(0.5)``
@@ -411,8 +411,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   ``benchmarks/run_mesa_style.py``, timed on an Apple M2 Pro (minimum of
   interleaved runs):
 
-  * 100,000 agents: 67 ms instead of 80 ms (Mesa 3.5.4: 23 ms).
-  * 1,000,000 agents: 0.94 s instead of 1.32 s (Mesa 3.5.4: 0.34 s).
+  * 100,000 agents: 70 ms instead of 80 ms (Mesa 3.5.4: 23 ms).
+  * 1,000,000 agents: 1.00 s instead of 1.35 s (Mesa 3.5.4: 0.36 s).
 * ``benchmarks/run_mesa_style.py`` times the same Mesa-style agent code
   (an agent class with ``step()``, activated by ``self.agents.step()`` or
   Mesa's ``self.agents.do("step")``) in AMBER and Mesa 3, and checks that
@@ -424,9 +424,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 * ``agents.random()`` draws an index into the kept agent ids instead of
   converting every id to a Python list on each call. With a NumPy generator
   it returns the same ids as before and leaves the generator in the same
-  state. A call takes about 2.6 µs at 10,000 agents (313 µs before), so a
+  state. A call takes about 1.3 µs at 10,000 agents (313 µs before), so a
   model in which each agent picks a random partner no longer slows down with
-  the square of the population: 10,000 agents for 20 steps run in 1.1 s
+  the square of the population: 10,000 agents for 20 steps run in 0.30 s
   instead of 45 s.
 * Agent attribute reads in the Python loop keep the agent table's column
   names and height until the table changes. After 64 reads of the same
@@ -437,15 +437,16 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   replaces it.
 * ``Model.random``, ``Model.nprandom`` and ``Model.rng`` are properties that
   tell the contract monitor when an activation reads a shared stream.
-  ``Model`` no longer overrides ``__getattribute__``, so reading any other
-  model attribute costs about 7 ns instead of 89 ns. The streams keep their
-  values under the same keys in ``model.__dict__``.
+  ``Model`` no longer overrides ``__getattribute__``, so reading another model
+  attribute, such as ``model.p``, costs about 8 ns instead of 85 ns. The
+  streams keep their values under the same keys in ``model.__dict__``.
 * Each column of the agent table is a data descriptor on the agent class,
   and ``Agent`` no longer overrides ``__getattribute__``. Looking up a method
   on an agent costs about 31 ns instead of 274 ns and ``agent.model`` about
   7 ns instead of 101 ns. A column read takes about 0.41 µs and a write about
   0.40 µs (1.3 µs and 1.0 µs before). A rule that updates one field of
-  100,000 agents in the Python loop runs 20 steps in 3.8 s instead of 6.2 s.
+  100,000 agents in the Python loop runs 20 steps in 1.0 s instead of 6.1 s,
+  with the held columns described below.
   A plain class value with a column's name, such as ``energy = 10``, is
   still what ``AgentClass.energy`` returns and what agents read until the
   agent table has a column of that name; ``vars(AgentClass)`` lists one
@@ -490,8 +491,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   held only if every agent has a pending write of it, because such reads do
   not use the table. The final agent table is the same as without holding.
   Random activation of a rule that updates one field of 100,000 agents runs
-  20 steps in 2.2 s instead of 4.7 s (Mesa 3.5.4 ``shuffle_do``: 1.0 s), and
-  sequential activation in 1.2 s instead of 3.7 s (Mesa ``do``: 0.37 s).
+  20 steps in 1.7 s instead of 4.2 s (Mesa 3.5.4 ``shuffle_do``: 0.80 s), and
+  sequential activation in 1.1 s instead of 3.5 s (Mesa ``do``: 0.36 s).
 * A Python-loop call that holds columns writes no attribute of the agent
   classes. Each class keeps one descriptor object per column, and the call
   switches that object to its holding state and back. CPython 3.13 and 3.14
@@ -500,8 +501,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   none left runs without the interpreter's attribute and method caches. On
   an Apple M2 Pro with Python 3.13.14, 1,500 Python-loop steps
   (``run(auto_batch=False)``) of the Boltzmann wealth exchange of
-  ``benchmarks/run_mesa_style.py`` with 10,000 agents take a median of 6.9 ms
-  per step in steps 1–500 and 7.0 ms in steps 501–1,500; its own-field rule
+  ``benchmarks/run_mesa_style.py`` with 10,000 agents take a median of 7.0 ms
+  per step in steps 1–500 and 6.9 ms in steps 501–1,500; its own-field rule
   takes 4.2 ms in both.
 * Models can run in several threads of one process, each thread with its
   own models, also when the models share agent classes: each run ends with
@@ -539,7 +540,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   off). The columns hold the values each agent has after its own
   ``setup()``, as before. Creating 100,000 agents whose ``setup()`` sets one
   attribute takes 0.13 s instead of 0.24 s (Mesa 3.5.4 ``create_agents``:
-  0.13 s), and creating 100,000 agents without attributes takes 0.074 s
+  0.13 s), and creating 100,000 agents without attributes takes 0.078 s
   instead of 0.18 s (Mesa: 0.13 s).
 * A Polars expression written to every agent, as in
   ``agents.set(wealth=pl.when(w > 0.5).then(w * 0.99).otherwise(w + 0.1))``
@@ -547,8 +548,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   agent table when the view covers every row in table order and no id is
   null. Other views still match their ids and join. Rows where the expression
   gives null keep their value, as before. A run of 20 steps that writes one
-  such expression per step, setup included, takes 9 ms instead of 0.15 s at
-  100,000 agents and 69 ms instead of 1.8 s at 1,000,000 agents.
+  such expression per step, setup included, takes 8 ms instead of 0.13 s at
+  100,000 agents and 64 ms instead of 1.6 s at 1,000,000 agents.
 * A Polars expression written to agents no longer changes values silently.
   Polars gives the column the supertype of its values and the expression's;
   when that type would round, truncate or reinterpret a value that a row
@@ -630,9 +631,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   result would leave the Int64 range, an integer beyond 2**53 meets a float,
   or a value's type differs from its column's. On an Apple M2 Pro, the rule
   ``if self.wealth > 0.5: self.wealth = self.wealth * 0.99``, ``else:
-  self.wealth = self.wealth + 0.1`` runs 20 steps over 100,000 agents in 0.17
-  s instead of 0.87 s in the Python loop (Mesa 3.5.4: 0.24 s); with agent
-  creation, the run takes 0.38 s (Mesa: 0.34 s). On an NVIDIA RTX 3090 under
+  self.wealth = self.wealth + 0.1`` runs 20 steps over 100,000 agents in 0.04
+  s instead of 0.84 s in the Python loop (Mesa 3.5.4: 0.23 s); with agent
+  creation, the run takes 0.18 s (Mesa: 0.32 s). On an NVIDIA RTX 3090 under
   ``gpu()``, the 20 steps take 0.03 s at 100,000 agents and 0.30 s at
   1,000,000.
 * A batched CPU sweep that updates every agent keeps each updated field as
@@ -648,8 +649,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   > 0.5: self.wealth = self.wealth * 0.99``, ``else: self.wealth =
   self.wealth + 0.1`` over 100,000 agents takes about 0.4 ms instead of 6.8
   ms: 20 steps take 0.04 s instead of 0.16 s (Mesa 3.5.4: 0.23 s), and with
-  agent creation the run takes 0.26 s instead of 0.37 s (Mesa: 0.32 s). At
-  1,000,000 agents the 20 steps take 0.41 s instead of 1.69 s (Mesa: 2.62 s).
+  agent creation the run takes 0.18 s instead of 0.38 s (Mesa: 0.32 s). At
+  1,000,000 agents the 20 steps take 0.38 s instead of 1.70 s (Mesa: 2.59 s).
 
 [0.8.0] - 2026-12-05
 --------------------
