@@ -609,11 +609,11 @@ The same rules in AMBER:
 
    if __name__ == "__main__":
        start, end = main()
-       print(f"{start:.3f} {end:.3f}")
+       print(f"{start:.3f} {end:.1f}")
 
 .. code-block:: text
 
-   0.031 0.927
+   0.031 0.9
 
 AgentPy's ``Space.neighbors`` omits the boid itself.
 ``SpaceEnvironment.get_neighbors`` includes the boid, so the AMBER rule drops that id.
@@ -622,6 +622,7 @@ Reading a neighbor's position or velocity looks the value up in the agent table.
 Each step copies the lists once and passes the copied position to ``get_neighbors``.
 AgentPy's ``move_by`` clamps a boid to the space. The AMBER rule clamps in ``update_position``.
 The starting polarization is stored at the end of ``setup``, before any step. AgentPy's ``update`` at step 0 is empty, so the boids are still on their starting headings.
+The AMBER line prints the end to one decimal. The third decimal of that value is not the same on every machine.
 
 Across seeds 1 to 5 the ending polarization is 0.876 to 0.937 in AgentPy and 0.623 to 0.927 in AMBER.
 On every seed the flock is more aligned at the end than at the start, and every ending value is above one half.
