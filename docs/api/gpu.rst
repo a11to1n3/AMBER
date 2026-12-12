@@ -66,7 +66,7 @@ With CuPy 14.0 or older, ``scatter_add`` and ``scatter_max`` on an Int64
 column raise ``TypeError`` in a GPU run: these versions cannot reduce into
 signed 64-bit integers at given positions. On a Float64 column both work, and
 CuPy 14.1 accepts both column types.
-The 0.8.0 CUDA release checks passed with CuPy 14.1.1 on an RTX 3090.
+The 0.9.0 CUDA release checks passed with Python 3.11.4 and CuPy 14.1.1 on an RTX 3090.
 
 Keyed random draws
 ------------------
