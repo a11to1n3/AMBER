@@ -56,18 +56,17 @@ The three models differ in detail, so the runner compares what a step costs
 and not the states. :doc:`from_mesa` has the table, and
 ``benchmarks/README.md`` the protocol and the command.
 
-AMBER 0.8.0 and commit ``b6bbf5b``
-----------------------------------
+AMBER 0.8.0 and 0.9.0
+---------------------
 
-On the four matched-rule workloads, AMBER at commit ``b6bbf5b`` runs the loop
-CPU mode 2.1–3.4 times faster than AMBER 0.8.0 in every case that completed
-from 1,000 to 1 million agents: 68.8 s instead of 229.7 s for wealth transfer
-at 1 million agents. Vectorized CPU mode runs at 0.87–1.17 times the speed of
-0.8.0 and GPU mode at 0.99–1.01 times. Both versions end in the same final
-state in every case that completed. The runs used a workstation with an Intel
-Core i9-11900KF and an RTX 3090 and, for the Schelling CPU modes, a Google
-Colab CPU VM. See ``benchmarks/README.md`` for the table, the machines and the
-protocol.
+On the four matched-rule workloads, AMBER 0.9.0 at commit ``9242652`` runs the
+loop CPU mode 2.17 to 3.36 times faster than AMBER 0.8.0 in every case that
+completed from 1,000 to 1 million agents: 68.2 s instead of 226.0 s for wealth
+transfer at 1 million agents. Vectorized CPU mode runs at 0.95 to 1.09 times
+the speed of 0.8.0 and GPU mode at 0.99 to 1.04 times. Both versions end in
+the same final state in every case that completed. The runs used a workstation
+with an Intel Core i9-11900KF and an RTX 3090. See ``benchmarks/README.md`` for
+the table, the machine and the protocol.
 
 Matched-rule framework scaling
 --------------------------------

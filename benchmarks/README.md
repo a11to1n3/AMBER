@@ -243,64 +243,55 @@ POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_schelling_examples.py 
     --out benchmarks/results/schelling_examples.json
 ```
 
-### AMBER 0.8.0 and commit `b6bbf5b`
+### AMBER 0.8.0 and 0.9.0
 
 These runs time the four matched-rule workloads with AMBER 0.8.0 and with
-AMBER at commit `b6bbf5b` in GPU (`model.gpu().run()`), vectorized CPU and
-loop CPU modes. They use the workload rules, seed, 50 steps and wall-time
-scope of the framework-scaling runs below: construction, setup, the steps
-and the final host export.
+AMBER 0.9.0 at commit `9242652` in GPU (`model.gpu().run()`), vectorized CPU
+and loop CPU modes. They use the workload rules, seed 42, 50 steps and
+wall-time scope of the framework-scaling runs below: construction, setup, the
+steps and the final host export.
 
-In every loop CPU case that completed, from 1,000 to 1 million agents, commit
-`b6bbf5b` runs 2.1–3.4 times faster than 0.8.0. Vectorized CPU mode runs at
-0.87–1.10 times the speed of 0.8.0 on the workstation and 0.99–1.17 times on
-the VM, and GPU mode at 0.99–1.01 times. The random walk at 1 million agents,
-0.87 on the workstation, measured 0.99 on the VM with the two versions
-alternating. Both versions end in the same final state in every case that
-completed.
+In every loop CPU case that completed, from 1,000 to 1 million agents, 0.9.0
+runs 2.17 to 3.36 times faster than 0.8.0. Vectorized CPU mode runs at 0.95
+to 1.09 times the speed of 0.8.0. The 0.95 is SIR at 10 million agents, 323.8 s
+in 0.9.0 and 306.5 s in 0.8.0. GPU mode runs at 0.99 to 1.04 times the speed
+of 0.8.0. The 1.04 is the random walk at 1 million agents, 0.0248 s in 0.9.0
+and 0.0258 s in 0.8.0. The other GPU median ratios are 0.99 to 1.01. Both
+versions end in the same final state in every case that completed.
 
 Loop CPU, median seconds:
 
-| Workload | Agents | 0.8.0 | `b6bbf5b` | Speed-up |
+| Workload | Agents | 0.8.0 | 0.9.0 | Speed-up |
 |---|---:|---:|---:|---:|
-| Wealth transfer | 1,000 | 0.236 | 0.080 | 2.96× |
-|  | 10,000 | 2.267 | 0.672 | 3.37× |
-|  | 100,000 | 22.9 | 6.846 | 3.35× |
-|  | 1,000,000 | 229.7 | 68.8 | 3.34× |
+| Wealth transfer | 1,000 | 0.235 | 0.081 | 2.91× |
+|  | 10,000 | 2.242 | 0.677 | 3.31× |
+|  | 100,000 | 22.6 | 6.722 | 3.36× |
+|  | 1,000,000 | 226.0 | 68.2 | 3.31× |
 |  | 10,000,000 | > 600 | > 600 | — |
-| Random walk | 1,000 | 0.511 | 0.189 | 2.70× |
-|  | 10,000 | 4.862 | 1.721 | 2.83× |
-|  | 100,000 | 51.1 | 17.3 | 2.96× |
-|  | 1,000,000 | 476.6 | 175.2 | 2.72× |
+| Random walk | 1,000 | 0.488 | 0.189 | 2.58× |
+|  | 10,000 | 4.752 | 1.720 | 2.76× |
+|  | 100,000 | 47.8 | 17.3 | 2.76× |
+|  | 1,000,000 | 480.0 | 174.7 | 2.75× |
 |  | 10,000,000 | > 600 | > 600 | — |
-| SIR | 1,000 | 1.218 | 0.472 | 2.58× |
-|  | 10,000 | 12.0 | 4.272 | 2.80× |
-|  | 100,000 | 130.1 | 53.8 | 2.42× |
+| SIR | 1,000 | 1.219 | 0.484 | 2.52× |
+|  | 10,000 | 11.7 | 4.367 | 2.69× |
+|  | 100,000 | 128.7 | 54.6 | 2.36× |
 |  | 1,000,000 | > 600 | > 600 | — |
-| Schelling (VM) | 1,000 | 1.008 | 0.388 | 2.60× |
-|  | 10,000 | 10.4 | 4.168 | 2.49× |
-|  | 100,000 | 112.5 | 50.0 | 2.25× |
-|  | 1,000,000 | 1,169 | 549.8 | 2.13× |
+| Schelling | 1,000 | 0.435 | 0.169 | 2.58× |
+|  | 10,000 | 4.298 | 1.679 | 2.56× |
+|  | 100,000 | 44.3 | 18.0 | 2.46× |
+|  | 1,000,000 | 491.4 | 226.2 | 2.17× |
+|  | 10,000,000 | > 600 | > 600 | — |
 
-`> 600`: the 600-second guard stopped the first warm-up.
+`> 600`: the 600-second guard stopped the first warm-up. The run does not
+time a larger population after that stop, so the SIR loop has no 10 million
+agent row.
 
-- **Workstation** (GPU mode for all four workloads, CPU modes for wealth
-  transfer, random walk and SIR): Intel Core i9-11900KF, NVIDIA RTX 3090
-  (driver 560.35.05, CUDA 12.6), Python 3.11.4, Polars 1.42.0, NumPy 2.4.6
-  and CuPy 14.1.1. CPU runs are pinned to four physical cores with four
-  Polars threads. Each case has two warm-ups and five timed runs in one
-  process per version, with a 600-second guard per run.
-- **VM** (CPU modes for Schelling, vectorized CPU for the random walk): a
-  Google Colab high-memory CPU VM with an Intel Xeon at 2.20 GHz, four pinned
-  physical cores and four Polars threads, Python 3.11.18, Polars 1.42.0 and
-  NumPy 2.4.6. Each timed run starts a fresh process after one untimed run
-  (none for the loop from 100,000 agents or for 10 million agents), and the
-  version order alternates between rounds. Each case has five rounds, three
-  for the loop at 1 million agents, with a 1,500-second limit per run. Other
-  jobs shared the workstation during its Schelling CPU runs, so those cases
-  were timed on the VM. The VM runs the random walk in vectorized mode 2.5–2.9
-  times slower than the workstation, so compare speed-ups, not seconds,
-  across the two machines.
+- Intel Core i9-11900KF, NVIDIA RTX 3090 (driver 560.35.05, CUDA 12.6),
+  Python 3.11.4, Polars 1.42.0, NumPy 2.4.6 and CuPy 14.1.1. CPU runs are
+  pinned to four physical cores with four Polars threads. Each case has two
+  warm-ups and five timed runs in one process per version, with a 600-second
+  guard per run. GPU, vectorized CPU and loop CPU cover all four workloads.
 
 [Timing samples, environments and driver hashes](results/compare_0_8_0.json)
 
