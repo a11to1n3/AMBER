@@ -251,9 +251,9 @@ under its name.
 
 On an Apple M2 Pro, the ``if``/``else`` rule above runs 20 steps over 100,000
 agents in 3.1 s as a ``for`` loop. With ``run(auto_batch=False)`` it runs in
-1.1 s through ``self.agents.step()`` and through
+1.0 s through ``self.agents.step()`` and in 1.1 s through
 ``self.activate_agents("sequential")``; with batching, both calls take
-0.25 s, of which agent creation takes most. All five runs give the same final
+0.17 s, of which agent creation takes most. All five runs give the same final
 agent table.
 
 Lane 2 — Vectorized column operations
