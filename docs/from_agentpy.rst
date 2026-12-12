@@ -506,27 +506,29 @@ The same rules in AMBER:
            self.pos = self.model.positions[self.id]
 
        def _neighbors(self, distance):
-           found = self.model.space.get_neighbors(self.id, distance)
+           found = self.model.space.get_neighbors(
+               tuple(self.model.pos_copy[self.id]), distance
+           )
            by_id = self.model.by_id
            return [by_id[agent_id] for agent_id in found if agent_id != self.id]
 
        def update_velocity(self):
-           pos = np.asarray(self.pos, dtype=float)
-           self.velocity = np.asarray(self.velocity, dtype=float)
+           pos = np.asarray(self.model.pos_copy[self.id], dtype=float)
+           self.velocity = np.asarray(self.model.vel_copy[self.id], dtype=float)
            ndim = self.p.ndim
            neighbors = self._neighbors(self.p.outer_radius)
            count = len(neighbors)
            if count > 0:
-               center = np.sum([other.pos for other in neighbors], 0) / count
+               center = np.sum([self.model.pos_copy[other.id] for other in neighbors], 0) / count
                cohesion = (center - pos) * self.p.cohesion_strength
-               average = np.sum([other.velocity for other in neighbors], 0) / count
+               average = np.sum([self.model.vel_copy[other.id] for other in neighbors], 0) / count
                alignment = (average - self.velocity) * self.p.alignment_strength
            else:
                cohesion = np.zeros(ndim)
                alignment = np.zeros(ndim)
            separation = np.zeros(ndim)
            for other in self._neighbors(self.p.inner_radius):
-               separation -= np.asarray(other.pos, dtype=float) - pos
+               separation -= np.asarray(self.model.pos_copy[other.id], dtype=float) - pos
            separation *= self.p.seperation_strength
            border = np.zeros(ndim)
            margin = self.p.border_distance
@@ -538,6 +540,7 @@ The same rules in AMBER:
                    border[i] -= strength
            self.velocity += cohesion + separation + alignment + border
            self.velocity = normalize(self.velocity)
+           self.model.vel_copy[self.id] = self.velocity
 
        def update_position(self):
            pos = np.asarray(self.pos, dtype=float) + np.asarray(self.velocity, dtype=float)
@@ -567,6 +570,11 @@ The same rules in AMBER:
            self.start_order = self.order()
 
        def step(self):
+           self.pos_copy = {}
+           self.vel_copy = {}
+           for agent in self.agents:
+               self.pos_copy[agent.id] = agent.pos
+               self.vel_copy[agent.id] = agent.velocity
            self.agents.update_velocity()
            self.agents.update_position()
            ids = [agent.id for agent in self.agents]
@@ -610,6 +618,8 @@ The same rules in AMBER:
 AgentPy's ``Space.neighbors`` omits the boid itself.
 ``SpaceEnvironment.get_neighbors`` includes the boid, so the AMBER rule drops that id.
 A position or a velocity stored on the agent comes back as a list, so the AMBER rule converts both with ``numpy.asarray`` before the arithmetic.
+Reading a neighbor's position or velocity looks the value up in the agent table.
+Each step copies the lists once and passes the copied position to ``get_neighbors``.
 AgentPy's ``move_by`` clamps a boid to the space. The AMBER rule clamps in ``update_position``.
 The starting polarization is stored at the end of ``setup``, before any step. AgentPy's ``update`` at step 0 is empty, so the boids are still on their starting headings.
 
