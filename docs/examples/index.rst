@@ -98,7 +98,7 @@ step, first with a rule for one agent and then with column operations for
 100,000 agents.
 
 - Notebook: `examples/quickstart.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
-  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_)
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`__)
 - Shows: ``am.Agent`` rules, ``agents.random_agent()``, ``record_model()``,
   and ``step_vectorized()`` with ``agents.at[ids].scatter_add()``
 
@@ -119,7 +119,7 @@ the fire gets depends on ``tree_density``.
 
 - Script: `examples/forest_fire_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.py>`_
 - Notebook: `examples/forest_fire_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`_
-  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`_)
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/forest_fire_simulation.ipynb>`__)
 - Shows: one agent per tree with the columns ``x``, ``y`` and ``condition``;
   the step reads them with ``agents.numpy()`` and writes the new conditions
   with ``agents.set()``
@@ -167,7 +167,7 @@ too close. No boid leads, yet flocks form and merge.
 
 - Script: `examples/flocking_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.py>`_
 - Notebook: `examples/flocking_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`_
-  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`_)
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/flocking_simulation.ipynb>`__)
 - Script: `examples/flocking_tensor.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking_tensor.py>`_,
   boids in a world that wraps around at its edges, with the forces between
   all pairs of boids computed at once with NumPy; it runs under
@@ -217,7 +217,7 @@ stays small; around one thread per two buttons it starts to grow quickly.
 
 - Script: `examples/button_network_simulation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.py>`_
 - Notebook: `examples/button_network_simulation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_
-  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`_)
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/button_network_simulation.ipynb>`__)
 - Shows: a networkx graph kept next to the agent table, and
   ``agents.set()`` to write the degree and the cluster size of every button
 
@@ -336,7 +336,7 @@ These scripts print their results and have no picture here.
 
    - Script: ``examples/gpu_quickstart.py``
    - Notebook: `examples/gpu_quickstart.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`_
-     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`_,
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb>`__,
      where it asks for a T4 GPU). It runs a wealth model on the CPU and on
      the GPU, compares the two results and times both.
    - Host verification: ``python scripts/run_gpu_claims.py --quick``
