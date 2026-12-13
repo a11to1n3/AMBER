@@ -15,18 +15,23 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import functools
 import gc
 import random
 import warnings
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 
 import ambr.base as _base
+from ambr._auto_batch import _RANDOM_ORDER, note_unbatched
 from ambr._sweep import begin_names, callable_names
 from ambr.agent import Agent as _AmbrAgent
-from ambr.agent import instance_dict
+from ambr.agent import class_assignments, class_attribute, id_assignments, instance_dict
+from ambr.base import Calls, SkippedAgent, end_active_sweep, running_calls, settle_bindings
+from ambr.execution import begin_execution, end_execution, resolve_config
 from ambr.model import Model as _AmbrModel
+from ambr.scheduling import _activate_ordered, _replay_order
 
 # Set only while Model._add_agents builds rows. AMBER passes the new id as
 # Agent(model, id). A user call Agent(model, 5) is outside this context.
@@ -35,6 +40,7 @@ _TABLE_CONSTRUCT: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 _IMMUTABLE = (str, int, bool, float, tuple, type(None))
+_MISSING = object()
 
 
 def _seed(seed: Any, rng: Any, scenario: Any) -> int:
@@ -61,40 +67,123 @@ def _split(value: Any, n: int) -> list[Any] | None:
     return None
 
 
-def _invoke(order: list[Any], method: str | Callable[..., Any], args: tuple, kwargs: dict) -> None:
-    for agent in order:
-        if isinstance(method, str):
-            getattr(agent, method)(*args, **kwargs)
+def _invoke(
+    model: Any,
+    order: list[Any],
+    method: str | Callable[..., Any],
+    args: tuple,
+    kwargs: dict,
+) -> None:
+    if model is not None:
+        end_active_sweep(model)
+    mon = getattr(model, "_contract", None) if model is not None else None
+    calls = Calls(order)
+    running_calls.append(calls)
+    try:
+        for agent in order:
+            if type(agent) is SkippedAgent:
+                continue
+            aid = getattr(agent, "id", None)
+            traced = mon is not None and mon.active and aid is not None
+            replaying = not traced and mon is not None and mon._in_replay
+            if traced:
+                mon.begin_activation(aid)
+            elif replaying:
+                mon._current_activation = aid
+            try:
+                if isinstance(method, str):
+                    getattr(agent, method)(*args, **kwargs)
+                else:
+                    method(agent, *args, **kwargs)
+            finally:
+                if traced:
+                    mon.end_activation()
+                elif replaying:
+                    mon._current_activation = None
+    finally:
+        running_calls.remove(calls)
+
+
+def _do(agents: Any, method: str | Callable[..., Any], *args: Any, **kwargs: Any):
+    if hasattr(agents, "call") and isinstance(method, str) and not args and not kwargs:
+        agents.call(method)
+        return agents
+    model = getattr(agents, "model", None) or getattr(agents, "_model", None)
+    order = list(agents)
+    if order:
+        if isinstance(method, str) and not args and not kwargs and model is not None:
+            end_active_sweep(model)
+            mon = getattr(model, "_contract", None)
+            calls = Calls(order)
+            running_calls.append(calls)
+            try:
+                _activate_ordered(agents, order, "sequential", method, model, mon, None)
+            finally:
+                running_calls.remove(calls)
         else:
-            method(agent, *args, **kwargs)
+            _invoke(model, order, method, args, kwargs)
+    return agents
+
+
+def _shuffle_do(
+    model: _AmbrModel,
+    agents: Any,
+    method: str | Callable[..., Any],
+    *args: Any,
+    **kwargs: Any,
+):
+    end_active_sweep(model)
+    order = list(agents)
+    if not order:
+        return agents
+    if isinstance(method, str) and not args and not kwargs:
+        if agents is getattr(model, "agents", None):
+            note_unbatched(agents, method, _RANDOM_ORDER)
+        mon = getattr(model, "_contract", None)
+        override = getattr(model, "_activation_override_order", None)
+        if mon is not None and mon._in_replay and override is None:
+            raise ValueError("replay requires one sequential or random activation sweep")
+        entry_rng = None
+        if mon is not None and mon.active and mon._current_activation is None:
+            entry_rng = model._capture_rng_state()
+        model.random.shuffle(order)
+        if override is not None:
+            order = _replay_order(order, model, override)
+        calls = Calls(order)
+        running_calls.append(calls)
+        try:
+            _activate_ordered(agents, order, "random", method, model, mon, entry_rng)
+        finally:
+            running_calls.remove(calls)
+    else:
+        model.random.shuffle(order)
+        _invoke(model, order, method, args, kwargs)
+    return agents
 
 
 def _bind(model: _AmbrModel) -> None:
     """Add Mesa's ``do`` and ``shuffle_do`` to this model's agent list."""
     agents = model.agents
 
-    def do(method: str | Callable[..., Any], *args: Any, **kwargs: Any):
-        if isinstance(method, str) and not args and not kwargs:
-            agents.call(method)
-        else:
-            _invoke(list(agents), method, args, kwargs)
-        return agents
-
-    def shuffle_do(method: str | Callable[..., Any], *args: Any, **kwargs: Any):
-        order = list(agents)
-        model.random.shuffle(order)
-        if isinstance(method, str) and not args and not kwargs:
-            from ambr.scheduling import _call_each
-
-            _call_each(model, order, method)
-        else:
-            _invoke(order, method, args, kwargs)
-        return agents
-
     # AgentList.__setattr__ stores a public name as a column. These methods
-    # live on the instance. The list stays an AgentList, the type a batch accepts.
-    object.__setattr__(agents, "do", do)
-    object.__setattr__(agents, "shuffle_do", shuffle_do)
+    # live on the instance via functools.partial so model stays picklable and
+    # the list stays a plain AgentList, the type a batch accepts.
+    object.__setattr__(agents, "do", functools.partial(_do, agents))
+    object.__setattr__(agents, "shuffle_do", functools.partial(_shuffle_do, model, agents))
+
+
+class _AgentSet(list):
+    """A picklable list of agents supporting Mesa's ``do`` and ``shuffle_do``."""
+
+    def __init__(self, model: _AmbrModel, items: Iterable[Agent] = ()) -> None:
+        super().__init__(items)
+        self._model = model
+
+    def do(self, method: str | Callable[..., Any], *args: Any, **kwargs: Any):
+        return _do(self, method, *args, **kwargs)
+
+    def shuffle_do(self, method: str | Callable[..., Any], *args: Any, **kwargs: Any):
+        return _shuffle_do(self._model, self, method, *args, **kwargs)
 
 
 class Agent(_AmbrAgent):
@@ -120,14 +209,14 @@ class Agent(_AmbrAgent):
         return self.id
 
     @classmethod
-    def create_agents(cls, model: _AmbrModel, n: int, *args: Any, **kwargs: Any) -> list[Agent]:
+    def create_agents(cls, model: _AmbrModel, n: int, *args: Any, **kwargs: Any) -> _AgentSet:
         """Create ``n`` agents. A sequence of length ``n`` is one value per agent."""
         enabled = gc.isenabled()
         if enabled:
             gc.disable()
         try:
             if not args and not kwargs:
-                return [cls(model) for _ in range(n)]
+                return _AgentSet(model, (cls(model) for _ in range(n)))
             columns = [_split(arg, n) for arg in args]
             fields = {key: _split(value, n) for key, value in kwargs.items()}
             made = []
@@ -141,14 +230,43 @@ class Agent(_AmbrAgent):
                     for key, values in fields.items()
                 }
                 made.append(cls(model, *positional, **named))
-            return made
+            return _AgentSet(model, made)
         finally:
             if enabled:
                 gc.enable()
 
 
+def _wrap_step(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Keep ``steps``, ``time``, and ``t`` synced without instance closures."""
+
+    @functools.wraps(fn)
+    def wrapped(self: Model, *args: Any, **kwargs: Any) -> Any:
+        state = self.__dict__
+        if state.get("_ambr_mesa_in_step"):
+            return fn(self, *args, **kwargs)
+        state["_ambr_mesa_in_step"] = True
+        try:
+            self.steps += 1
+            self.time = float(self.steps)
+            result = fn(self, *args, **kwargs)
+            if not state.get("_ambr_mesa_in_run_step"):
+                self.t = self.steps
+            return result
+        finally:
+            state["_ambr_mesa_in_step"] = False
+
+    wrapped._ambr_mesa_wrapped = True  # type: ignore[attr-defined]
+    return wrapped
+
+
 class Model(_AmbrModel):
     """A Mesa ``Model`` whose agents and ``random`` belong to AMBER."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        raw = cls.__dict__.get("step")
+        if raw is not None and not getattr(raw, "_ambr_mesa_wrapped", False):
+            cls.step = _wrap_step(raw)  # type: ignore[method-assign]
 
     def __init__(
         self,
@@ -165,14 +283,65 @@ class Model(_AmbrModel):
         self.running = True
         self.time = 0.0
         self.steps = 0
-        user_step = self.step
-        if getattr(user_step, "__func__", None) is not _AmbrModel.step:
-            def _mesa_step() -> None:
-                self.steps += 1
-                self.time = float(self.steps)
-                user_step()
+        self._setup_done = True
+        self._ambr_mesa_id_assignments = id_assignments()
 
-            self.step = _mesa_step
+    def step(self) -> None:
+        state = self.__dict__
+        if state.get("_ambr_mesa_in_step"):
+            return
+        self.steps += 1
+        self.time = float(self.steps)
+        if not state.get("_ambr_mesa_in_run_step"):
+            self.t = self.steps
+
+    def run_step(self) -> None:
+        state = self.__dict__
+        state["_ambr_mesa_in_run_step"] = True
+        try:
+            super().run_step()
+        finally:
+            state["_ambr_mesa_in_run_step"] = False
+
+    def _run_loop(
+        self, limit: int | None = None, *, stop_on_running: bool = False
+    ) -> None:
+        prev_enabled = self._auto_batch_enabled
+        self._auto_batch_enabled = True
+        started = getattr(self, "_execution", None) is None
+        if started:
+            config = resolve_config(self)
+            self._device = config.device
+            self._execution_mode = config.mode
+            begin_execution(self, config)
+        error: BaseException | None = None
+        try:
+            if stop_on_running:
+                while self.running:
+                    self.step()
+            elif limit is not None:
+                for _ in range(limit):
+                    self.step()
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            try:
+                settle_bindings()
+                if started:
+                    end_execution(self)
+            except Exception as teardown_exc:
+                if error is not None:
+                    try:
+                        error.add_note(
+                            f"Execution teardown also failed: {teardown_exc!r}"
+                        )
+                    except Exception:
+                        pass
+                else:
+                    raise
+            finally:
+                self._auto_batch_enabled = prev_enabled
 
     def _add_agents(self, n: int, agent_class: Any, columns: dict, into: Any):
         token = _TABLE_CONSTRUCT.set(True)
@@ -188,7 +357,14 @@ class Model(_AmbrModel):
         ``running``. ``running`` is unchanged here. A second call runs
         ``duration`` steps past the current one.
         """
-        self.run(steps=self.t + int(duration))
+        steps = int(duration)
+        if steps < 0:
+            raise ValueError("duration must be non-negative")
+        self._run_loop(steps, stop_on_running=False)
+
+    def run_model(self) -> None:
+        """Run steps while ``running`` is true, matching Mesa 3's ``run_model``."""
+        self._run_loop(stop_on_running=True)
 
 
 def _snapshot(value: Any) -> Any:
@@ -252,7 +428,11 @@ def _agents_match_ids(model: _AmbrModel, ids: np.ndarray) -> bool:
         return True
     # Append-only creation of ids 0..n-1 leaves the roster and the table in
     # that order. Any other history is compared agent by agent.
-    if getattr(roster, "changes", None) == count and ids.dtype.kind in "iu":
+    if (
+        id_assignments() == model.__dict__.get("_ambr_mesa_id_assignments")
+        and getattr(roster, "changes", None) == count
+        and ids.dtype.kind in "iu"
+    ):
         first = instance_dict(roster[0]).get("id")
         last = instance_dict(roster[-1]).get("id")
         if (
@@ -325,7 +505,7 @@ class DataCollector:
             )
         self.model_reporters = dict(model_reporters or {})
         self.agent_reporters = dict(agent_reporters or {})
-        self._model_columns: dict[str, list[Any]] = {
+        self.model_vars: dict[str, list[Any]] = {
             name: [] for name in self.model_reporters
         }
         self._agent_records: list[tuple] = []
@@ -333,6 +513,10 @@ class DataCollector:
         # None once a collect had to read agents one by one; the chunks are
         # then copied into ``_agent_records`` and later collects stay there.
         self._agent_columns: list[tuple] | None = []
+        self._agent_classes_cache: Any = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "_agent_classes_cache": None}
 
     def _read(self, reporter: Any, target: Any) -> Any:
         if callable(reporter):
@@ -349,7 +533,7 @@ class DataCollector:
         sweep = None if traced or not names else begin_names(model, names)
         try:
             for name, reporter in self.model_reporters.items():
-                self._model_columns[name].append(_snapshot(self._read(reporter, model)))
+                self.model_vars[name].append(_snapshot(self._read(reporter, model)))
         finally:
             if sweep is not None:
                 sweep.end()
@@ -365,6 +549,24 @@ class DataCollector:
         if _base._active_sweep is not None:
             return None
         shadowed = model.__dict__.get("_ambr_callable_columns") or ()
+        roster = getattr(getattr(model, "agents", None), "_agent_objects", None)
+        if roster is None:
+            return None
+        cache_key = (id(roster), getattr(roster, "changes", None), class_assignments())
+        cached = self._agent_classes_cache
+        if cached is not None and cached[0] == cache_key:
+            classes = cached[1]
+        else:
+            classes = frozenset(map(type, roster))
+            self._agent_classes_cache = (cache_key, classes)
+        for cls in classes:
+            if cls.__getattribute__ is not object.__getattribute__:
+                return None
+        for reporter in self.agent_reporters.values():
+            if isinstance(reporter, str):
+                for cls in classes:
+                    if class_attribute(cls, reporter, _MISSING) is not _MISSING:
+                        return None
         frame = model._agents_frame()
         schema = frame.schema
         arrays: dict[str, np.ndarray] = {}
@@ -421,7 +623,7 @@ class DataCollector:
                 stacklevel=2,
             )
             return _empty_frame()
-        return _frame_from_columns(self._model_columns)
+        return _frame_from_columns(self.model_vars)
 
     def get_agent_vars_dataframe(self):
         """Agent reporters indexed by ``Step`` and ``AgentID`` when pandas is installed."""

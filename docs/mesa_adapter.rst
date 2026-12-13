@@ -4,8 +4,12 @@ Mesa adapter
 .. meta::
    :description: Run an unchanged Mesa 3 model on AMBER with ambr.mesa, including the wealth exchange and Schelling.
 
-``ambr.mesa`` runs a Mesa 3 model class on AMBER. The class body stays as
-written. The import is ``import ambr.mesa as mesa``.
+``ambr.mesa`` is an experimental Mesa 3 compatibility adapter for trying
+existing Mesa models (including the wealth exchange and Schelling) on AMBER
+before rewriting them into native vectorized AMBER. It is not a full Mesa
+backend: grid operations run in Python on CPU rather than AMBER's columnar or
+GPU engine. The model class body stays as written; change the import to
+``import ambr.mesa as mesa``.
 
 What runs
 ---------
@@ -22,7 +26,7 @@ so a shuffled exchange is not batched.
 
 ``run_for(n)`` runs ``n`` more steps. It does not read ``running``. A second
 call runs ``n`` steps past the current one. Mesa 3.5.4 ``run_for`` does the
-same. The call that stops when ``running`` is false is ``run_model``.
+same. ``run_model()`` steps the model while ``running`` is true.
 
 ``from ambr.mesa.discrete_space import Cell, CellAgent, OrthogonalMooreGrid``
 and ``from ambr.mesa.experimental.scenarios import Scenario`` load the same
@@ -31,15 +35,16 @@ classes as the attributes on ``ambr.mesa``.
 Recorded tables
 ---------------
 
-``DataCollector`` records model reporters and agent reporters. When pandas
-imports, both methods return a pandas DataFrame. Model reporters are
-columns, with a default index. Agent reporters are indexed by ``Step`` and
-``AgentID``. ``Step`` is ``model.time``. ``AgentID`` is ``unique_id``.
-``.tolist()``, ``.tail()``, ``.plot()``, and ``.to_csv()`` work on those
-frames.
+``DataCollector`` records model reporters (also exposed on ``model_vars``) and
+agent reporters. When pandas imports, both methods return a pandas DataFrame.
+Model reporters are columns, with a default index. Agent reporters are
+indexed by ``Step`` and ``AgentID``. ``Step`` is ``model.time``. ``AgentID``
+is ``unique_id``. On those pandas frames, ``.tolist()``, ``.tail()``,
+``.plot()``, and ``.to_csv()`` work as in Mesa.
 
-When pandas is not installed, both methods return a polars DataFrame.
-``Step`` and ``AgentID`` stay columns of the agent frame.
+When pandas is not installed, both methods return a Polars DataFrame where
+``Step`` and ``AgentID`` stay columns of the agent frame, and Polars methods
+such as ``.to_list()`` apply instead of ``.tolist()``.
 
 Agent-type reporters and tables raise ``NotImplementedError``.
 

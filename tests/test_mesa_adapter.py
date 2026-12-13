@@ -6,8 +6,10 @@ with one run on ``ambr.mesa``. The other tests run without Mesa installed.
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import io
+import pickle
 import random
 
 import pytest
@@ -587,3 +589,335 @@ def test_collect_during_a_sweep_leaves_the_sweep_holding():
     frame = model.dc.get_agent_vars_dataframe()
     assert [int(value) for value in _listed(frame["wealth"])] == [1] * 80
     assert int(_listed(model.dc.get_model_vars_dataframe()["richest"])[0]) == 1
+
+
+class _PicklableAgent(amber.Agent):
+    def __init__(self, model, wealth=1):
+        super().__init__(model)
+        self.wealth = wealth
+
+    def step(self):
+        self.wealth += 1
+
+
+def _total_wealth(model):
+    return sum(agent.wealth for agent in model.agents)
+
+
+class _PicklableWealth(amber.Model):
+    def __init__(self, n=5, rng=1):
+        super().__init__(rng=rng)
+        self.made = _PicklableAgent.create_agents(self, n, wealth=list(range(n)))
+        self.dc = amber.DataCollector(
+            model_reporters={"total": _total_wealth},
+            agent_reporters={"wealth": "wealth"},
+        )
+
+    def step(self):
+        self.agents.shuffle_do("step")
+        self.dc.collect(self)
+        if self.steps >= 3:
+            self.running = False
+
+
+class _PicklableCellAgent(amber.CellAgent):
+    def __init__(self, model, cell):
+        super().__init__(model)
+        self.cell = cell
+
+    def step(self):
+        self.cell = self.model.grid.select_random_empty_cell()
+
+
+class _PicklableGridModel(amber.Model):
+    def __init__(self, rng=2):
+        super().__init__(rng=rng)
+        self.grid = amber.OrthogonalMooreGrid((4, 4), random=self.random, capacity=1)
+        for cell in list(self.grid.all_cells)[:4]:
+            _PicklableCellAgent(self, cell)
+
+    def step(self):
+        self.agents.shuffle_do("step")
+
+
+def test_cell_agent_remove_frees_cell_and_neighborhood():
+    grid = amber.OrthogonalMooreGrid((3, 3), random=random.Random(1), capacity=1)
+    model = amber.Model(rng=1)
+    cell0 = grid._cells[(0, 0)]
+    cell1 = grid._cells[(0, 1)]
+    a1 = amber.CellAgent(model)
+    a1.cell = cell0
+    a2 = amber.CellAgent(model)
+    a2.cell = cell1
+
+    assert not cell0.is_empty
+    assert not cell0.empty
+    assert bool(grid.empty.data[0, 0]) is False
+    assert a1 in cell1.neighborhood.agents
+
+    a1.remove()
+    a1.remove()
+
+    assert a1.cell is None
+    assert cell0.is_empty
+    assert cell0.empty
+    assert bool(grid.empty.data[0, 0]) is True
+    assert a1 not in cell1.neighborhood.agents
+    assert a1 not in list(model.agents)
+
+    a3 = amber.CellAgent(model)
+    a3.cell = cell0
+    assert cell0.agents == [a3]
+
+
+def test_shuffle_do_and_do_skip_removed_agents():
+    class Actor(amber.Agent):
+        def __init__(self, model, name):
+            super().__init__(model)
+            self.name = name
+
+        def step(self, bonus=0):
+            self.model.called.append((self.name, bonus))
+            if self.name == "first":
+                self.model.target.remove()
+
+    model = amber.Model(rng=1)
+    a0 = Actor(model, "first")
+    a1 = Actor(model, "victim")
+    a2 = Actor(model, "third")
+    model.target = a1
+    model.called = []
+    # Seed RNG so "first" runs before "victim" on shuffle.
+    for seed in range(20):
+        model.random.seed(seed)
+        probe = [a0, a1, a2]
+        model.random.shuffle(probe)
+        if probe.index(a0) < probe.index(a1):
+            model.random.seed(seed)
+            break
+    model.agents.shuffle_do("step")
+    called_names = [name for name, _bonus in model.called]
+    assert "first" in called_names
+    assert "third" in called_names
+    assert "victim" not in called_names
+
+    # _invoke paths: do with args and do with callable.
+    model2 = amber.Model(rng=1)
+    Actor(model2, "first")
+    b1 = Actor(model2, "victim")
+    Actor(model2, "third")
+    model2.target = b1
+    model2.called = []
+    model2.agents.do("step", 7)
+    assert model2.called == [("first", 7), ("third", 7)]
+
+    model3 = amber.Model(rng=1)
+    Actor(model3, "first")
+    c1 = Actor(model3, "victim")
+    Actor(model3, "third")
+    model3.target = c1
+    model3.called = []
+    model3.agents.do(lambda ag: ag.step(3))
+    assert model3.called == [("first", 3), ("third", 3)]
+
+    # shuffle_do under AMBER contract checking.
+    class ContractAgent(amber.Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.x = 1
+
+        def step(self):
+            self.x += 1
+
+    class ContractModel(amber.Model):
+        def __init__(self):
+            super().__init__(rng=5)
+            ContractAgent.create_agents(self, 4)
+
+        def step(self):
+            self.agents.shuffle_do("step")
+
+    cm = ContractModel()
+    res = cm.run(steps=1, contract="check")
+    assert len(res.model) == 1
+    assert [int(a.x) for a in cm.agents] == [2, 2, 2, 2]
+
+
+def test_model_is_picklable_and_deepcopyable():
+    wealth = _PicklableWealth(n=5, rng=4)
+    wealth.run_for(2)
+
+    for restored in (pickle.loads(pickle.dumps(wealth)), copy.deepcopy(wealth)):
+        restored.run_model()
+        assert restored.steps == 3
+        assert restored.time == 3.0
+        assert restored.t == 3
+        assert restored.running is False
+        assert restored.dc.model_vars["total"] == [15, 20, 25]
+        assert wealth.steps == 2
+        assert wealth.running is True
+
+    grid_model = _PicklableGridModel(rng=4)
+    grid_model.run_for(2)
+    for restored in (pickle.loads(pickle.dumps(grid_model)), copy.deepcopy(grid_model)):
+        restored.run_for(1)
+        assert restored.steps == 3
+        assert restored.t == 3
+        assert grid_model.steps == 2
+
+
+def test_run_model_stops_when_running_is_false_and_keeps_counters_synced():
+    class BatchAgent(amber.Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.wealth = 1
+
+        def step(self):
+            if self.wealth > 0:
+                other = self.model.random.choice(self.model.everyone)
+                other.wealth += 1
+                self.wealth -= 1
+
+    class BatchModel(amber.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            BatchAgent.create_agents(self, 80)
+            self.everyone = list(self.agents)
+
+        def setup(self, needed):
+            raise AssertionError("run_model should not invoke setup")
+
+        def end(self):
+            raise AssertionError("run_model and run_for should not invoke end")
+
+        def step(self):
+            self.agents.do("step")
+            if self.steps >= 3:
+                self.running = False
+
+    bm = BatchModel()
+    bm.run_model()
+    assert bm.steps == 3
+    assert bm.time == 3.0
+    assert bm.t == 3
+    assert bm.running is False
+    assert bm._auto_batches == 3
+    bm.run_for(1)
+    assert bm.steps == 4
+    assert bm.t == 4
+
+    class ClockGrid(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = amber.OrthogonalMooreGrid((4, 4), random=self.random, capacity=1)
+            for cell in list(self.grid.all_cells)[:2]:
+                agent = amber.CellAgent(self)
+                agent.cell = cell
+                agent.mark = 1
+
+        def setup(self, required_arg):
+            raise AssertionError("Mesa Model __init__ already completed setup")
+
+        def step(self):
+            if self.steps >= 3:
+                self.running = False
+
+    cg = ClockGrid()
+    cg.step()
+    assert (cg.steps, cg.time, cg.t) == (1, 1.0, 1)
+    cg.run_for(1)
+    assert (cg.steps, cg.time, cg.t) == (2, 2.0, 2)
+    cg.run_model()
+    assert (cg.steps, cg.time, cg.t, cg.running) == (3, 3.0, 3, False)
+    rec = am.animate(cg, steps=4, color="mark")
+    assert (cg.steps, cg.time, cg.t) == (4, 4.0, 4)
+    assert rec.frames == 2
+
+
+def test_step_inheritance_with_super_counts_once():
+    class Base(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.log = []
+
+        def step(self):
+            self.log.append("base")
+
+    class Child(Base):
+        def step(self):
+            super().step()
+            self.log.append("child")
+
+    model = Child()
+    model.step()
+    model.run_for(2)
+    assert (model.steps, model.time, model.t) == (3, 3.0, 3)
+    assert model.log == ["base", "child"] * 3
+
+
+def test_create_agents_supports_do_and_shuffle_do():
+    class Counter(amber.Agent):
+        def __init__(self, model, start):
+            super().__init__(model)
+            self.value = start
+
+        def inc(self, delta):
+            self.value += delta
+
+    model = amber.Model(rng=3)
+    made = Counter.create_agents(model, 5, [0, 1, 2, 3, 4])
+    assert isinstance(made, list)
+    made.do("inc", 10)
+    made.shuffle_do("inc", 1)
+    assert [a.value for a in made] == [11, 12, 13, 14, 15]
+
+
+def test_column_snapshot_respects_class_property_and_exposes_model_vars():
+    class BasePerson(amber.Agent):
+        def __init__(self, model, raw):
+            super().__init__(model)
+            self.raw = raw
+            self.score = raw
+
+    class SubPerson(BasePerson):
+        def __init__(self, model, raw):
+            super(BasePerson, self).__init__(model)
+            self.raw = raw
+
+        @property
+        def score(self):
+            return self.raw * 10
+
+    class MixedModel(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            BasePerson(self, 2)
+            SubPerson(self, 3)
+            self.dc = amber.DataCollector(
+                model_reporters={"n": lambda m: len(m.agents)},
+                agent_reporters={"score": "score"},
+            )
+
+    model = MixedModel()
+    model.dc.collect(model)
+    assert model.dc.model_vars["n"] == [2]
+    assert _listed(model.dc.get_model_vars_dataframe()["n"]) == [2]
+    scores = [int(v) for v in _listed(model.dc.get_agent_vars_dataframe()["score"])]
+    assert scores == [2, 30]
+
+
+def test_neighborhood_iteration_and_cell_neighborhood_property():
+    grid = amber.OrthogonalMooreGrid((3, 3), torus=False, random=random.Random(1))
+    model = amber.Model(rng=1)
+    center = grid._cells[(1, 1)]
+    east = grid._cells[(1, 2)]
+    agent = amber.CellAgent(model)
+    agent.cell = east
+
+    nb = center.neighborhood
+    assert nb.cells == center.get_neighborhood(1).cells
+    assert len(nb) == 8
+    iterated = list(nb)
+    assert len(iterated) == 8
+    assert all(isinstance(cell, amber.Cell) for cell in iterated)
+    assert nb.agents == [agent]

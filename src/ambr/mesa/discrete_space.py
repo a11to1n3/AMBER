@@ -76,6 +76,11 @@ class Cell:
         self._agents.remove(agent)
         self.empty = self.is_empty
 
+    @property
+    def neighborhood(self) -> _Neighborhood:
+        """The Moore neighborhood at radius 1 without the center cell."""
+        return self.get_neighborhood(radius=1, include_center=False)
+
     def get_neighborhood(self, radius: int = 1, include_center: bool = False) -> _Neighborhood:
         """Cells within ``radius`` links, in the order Mesa walks them."""
         if radius < 1:
@@ -121,6 +126,16 @@ class _Neighborhood:
 
     def __init__(self, cells: list[Cell]) -> None:
         self._cells = cells
+
+    def __iter__(self):
+        return iter(self._cells)
+
+    def __len__(self) -> int:
+        return len(self._cells)
+
+    @property
+    def cells(self) -> list[Cell]:
+        return list(self._cells)
 
     @property
     def agents(self) -> list[CellAgent]:
@@ -200,6 +215,10 @@ class OrthogonalMooreGrid:
 
 class CellAgent(Agent):
     """An agent that occupies one cell. Assigning ``cell`` moves it."""
+
+    def remove(self) -> None:
+        self._place(None)
+        super().remove()
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "cell":

@@ -91,8 +91,19 @@ class NPRandomCompat:
     def __init__(self, rng):
         self._rng = rng
 
+    def __getstate__(self):
+        return {"_rng": self._rng}
+
+    def __setstate__(self, state):
+        self._rng = state["_rng"]
+
     def __getattr__(self, name):
-        return getattr(self._rng, name)
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
+        rng = self.__dict__.get("_rng")
+        if rng is None:
+            raise AttributeError(name)
+        return getattr(rng, name)
 
     def randint(self, low, high=None, size=None, dtype=int):
         return self._rng.integers(low, high, size=size, dtype=dtype, endpoint=False)
