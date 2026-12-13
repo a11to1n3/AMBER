@@ -99,10 +99,10 @@ class Population:
         # names two agents.
         self._id_floor = 0
         # ``(frame, max id or None)`` for the last ``_next_id`` lookup. The
-        # max belongs to that frame object. Replacing ``_data`` misses the
-        # cache. An in-place edit of the id column of the same object does
-        # not, and the next id can then collide with the edited one.
+        # cache applies only while ``_data`` has not been handed out or replaced
+        # by external code (``_handed_out_frame``).
         self._table_id_max: Any = None
+        self._handed_out_frame: Any = None
 
     def __getstate__(self) -> Dict[str, Any]:
         """The state of a copy or a pickle: the table with the held writes in it.
@@ -118,6 +118,7 @@ class Population:
         return {
             **self.__dict__, "_added": list(self._added),
             "_held_writes": None, "_waiting_writes": None,
+            "_table_id_max": None, "_handed_out_frame": None,
         }
 
     def _store_waiting(self) -> None:
@@ -188,6 +189,8 @@ class Population:
         held = self._held_writes
         if held is not None:
             held.settle(self)
+        self._handed_out_frame = self._data
+        self._table_id_max = None
         return self._data
 
     @data.setter
@@ -201,6 +204,8 @@ class Population:
         self._store_waiting()
         self._before_edit()
         self._data = value
+        self._handed_out_frame = value
+        self._table_id_max = None
         if self._change_counts:
             self._count_change()
 
@@ -311,14 +316,19 @@ class Population:
         """
         data = self._data
         floor = self.__dict__.get("_id_floor", 0)
-        cached = self.__dict__.get("_table_id_max")
-        if cached is not None and cached[0] is data:
-            highest = cached[1]
-        else:
+        if self.__dict__.get("_handed_out_frame") is data:
             highest = None
             if not data.is_empty() and "id" in data.columns:
                 highest = data["id"].max()
-            self._table_id_max = (data, highest)
+        else:
+            cached = self.__dict__.get("_table_id_max")
+            if cached is not None and cached[0] is data:
+                highest = cached[1]
+            else:
+                highest = None
+                if not data.is_empty() and "id" in data.columns:
+                    highest = data["id"].max()
+                self._table_id_max = (data, highest)
         if self._added:
             held = self.__dict__.get("_added_max_id")
             if held is None:
