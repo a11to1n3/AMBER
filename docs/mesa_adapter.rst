@@ -78,11 +78,13 @@ Measured run times
 
 Each time is the median of five runs, after one warmup of each side. A run
 builds the model and calls ``run_for``. The runs alternated which side went
-first. Python 3.13, Mesa 3.5.4, Apple M2 Pro. The load average at the start
-was 2.5 on 10 cores.
+first. Python 3.13.14, Mesa 3.5.4, Apple M2 Pro, 10 cores. The one-minute
+load average at the start was 3.57. Other Python processes were running, so
+the machine was not idle. The one-minute load average at the end was 11.95.
 
 The models are the wealth exchange and Schelling from the adapter tests,
-including their reporters. ``ambr.mesa`` was slower in each case.
+including their reporters. ``ambr.mesa`` was faster on the wealth model and
+slower on Schelling.
 
 .. list-table:: Seconds for construction and ``run_for``
    :header-rows: 1
@@ -91,40 +93,52 @@ including their reporters. ``ambr.mesa`` was slower in each case.
    * - Run
      - Mesa 3.5.4
      - ``ambr.mesa``
-     - ``ambr.mesa`` / Mesa
+     - Ratio
    * - Wealth, 10,000 agents, 50 steps
-     - 0.269
-     - 0.833
-     - 3.09
+     - 0.307
+     - 0.279
+     - 0.909
    * - Wealth, 100,000 agents, 50 steps
-     - 2.82
-     - 8.32
-     - 2.95
+     - 3.37
+     - 2.66
+     - 0.787
    * - Schelling, 30 by 30, 20 steps
-     - 0.0284
-     - 0.190
-     - 6.71
+     - 0.0298
+     - 0.0664
+     - 2.23
    * - Schelling, 100 by 100, 20 steps
-     - 0.343
-     - 2.17
-     - 6.34
+     - 0.398
+     - 0.712
+     - 1.79
 
-Mesa's ranges were 0.268 to 0.272, 2.77 to 2.83, 0.0277 to 0.0296, and
-0.339 to 0.382 seconds. The ``ambr.mesa`` ranges were 0.822 to 0.835, 8.24
-to 8.38, 0.186 to 0.198, and 2.11 to 2.21 seconds, in the same order.
+Mesa's ranges were 0.304 to 0.380, 3.35 to 3.39, 0.0287 to 0.0312, and
+0.388 to 0.427 seconds. The ``ambr.mesa`` ranges were 0.278 to 0.280, 2.64
+to 2.68, 0.0649 to 0.0687, and 0.685 to 0.740 seconds, in the same order.
+One Mesa sample of the 10,000-agent wealth run was 0.380 seconds. The other
+four samples of that run were 0.304 to 0.308 seconds.
 
-The reporter accounts for most of the wealth time. On one run of 100,000
-agents, outside those five, ``DataCollector.collect`` took 6.7 seconds of
-the 7.7 seconds in ``run_for``. The exchange ran as 50 batches and took 0.9
-seconds. On a Mesa run of the same model, ``do`` took 1.3 seconds and
-``collect`` took 1.4 seconds.
+On one run of 100,000 agents and 50 steps, outside those five, the
+one-minute load average was 2.49. ``run_for`` took 2.62 seconds in
+``ambr.mesa``. The exchange took 1.24 seconds as 50 batches.
+``DataCollector.collect`` took 1.38 seconds. On the Mesa run, ``do`` took
+1.90 seconds and ``collect`` took 1.73 seconds.
+``get_agent_vars_dataframe`` then took 0.084 seconds in ``ambr.mesa`` and
+1.50 seconds in Mesa, for 5,000,000 rows.
+
+A 10-step run of that model, also outside those five, spent 0.310 seconds
+in ``collect`` and 0.028 seconds in ``get_agent_vars_dataframe`` for
+1,000,000 rows. The Mesa run spent 0.334 seconds in ``collect`` and 0.277
+seconds building that frame.
 
 Without a collector, five alternating runs of the exchange at 100,000 agents
-took 1.44 seconds in ``ambr.mesa`` (1.44 to 1.47) and 1.46 seconds in Mesa
-(1.44 to 1.48). The gap between the medians is smaller than Mesa's range.
-At 10,000 agents the same exchange took 0.145 seconds (0.144 to 0.147)
-against Mesa's 0.132 (0.130 to 0.133). That gap is larger than either range.
+took 1.38 seconds in ``ambr.mesa``, from 1.34 to 1.46, and 1.60 seconds in
+Mesa, from 1.55 to 1.70. At 10,000 agents the same exchange took 0.140
+seconds, from 0.139 to 0.140, against Mesa's 0.138, from 0.136 to 0.139.
+The medians differ by 0.0015 seconds, which is smaller than Mesa's range.
 
-Schelling's happiness check reads neighbours and stays in the Python loop.
-On one 100 by 100 run, outside those five, that check took 1.7 seconds of
-2.1. The move took 0.16 seconds. Mesa's check took 0.18 seconds on its run.
+Schelling's happiness check reads neighbours in Python. On one 100 by 100
+run of 20 steps, outside those five, the one-minute load average was 5.61.
+``assign_state`` took 0.441 seconds of the 0.664 seconds in ``run_for``.
+The move took 0.111 seconds. ``collect`` took 0.085 seconds. Mesa's check
+took 0.211 seconds, its move 0.066 seconds, and its ``collect`` 0.087
+seconds.
