@@ -323,6 +323,27 @@ happens when a parameter is changed.
    wolf_sheep
    sugarscape
    virus_on_network
+   spatial_seir
+
+Large-scale & Colab notebooks
+-----------------------------
+
+**Spatial SEIR (100,000+ agents & parameter sweep)**
+   Continuous-space 2D epidemic with O(N) cell binning and a 60-run seeded
+   ``am.Experiment`` vaccination × transmission sweep. See
+   :doc:`spatial_seir`.
+
+   - Script: `examples/spatial_seir.py <https://github.com/a11to1n3/AMBER/blob/main/examples/spatial_seir.py>`_
+   - Notebook: `examples/spatial_seir_sweep.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`__)
+
+**Mesa 3 compatibility & migration**
+   Run unchanged Mesa 3 Wealth and Schelling models via ``import ambr.mesa as mesa``,
+   watch Schelling with ``am.animate()``, and rewrite the exchange into native
+   vectorized columns. See :doc:`../mesa_adapter`.
+
+   - Notebook: `examples/from_mesa.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`__)
 
 GPU and calibration scripts
 ---------------------------

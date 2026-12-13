@@ -11,6 +11,10 @@ backend: grid operations run in Python on CPU rather than AMBER's columnar or
 GPU engine. The model class body stays as written; change the import to
 ``import ambr.mesa as mesa``.
 
+You can try both the wealth exchange and Schelling in the browser without
+installing anything:
+`open the Mesa adapter notebook in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_.
+
 What runs
 ---------
 
@@ -64,6 +68,14 @@ one the model stored.
 
 ``am.animate(model, steps=4)`` records the setup frame and one frame per
 step. For an 8 by 6 Schelling grid the recording's grid is ``[8, 6]``.
+
+An unchanged Mesa 3 Schelling run (18 × 18 grid, 15 steps) recorded with
+``am.animate``:
+
+.. raw:: html
+
+   <iframe src="viewer/schelling.html" title="Schelling player"
+           style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
 What does not run
 -----------------

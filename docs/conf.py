@@ -97,18 +97,23 @@ html_theme_options = {
 
 
 def _record_viewer_example(app, exception):
-    """Save the recording made by viewer_example.py next to the built pages."""
+    """Save browser player recordings next to the built HTML pages."""
     if exception is not None or app.builder.format != "html":
         return
     import runpy
 
     out = os.path.join(app.outdir, "viewer")
     os.makedirs(out, exist_ok=True)
-    example = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                          "viewer_example.py"))
-    recording = example["recording"]
-    recording.document["theme"] = "light"  # match the docs theme
-    recording.save(os.path.join(out, "forest_fire.html"))
+    docs_dir = os.path.dirname(os.path.abspath(__file__))
+    for script_name, html_name in (
+        ("viewer_example.py", "forest_fire.html"),
+        ("viewer_schelling.py", "schelling.html"),
+        ("viewer_spatial_seir.py", "spatial_seir.html"),
+    ):
+        example = runpy.run_path(os.path.join(docs_dir, script_name))
+        recording = example["recording"]
+        recording.document["theme"] = "light"  # match the docs theme
+        recording.save(os.path.join(out, html_name))
 
 
 def setup(app):

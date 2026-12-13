@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 NOTEBOOKS = (
     EXAMPLES / "quickstart.ipynb",
+    EXAMPLES / "from_mesa.ipynb",
+    EXAMPLES / "spatial_seir_sweep.ipynb",
     EXAMPLES / "button_network_simulation.ipynb",
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
