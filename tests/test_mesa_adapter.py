@@ -360,9 +360,17 @@ def test_run_for_schelling_matches_stepping():
     assert len(ran_happy) == 5
 
 
+def _mesa():
+    """Mesa 3.5 or later, the versions the adapter parity tests target."""
+    mesa = pytest.importorskip("mesa")
+    version = tuple(int(part) for part in mesa.__version__.split(".")[:2])
+    if not (3, 5) <= version < (4, 0):
+        pytest.skip(f"the adapter parity tests target Mesa 3.5 and later 3.x, not {mesa.__version__}")
+    return mesa
+
+
 def test_the_wealth_tutorial_matches_mesa():
-    pytest.importorskip("mesa")
-    import mesa
+    mesa = _mesa()
 
     _mesa_model, mesa_wealth, mesa_richest = _wealth(mesa, 100, 50, "do")
     amber_model, amber_wealth, amber_richest = _wealth(amber, 100, 50, "do")
@@ -374,8 +382,7 @@ def test_the_wealth_tutorial_matches_mesa():
 
 
 def test_shuffle_do_uses_the_model_random():
-    pytest.importorskip("mesa")
-    import mesa
+    mesa = _mesa()
 
     _mesa_model, mesa_wealth, mesa_richest = _wealth(mesa, 40, 10, "shuffle_do")
     amber_model, amber_wealth, amber_richest = _wealth(amber, 40, 10, "shuffle_do")
@@ -385,8 +392,7 @@ def test_shuffle_do_uses_the_model_random():
 
 
 def test_agent_reporter_steps_match_mesa():
-    pytest.importorskip("mesa")
-    import mesa
+    mesa = _mesa()
 
     mesa_model, _wealth_m, _richest_m = _wealth(mesa, 20, 3, "do")
     amber_model, _wealth_a, _richest_a = _wealth(amber, 20, 3, "do")
@@ -403,7 +409,7 @@ def test_agent_reporter_steps_match_mesa():
 
 
 def test_schelling_matches_mesa():
-    mesa = pytest.importorskip("mesa")
+    mesa = _mesa()
     import mesa.discrete_space
     import mesa.experimental.scenarios
 
@@ -431,7 +437,7 @@ def test_schelling_matches_mesa():
 
 
 def test_schelling_run_for_matches_mesa():
-    mesa = pytest.importorskip("mesa")
+    mesa = _mesa()
     import mesa.discrete_space
     import mesa.experimental.scenarios
 
@@ -450,7 +456,7 @@ def test_schelling_run_for_matches_mesa():
 
 
 def test_the_empty_cell_draw_matches_mesa():
-    pytest.importorskip("mesa")
+    mesa = _mesa()
     import mesa.discrete_space
 
     occupy = random.Random(3)
