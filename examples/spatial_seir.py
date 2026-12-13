@@ -69,8 +69,8 @@ class SpatialSEIR(am.Model):
         x_next = (x + self.rng.normal(0.0, move_sigma, size=n)) % world
         y_next = (y + self.rng.normal(0.0, move_sigma, size=n)) % world
 
-        cx = np.minimum((x_next * (cells / world)).astype(np.int64), cells - 1)
-        cy = np.minimum((y_next * (cells / world)).astype(np.int64), cells - 1)
+        cx = np.clip((x_next * (cells / world)).astype(np.int64), 0, cells - 1)
+        cy = np.clip((y_next * (cells / world)).astype(np.int64), 0, cells - 1)
         cell_idx = cx * cells + cy
 
         infected_mask = state == INFECTED
@@ -146,7 +146,7 @@ def run_sweep(
     )
     per_run = model_df.group_by(group_cols).agg(
         pl.col("infected").max().alias("peak_infected"),
-        pl.col("attack_rate").last().alias("final_attack_rate"),
+        pl.col("attack_rate").sort_by("t").last().alias("final_attack_rate"),
     )
     summary = (
         per_run.group_by(["vax_rate", "beta"])

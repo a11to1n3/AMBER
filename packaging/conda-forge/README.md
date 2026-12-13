@@ -21,7 +21,7 @@
    create a branch from `main` (e.g., `add-ambr`).
 3. Copy `packaging/conda-forge/recipe.yaml` and `packaging/conda-forge/run_model.py`
    into `recipes/ambr/` inside `staged-recipes`.
-4. Add your GitHub handle under `extra.recipe-maintainers` at the bottom of
-   `recipes/ambr/recipe.yaml` before opening the PR.
+4. Confirm `extra.recipe-maintainers` in `recipes/ambr/recipe.yaml` lists your
+   GitHub handle (currently `a11to1n3`) before opening the PR.
 5. Open the pull request against `conda-forge/staged-recipes` and wait for the
    linter and `rattler-build` CI checks to pass.
