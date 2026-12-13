@@ -103,6 +103,20 @@ def test_add_agents_still_registers_rows():
     assert [agent.unique_id for agent in model.agents] == [0, 1, 2]
 
 
+def test_an_agent_after_an_out_of_order_id_takes_the_next_free_one():
+    import ambr
+
+    model = amber.Model(rng=1)
+    amber.Agent(model)
+    model.add_agent(ambr.Agent(model, 10))
+    model.add_agent(ambr.Agent(model, 4))
+    nxt = amber.Agent(model)
+    ids = [agent.id for agent in model.agents]
+    assert ids == [0, 10, 4, 11]
+    assert nxt.id == 11
+    assert len(set(ids)) == len(ids)
+
+
 def test_agent_rejects_an_extra_argument():
     class Pocket(amber.Model):
         def __init__(self):

@@ -33,26 +33,6 @@ _TABLE_CONSTRUCT: contextvars.ContextVar[bool] = contextvars.ContextVar(
 _IMMUTABLE = (str, int, bool, float, tuple, type(None))
 
 
-def _new_id(model: _AmbrModel) -> int:
-    """The next agent id.
-
-    ``Population._next_id`` walks every row ``add_agent`` is holding. This
-    adapter appends those rows in id order, so the last held id is enough.
-    """
-    population = model.population
-    added = population._added
-    if not added:
-        return population._next_id()
-    highest = int(added[-1]["id"])
-    data = population._data
-    if data.height and "id" in data.columns:
-        table_max = data["id"].max()
-        if table_max is not None:
-            highest = max(highest, int(table_max))
-    floor = int(population.__dict__.get("_id_floor", 0))
-    return max(highest + 1, floor)
-
-
 def _seed(seed: Any, rng: Any, scenario: Any) -> int:
     """The integer Mesa would give ``random.Random`` for this ``rng`` or ``seed``."""
     if scenario is not None and rng is None:
@@ -127,7 +107,7 @@ class Agent(_AmbrAgent):
             return
         if args or kwargs:
             raise TypeError("ambr.mesa.Agent is constructed with the model")
-        super().__init__(model, _new_id(model))
+        super().__init__(model, model.population._next_id())
         model.add_agent(self)
 
     @property
