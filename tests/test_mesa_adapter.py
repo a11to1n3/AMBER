@@ -18,6 +18,13 @@ import ambr as am
 import ambr.mesa as amber
 
 
+@pytest.fixture(autouse=True)
+def disable_debugger_detection(monkeypatch):
+    # Coverage uses tracing/monitoring APIs. Keep the hook active in CI
+    # while testing the batching path a model takes outside a debugger.
+    monkeypatch.setattr("ambr._auto_batch._interpreter_instrumented", lambda: False)
+
+
 def _listed(column):
     """Python values from a pandas or polars column."""
     convert = getattr(column, "to_list", None)
