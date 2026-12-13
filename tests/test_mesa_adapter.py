@@ -16,6 +16,14 @@ import ambr as am
 import ambr.mesa as amber
 
 
+def _listed(column):
+    """Python values from a pandas or polars column."""
+    convert = getattr(column, "to_list", None)
+    if convert is None:
+        convert = column.tolist
+    return convert()
+
+
 def test_subpackages_import():
     assert importlib.util.find_spec("ambr.mesa.discrete_space") is not None
     assert importlib.util.find_spec("ambr.mesa.experimental.scenarios") is not None
@@ -64,7 +72,7 @@ def _wealth(module, n, steps, activate):
     model.run_for(steps)
     wealth = sorted(int(agent.wealth) for agent in model.agents)
     frame = model.datacollector.get_model_vars_dataframe()
-    richest = [int(value) for value in frame["richest"].tolist()]
+    richest = [int(value) for value in _listed(frame["richest"])]
     return model, wealth, richest
 
 
@@ -320,7 +328,7 @@ def _schelling(module, steps, *, width=12, height=12, use_run_for=False):
         (tuple(agent.cell.coordinate), int(agent.type)) for agent in model.agents
     )
     frame = model.datacollector.get_model_vars_dataframe()
-    happy = [int(value) for value in frame["happy"].tolist()]
+    happy = [int(value) for value in _listed(frame["happy"])]
     return model, homes, happy
 
 
@@ -464,3 +472,112 @@ def test_the_empty_cell_draw_matches_mesa():
     ]
     assert amber_drawn == mesa_drawn
     assert len(set(amber_drawn)) > 1
+
+
+def test_agent_reporter_reads_a_callable_and_copies_a_mutable():
+    class Person(amber.Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.wealth = 1
+            self.notes = ["keep"]
+
+    class Pocket(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            Person.create_agents(self, 3)
+            self.agents[0].wealth = lambda: 5
+            self.dc = amber.DataCollector(
+                agent_reporters={"wealth": "wealth", "notes": "notes", "plus": lambda a: 1},
+            )
+
+    model = Pocket()
+    model.dc.collect(model)
+    model.agents[1].notes.append("later")
+    frame = model.dc.get_agent_vars_dataframe()
+    wealth = _listed(frame["wealth"])
+    notes = _listed(frame["notes"])
+    assert callable(wealth[0])
+    assert [int(value) for value in wealth[1:]] == [1, 1]
+    assert list(notes[1]) == ["keep"]
+    assert _listed(frame["plus"]) == [1, 1, 1]
+
+
+def test_a_model_reporter_can_mutate_agents_and_a_failure_releases_the_hold():
+    class Person(amber.Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.wealth = 1
+
+    class Pocket(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            Person.create_agents(self, 80)
+
+    model = Pocket()
+
+    def bump(host):
+        host.agents[0].wealth += 1
+        return max(agent.wealth for agent in host.agents)
+
+    collector = amber.DataCollector(model_reporters={"richest": bump})
+    collector.collect(model)
+    assert model.agents[0].wealth == 2
+    assert _listed(collector.get_model_vars_dataframe()["richest"]) == [2]
+
+    def boom(host):
+        next(agent.wealth for agent in host.agents)
+        raise RuntimeError("stop")
+
+    failing = amber.DataCollector(
+        model_reporters={"richest": boom},
+        agent_reporters={"wealth": "wealth"},
+    )
+    with pytest.raises(RuntimeError, match="stop"):
+        failing.collect(model)
+    assert model.agents[3].wealth == 1
+    again = amber.DataCollector(agent_reporters={"wealth": "wealth"})
+    again.collect(model)
+    wealth = _listed(again.get_agent_vars_dataframe()["wealth"])
+    assert int(wealth[0]) == 2
+    assert int(wealth[3]) == 1
+
+
+def test_collect_during_a_sweep_leaves_the_sweep_holding():
+    import ambr.base as base
+    from ambr._sweep import begin_names
+
+    class Person(amber.Agent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.wealth = 1
+
+        def step(self):
+            if self.id == 0:
+                self.note = "x"
+                self.model.seen = base._active_sweep
+                begin_names(self.model, ["note"])
+                self.model.after_begin = base._active_sweep
+                self.model.dc.collect(self.model)
+                self.model.after = base._active_sweep
+            self.wealth += 1
+
+    class Pocket(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            Person.create_agents(self, 80)
+            self.dc = amber.DataCollector(
+                model_reporters={"richest": lambda m: max(a.wealth for a in m.agents)},
+                agent_reporters={"wealth": "wealth"},
+            )
+
+    model = Pocket()
+    model.agents.do("step")
+    assert model.seen is not None
+    assert model.after_begin is model.seen
+    assert model.after is model.seen
+    assert base._active_sweep is None
+    assert model.agents[0].note == "x"
+    assert [agent.wealth for agent in model.agents] == [2] * 80
+    frame = model.dc.get_agent_vars_dataframe()
+    assert [int(value) for value in _listed(frame["wealth"])] == [1] * 80
+    assert int(_listed(model.dc.get_model_vars_dataframe()["richest"])[0]) == 1
