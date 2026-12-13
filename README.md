@@ -14,6 +14,7 @@ NVIDIA GPU.**
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
 [Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
 [Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html) ·
+[Mesa adapter](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
 [Coming from AgentPy](https://ambr.readthedocs.io/en/latest/from_agentpy.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·

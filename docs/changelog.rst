@@ -9,6 +9,27 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``ambr.mesa`` runs unchanged Mesa 3 model classes on AMBER
+  (``import ambr.mesa as mesa``): ``Model``, ``Agent``, ``DataCollector``,
+  ``Cell``, ``CellAgent``, ``OrthogonalMooreGrid``
+  (``ambr.mesa.discrete_space``), and ``Scenario``
+  (``ambr.mesa.experimental.scenarios``). ``CellAgent.cell`` writes
+  ``grid_position`` and registers a :class:`~ambr.GridEnvironment` so
+  :func:`ambr.animate` works. ``DataCollector`` reads plain string
+  ``agent_reporters`` directly from the agent table and holds agent columns
+  during callable ``model_reporters``, returning pandas DataFrames when
+  pandas is installed (or Polars DataFrames otherwise). On an Apple M2 Pro
+  with Python 3.13.14 and Mesa 3.5.4 (median of five alternating runs,
+  construction plus ``run_for`` with reporters), the wealth exchange takes
+  0.241 s vs 0.269 s in Mesa at 10,000 agents and 2.41 s vs 3.03 s at
+  100,000 agents; Schelling takes 0.0576 s vs 0.0264 s at 30×30 and
+  0.659 s vs 0.383 s at 100×100. See :doc:`mesa_adapter`.
+* ``Population._next_id()`` tracks the maximum id of held rows in O(1) and
+  caches the table's maximum id per frame (invalidating whenever a frame is
+  handed out). Python-loop sweeps (``ambr._sweep.begin``) flush named
+  pending-only columns into the table when starting outside an active sweep
+  so they are held on the first sweep, and ``begin_names`` /
+  ``callable_names`` expose the same column holding for callables.
 * The docs drop the paper-versus-package audit page.
   ``docs/from_agentpy.rst`` shows the wealth, virus, flocking, segregation,
   forest fire, and button network demos from AgentPy 0.1.5 next to the

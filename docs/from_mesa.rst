@@ -8,7 +8,8 @@ This page is for readers who have written a model with
 `Mesa <https://mesa.readthedocs.io/>`_ 3. It shows one model in both
 frameworks, lists the AMBER call for each Mesa call, and reports where AMBER
 is faster than Mesa and where it is slower. The Mesa code on this page was
-run with Mesa 3.5.4.
+run with Mesa 3.5.4. To run an unchanged Mesa 3 class directly on AMBER
+via ``import ambr.mesa as mesa``, see :doc:`mesa_adapter`.
 
 The same model in both frameworks
 ---------------------------------
