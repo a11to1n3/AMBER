@@ -50,7 +50,7 @@ import weakref
 from itertools import compress, repeat
 from operator import is_not
 from threading import get_ident
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 import numpy as np
 import polars as pl
@@ -436,17 +436,25 @@ def _layout(state: Dict[str, Any], root_attrs: Dict[str, Any], agents: Any,
     return layout
 
 
-def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
+def begin(
+    model: Any,
+    method_name: str,
+    count: int,
+    only: Optional[Iterable[str]] = None,
+) -> Optional[_Sweep]:
     """Start holding the columns ``method_name`` names, or return None.
 
-    ``count`` is the number of agents the sweep calls. Returns None, and
-    changes nothing, unless that is at least ``_MIN_AGENTS`` and one
+    ``count`` is the number of agents the sweep calls. ``only`` names the
+    columns to consider instead of the names in ``method_name``. Returns
+    None unless ``count`` is at least ``_MIN_AGENTS`` and one
     ``_MIN_SHARE``-th of the model's agent list, the model runs on the CPU,
     queues writes with ``queue_agent_write``, keeps a ``Population`` whose
     table has a row for each agent in its agent list, the method names a
     column of numbers, booleans or strings that ``_plan`` accepts, and no
-    sweep of another thread runs. While the model has no id-to-row index,
-    only columns that every agent has a pending write of are held.
+    sweep is already running. While the model has no id-to-row index,
+    only columns that every agent has a pending write of are held. When no
+    sweep is running, a named column that exists only in ``_pending_writes``
+    is written into the table first. A running sweep is left unchanged.
     """
     state = getattr(model, "__dict__", None)
     if type(state) is not dict:
@@ -478,9 +486,33 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
     if layout is None:
         return None
     stamp, classes, dicts, ids, rows, in_order = layout
-    names: set = set()
-    for cls in classes:
-        names |= _method_names(cls, method_name)
+    if only is None:
+        names: set = set()
+        for cls in classes:
+            names |= _method_names(cls, method_name)
+    else:
+        names = set(only)
+    # A named column that exists only in ``_pending_writes`` joins the schema
+    # here, so the sweep can hold it. The flush ends a running sweep, so it
+    # waits until none is up. Other queued columns stay queued.
+    pending = state.get("_pending_writes")
+    if pending and base._active_sweep is None:
+        missing = [
+            name for name in names
+            if name in pending and name not in schema and name != "id"
+            and not name.startswith("_")
+            and name not in _AGENT_PROTECTED_ATTRS and name not in _MEMORY_NAMES
+        ]
+        if missing:
+            model._flush_pending_writes(columns=missing)
+            frame = population._data
+            schema = frame.schema
+            if not frame.height or "id" not in schema:
+                return None
+            layout = _layout(state, root_attrs, agents, tracked, model, frame)
+            if layout is None:
+                return None
+            stamp, classes, dicts, ids, rows, in_order = layout
     columns = [
         name for name in sorted(names)
         if name in schema and name != "id" and not name.startswith("_")
@@ -523,6 +555,64 @@ def begin(model: Any, method_name: str, count: int) -> Optional[_Sweep]:
             if sweep is not None:
                 sweep.end()
             _give_up_claim(me)
+
+
+def callable_names(fn: Any) -> FrozenSet[str]:
+    """Every name in ``fn``'s code, including code objects nested in its constants.
+
+    A generator expression such as ``max(a.wealth for a in m.agents)`` keeps
+    ``wealth`` on the nested code object, not on the lambda itself. A
+    ``functools.partial`` and a bound method contribute the function they
+    wrap. A callable with no code object contributes nothing.
+    """
+    import functools
+
+    found: set = set()
+    seen: set = set()
+    stack = [fn]
+    codes: List[Any] = []
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        code = getattr(current, "__code__", None)
+        if isinstance(code, types.CodeType):
+            codes.append(code)
+        inner = getattr(current, "__func__", None)
+        if inner is not None:
+            stack.append(inner)
+        wrapped = getattr(current, "__wrapped__", None)
+        if wrapped is not None:
+            stack.append(wrapped)
+        if isinstance(current, functools.partial):
+            stack.append(current.func)
+    seen_codes: set = set()
+    while codes:
+        code = codes.pop()
+        if code in seen_codes:
+            continue
+        seen_codes.add(code)
+        found.update(code.co_names)
+        codes.extend(const for const in code.co_consts if isinstance(const, types.CodeType))
+    return frozenset(found)
+
+
+def begin_names(model: Any, names: Iterable[str]) -> Optional[_Sweep]:
+    """Hold the loadable agent columns among ``names`` for one sweep.
+
+    The caller ends the sweep. Returns None when :func:`begin` would: too
+    few agents, a running sweep, an active claim, or no column in ``names``
+    that the sweep can hold. An agent the sweep did not load ends the sweep
+    on read, and a raised reporter is ended by the caller.
+    """
+    state = getattr(model, "__dict__", None)
+    if type(state) is not dict:
+        return None
+    root = state.get("agents")
+    roster = getattr(root, "_agent_objects", None) if root is not None else None
+    count = 0 if roster is None else len(roster)
+    return begin(model, "", count, only=names)
 
 
 def _give_up_claim(me: int) -> None:
