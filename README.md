@@ -57,6 +57,10 @@ installing anything:
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb)
 A second notebook runs the model on one of Colab's GPUs:
 [![Open the GPU notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/gpu_quickstart.ipynb)
+More interactive Colab notebooks:
+[![Try Mesa 3 on AMBER](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
+[![Spatial SEIR 100k & sweep](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb)
+(see the [Spatial SEIR showcase](https://ambr.readthedocs.io/en/latest/examples/spatial_seir.html)).
 
 ```python
 import ambr as am
