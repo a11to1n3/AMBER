@@ -2,10 +2,13 @@
 
 ## Unreleased
 
-- `ambr.mesa` runs unchanged Mesa 3 model classes on AMBER (`import ambr.mesa as mesa`):
-  `Model`, `Agent`, `DataCollector`, `Cell`, `CellAgent`,
-  `OrthogonalMooreGrid` (`ambr.mesa.discrete_space`), and `Scenario`
-  (`ambr.mesa.experimental.scenarios`). `CellAgent.cell` writes
+- `ambr.mesa` adds an experimental Mesa 3 compatibility adapter for trying
+  existing Mesa model classes (such as wealth exchange and Schelling) on AMBER
+  (`import ambr.mesa as mesa`) before rewriting into native vectorized AMBER
+  (grid operations run in Python on CPU): `Model` (`run_for`, `run_model`),
+  `Agent`, `DataCollector` (`model_vars`), `Cell` (`neighborhood`),
+  `CellAgent`, `OrthogonalMooreGrid` (`ambr.mesa.discrete_space`), and
+  `Scenario` (`ambr.mesa.experimental.scenarios`). `CellAgent.cell` writes
   `grid_position` and registers a `GridEnvironment` so `ambr.animate()` works.
   `DataCollector` reads plain string `agent_reporters` directly from the
   agent table and holds agent columns during callable `model_reporters`,
@@ -15,6 +18,9 @@
   wealth exchange takes 0.241 s vs 0.269 s in Mesa at 10,000 agents and
   2.41 s vs 3.03 s at 100,000 agents; Schelling takes 0.0576 s vs 0.0264 s
   at 30×30 and 0.659 s vs 0.383 s at 100×100. See `docs/mesa_adapter.rst`.
+- `NPRandomCompat` (`src/ambr/base.py`) implements `__getstate__`/`__setstate__`
+  and guards uninitialized/dunder lookups in `__getattr__`, fixing
+  `RecursionError` during `pickle.loads` and `copy.deepcopy` on models.
 - `Population._next_id()` tracks the maximum id of held rows in O(1) and
   caches the table's maximum id per frame (invalidating whenever a frame is
   handed out). Python-loop sweeps (`ambr._sweep.begin`) flush named

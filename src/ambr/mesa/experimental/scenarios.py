@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 
+_UNSET = object()
+
+
 class Scenario:
     """Defaults from the subclass annotations, plus ``rng`` and keyword fields."""
 
-    def __init__(self, *, rng: Any = None, **kwargs: Any) -> None:
+    def __init__(self, *, rng: Any = _UNSET, **kwargs: Any) -> None:
         defaults: dict[str, Any] = {}
         for base in reversed(type(self).__mro__):
             if base is Scenario or base is object:
@@ -18,5 +21,8 @@ class Scenario:
                     defaults[key] = getattr(base, key)
         self.__dict__.update(defaults)
         self.__dict__.update(kwargs)
-        self.rng = rng
+        if rng is not _UNSET:
+            self.rng = rng
+        elif "rng" not in self.__dict__:
+            self.rng = None
         self.model = None

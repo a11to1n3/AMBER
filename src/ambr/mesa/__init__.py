@@ -1,10 +1,16 @@
-"""Run a Mesa 3 model class on AMBER.
+"""Run a Mesa 3 model class on AMBER (experimental compatibility adapter).
 
-The class body stays as written. The import changes to ``import ambr.mesa as mesa``.
-``Agent`` is an :class:`ambr.Agent`. ``unique_id`` is that agent's id, which starts
-at 0. ``Model.random`` is the model's ``random.Random``. ``agents.do`` calls the
-agent list, so a wealth exchange that AMBER already batches still batches.
-``shuffle_do`` shuffles with that same ``random.Random`` and then calls each agent.
+Intended for trying existing Mesa models on AMBER before rewriting them into
+native vectorized AMBER; grid operations run in Python on CPU rather than
+AMBER's columnar or GPU engine. The class body stays as written and the import
+changes to ``import ambr.mesa as mesa``.
+
+``Agent`` is an :class:`ambr.Agent`. ``unique_id`` is that agent's id, which
+starts at 0. ``Model.random`` is the model's ``random.Random``. ``agents.do``
+calls the agent list, so a wealth exchange that AMBER already batches still
+batches. ``shuffle_do`` shuffles with that same ``random.Random`` and then calls
+each agent. ``run_for`` runs a fixed number of steps and ``run_model`` steps
+while ``running`` is true.
 
 ``OrthogonalMooreGrid`` is the 8-neighbor grid Schelling uses. ``CellAgent.cell``
 moves the agent and writes ``grid_position``. ``select_random_empty_cell`` draws
@@ -284,7 +290,6 @@ class Model(_AmbrModel):
         self.time = 0.0
         self.steps = 0
         self._setup_done = True
-        self._ambr_mesa_id_assignments = id_assignments()
 
     def step(self) -> None:
         state = self.__dict__
@@ -350,13 +355,20 @@ class Model(_AmbrModel):
         finally:
             _TABLE_CONSTRUCT.reset(token)
 
-    def run_for(self, duration: int) -> None:
+    def run_for(self, duration: int | float) -> None:
         """Run ``duration`` more steps.
 
         Mesa 3.5.4 advances the clock by ``duration`` and does not read
         ``running``. ``running`` is unchanged here. A second call runs
         ``duration`` steps past the current one.
         """
+        if isinstance(duration, bool):
+            raise TypeError("duration must be an integer")
+        if isinstance(duration, (float, np.floating)):
+            if not float(duration).is_integer():
+                raise ValueError("ambr.mesa.Model.run_for accepts integer step counts")
+        elif not isinstance(duration, (int, np.integer)):
+            raise TypeError("duration must be an integer")
         steps = int(duration)
         if steps < 0:
             raise ValueError("duration must be non-negative")
@@ -423,24 +435,6 @@ def _agents_match_ids(model: _AmbrModel, ids: np.ndarray) -> bool:
     roster = getattr(getattr(model, "agents", None), "_agent_objects", None)
     if roster is None or len(roster) != len(ids):
         return False
-    count = len(ids)
-    if count == 0:
-        return True
-    # Append-only creation of ids 0..n-1 leaves the roster and the table in
-    # that order. Any other history is compared agent by agent.
-    if (
-        id_assignments() == model.__dict__.get("_ambr_mesa_id_assignments")
-        and getattr(roster, "changes", None) == count
-        and ids.dtype.kind in "iu"
-    ):
-        first = instance_dict(roster[0]).get("id")
-        last = instance_dict(roster[-1]).get("id")
-        if (
-            first == ids[0] == 0
-            and last == ids[-1] == count - 1
-            and bool(np.array_equal(ids, np.arange(count, dtype=ids.dtype)))
-        ):
-            return True
     for agent, agent_id in zip(roster, ids.tolist()):
         if instance_dict(agent).get("id") != agent_id:
             return False
@@ -514,9 +508,10 @@ class DataCollector:
         # then copied into ``_agent_records`` and later collects stay there.
         self._agent_columns: list[tuple] | None = []
         self._agent_classes_cache: Any = None
+        self._ids_match_cache: Any = None
 
     def __getstate__(self) -> dict[str, Any]:
-        return {**self.__dict__, "_agent_classes_cache": None}
+        return {**self.__dict__, "_agent_classes_cache": None, "_ids_match_cache": None}
 
     def _read(self, reporter: Any, target: Any) -> Any:
         if callable(reporter):
@@ -578,8 +573,23 @@ class DataCollector:
                 return None
             arrays[name] = column.to_numpy().copy()
         ids = frame.get_column("id").to_numpy().copy()
-        if not _agents_match_ids(model, ids):
-            return None
+        model_attrs = model.__dict__
+        if model_attrs.get("_ambr_handed_out_frame_id") == id(frame):
+            if not _agents_match_ids(model, ids):
+                return None
+        else:
+            ids_key = (
+                id(roster),
+                getattr(roster, "changes", None),
+                id_assignments(),
+                model_attrs.get("_id_version"),
+                model_attrs.get("_ambr_hand_outs", 0),
+                len(ids),
+            )
+            if self._ids_match_cache != ids_key:
+                if not _agents_match_ids(model, ids):
+                    return None
+                self._ids_match_cache = ids_key
         return ids, arrays
 
     def _unlock_rows(self) -> None:

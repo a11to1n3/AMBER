@@ -928,3 +928,95 @@ def test_neighborhood_iteration_and_cell_neighborhood_property():
     assert len(iterated) == 8
     assert all(isinstance(cell, amber.Cell) for cell in iterated)
     assert nb.agents == [agent]
+
+
+def test_scenario_preserves_subclass_default_rng():
+    class WithDefaultRng(amber.Scenario):
+        rng: int = 42
+        scale: int = 3
+
+    class WithoutDefaultRng(amber.Scenario):
+        scale: int = 5
+
+    assert WithDefaultRng().rng == 42
+    assert WithDefaultRng().scale == 3
+    assert WithDefaultRng(rng=7).rng == 7
+    assert WithDefaultRng(rng=None).rng is None
+    assert WithoutDefaultRng().rng is None
+    assert WithoutDefaultRng(rng=9).rng == 9
+
+
+def test_run_for_rejects_fractional_and_bool_durations():
+    class Counter(amber.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.ticks = 0
+
+        def step(self):
+            self.ticks += 1
+
+    model = Counter()
+    with pytest.raises(ValueError, match="integer"):
+        model.run_for(1.5)
+    with pytest.raises(ValueError, match="non-negative"):
+        model.run_for(-1)
+    with pytest.raises(TypeError, match="integer"):
+        model.run_for(True)
+    model.run_for(2.0)
+    assert model.ticks == 2
+    assert model.steps == 2
+    assert model.t == 2
+
+
+def test_column_snapshot_ids_cache_invalidates_on_id_mutation_and_hits_when_stable(monkeypatch):
+    import ambr.mesa as mesa_mod
+
+    class Person(amber.Agent):
+        def __init__(self, model, v):
+            super().__init__(model)
+            self.v = v
+
+    model = amber.Model(rng=1)
+    Person.create_agents(model, 3, [10, 20, 30])
+    dc = amber.DataCollector(agent_reporters={"v": "v"})
+
+    calls = 0
+    real_match = mesa_mod._agents_match_ids
+
+    def tracked_match(m, ids):
+        nonlocal calls
+        calls += 1
+        return real_match(m, ids)
+
+    monkeypatch.setattr(mesa_mod, "_agents_match_ids", tracked_match)
+
+    dc.collect(model)
+    assert calls == 1
+    assert dc._ids_match_cache is not None
+
+    # Second collect with stable ids/roster hits O(1) cache without _agents_match_ids.
+    model.steps = 1
+    model.time = 1.0
+    model.agents[0].v = 11
+    dc.collect(model)
+    assert calls == 1
+
+    # Mutating an agent's id bumps id_assignments and invalidates the cache.
+    model.steps = 2
+    model.time = 2.0
+    model.agents[0].id = 99
+    dc.collect(model)
+    assert calls == 2
+    assert dc._agent_columns is None
+
+    # Restore id and test that reordering agents_df invalidates a fresh collector.
+    model.agents[0].id = 0
+    dc2 = amber.DataCollector(agent_reporters={"v": "v"})
+    dc2.collect(model)
+    calls_before = calls
+    dc2.collect(model)
+    assert calls == calls_before
+    model.agents_df = model.agents_df.sort("id", descending=True)
+    dc2.collect(model)
+    assert calls == calls_before + 1
+    assert dc2._agent_columns is None
