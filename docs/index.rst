@@ -125,6 +125,7 @@ Table of Contents
    viewer
    from_agentpy
    from_mesa
+   mesa_adapter
    comparison
    going_faster
    environments_schelling
