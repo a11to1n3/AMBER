@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.9.1** is the current release. This page lists what each release
+Status: **0.9.2** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -38,8 +38,9 @@ Version     Intent
 0.9.0       Agents that leave, a faster Python loop, branched batching and a
             browser player (**done**)
 0.9.1       A sequential gift to one random partner (**done**)
-0.10.0      Batched helper calls; reference models; Mesa 3 adapter; API
-            freeze candidate
+0.9.2       Experimental Mesa 3 adapter, AgentPy demos, and pickling/sweep fixes
+            (**done**)
+0.10.0      Batched helper calls; reference models; API freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
 ==========  ================================================================
 
@@ -118,8 +119,21 @@ Version     Intent
   batching is on. The pass makes the same draws and leaves the same values
   as the Python loop.
 
-0.10.0 — batched helper calls, reference models, Mesa 3 adapter, API freeze candidate
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+0.9.2 — experimental Mesa 3 adapter and AgentPy demos (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* ``ambr.mesa`` adds an experimental Mesa 3 compatibility adapter for trying
+  existing Mesa 3 model classes on AMBER (``import ambr.mesa as mesa``),
+  with :doc:`mesa_adapter`.
+* ``docs/from_agentpy.rst`` presents six side-by-side AgentPy 0.1.5 and AMBER
+  demos across seeds 1 to 5 and drops the earlier paper-versus-package audit
+  page.
+* ``NPRandomCompat`` (``src/ambr/base.py``) supports ``pickle`` and
+  ``copy.deepcopy``, ``Population._next_id()`` caches maximum ids per frame,
+  and Python-loop sweeps flush named pending-only columns on entry.
+
+0.10.0 — batched helper calls, reference models, API freeze candidate
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * Batch own-field rules that call pure helper methods, lowered to masked
   column operations on CPU and GPU. Batched results stay identical to the
@@ -129,8 +143,6 @@ Version     Intent
   limit order book among them) into the batching coverage suite. Each model
   states what ``contract="check"`` reported for it; most will not earn the
   order-independence certificate, whose rule class is narrow.
-* A thin adapter for Mesa 3 ``Agent``, ``Model`` and ``AgentSet.do`` /
-  ``shuffle_do``, next to :doc:`from_mesa`.
 * API freeze: the deprecation inventory and migration guide below.
 
 After 1.0 (research, not scheduled)
