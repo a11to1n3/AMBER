@@ -8,8 +8,11 @@ from typing import Any
 
 import numpy as np
 
+from ambr.agent import Agent as _AmbrAgent
 from ambr.agent import instance_dict
 from ambr.mesa import Agent
+
+_AMBR_AGENT_SETATTR = _AmbrAgent.__setattr__
 
 _Random = random.Random
 
@@ -40,6 +43,8 @@ class Cell:
         self._agents: list[CellAgent] = []
         self._empty = True
         self._empty_layer: np.ndarray | None = None
+        # Neighborhoods are fixed once the grid has connected its cells.
+        self._neighborhoods: dict[tuple[int, bool], _Neighborhood] = {}
 
     @property
     def empty(self) -> bool:
@@ -75,11 +80,17 @@ class Cell:
         """Cells within ``radius`` links, in the order Mesa walks them."""
         if radius < 1:
             raise ValueError("radius must be at least 1")
+        key = (radius, include_center)
+        cached = self._neighborhoods.get(key)
+        if cached is not None:
+            return cached
         if radius == 1:
             cells = list(self.connections.values())
             if include_center:
                 cells.append(self)
-            return _Neighborhood(cells)
+            found = _Neighborhood(cells)
+            self._neighborhoods[key] = found
+            return found
         visited = {self}
         current = list(self.connections.values())
         cells: list[Cell] = []
@@ -100,7 +111,9 @@ class Cell:
                 break
         if include_center:
             cells.append(self)
-        return _Neighborhood(cells)
+        found = _Neighborhood(cells)
+        self._neighborhoods[key] = found
+        return found
 
 
 class _Neighborhood:
@@ -110,8 +123,8 @@ class _Neighborhood:
         self._cells = cells
 
     @property
-    def agents(self) -> itertools.chain[CellAgent]:
-        return itertools.chain.from_iterable(cell._agents for cell in self._cells)
+    def agents(self) -> list[CellAgent]:
+        return [agent for cell in self._cells for agent in cell._agents]
 
 
 class _EmptyMask:
@@ -192,7 +205,7 @@ class CellAgent(Agent):
         if name == "cell":
             self._place(value)
             return
-        super().__setattr__(name, value)
+        _AMBR_AGENT_SETATTR(self, name, value)
 
     @property
     def cell(self) -> Cell | None:
@@ -208,9 +221,12 @@ class CellAgent(Agent):
             old.remove_agent(self)
         object.__setattr__(self, "_mesa_cell", cell)
         coord = None if cell is None else tuple(cell.coordinate)
-        super().__setattr__("grid_position", coord)
-        if cell is not None:
-            _register_view_grid(self.model, cell)
+        _AMBR_AGENT_SETATTR(self, "grid_position", coord)
+        if cell is None:
+            return
+        model = instance_dict(self).get("model")
+        if model is not None and not model.__dict__.get("_ambr_mesa_view_ready"):
+            _register_view_grid(model, cell)
 
 
 def _register_view_grid(model: Any, cell: Cell) -> None:

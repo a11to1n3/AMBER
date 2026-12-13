@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import gc
 import random
 import warnings
 from typing import Any, Callable
@@ -121,22 +122,29 @@ class Agent(_AmbrAgent):
     @classmethod
     def create_agents(cls, model: _AmbrModel, n: int, *args: Any, **kwargs: Any) -> list[Agent]:
         """Create ``n`` agents. A sequence of length ``n`` is one value per agent."""
-        if not args and not kwargs:
-            return [cls(model) for _ in range(n)]
-        columns = [_split(arg, n) for arg in args]
-        fields = {key: _split(value, n) for key, value in kwargs.items()}
-        made = []
-        for index in range(n):
-            positional = [
-                column[index] if column is not None else arg
-                for column, arg in zip(columns, args)
-            ]
-            named = {
-                key: (values[index] if values is not None else kwargs[key])
-                for key, values in fields.items()
-            }
-            made.append(cls(model, *positional, **named))
-        return made
+        enabled = gc.isenabled()
+        if enabled:
+            gc.disable()
+        try:
+            if not args and not kwargs:
+                return [cls(model) for _ in range(n)]
+            columns = [_split(arg, n) for arg in args]
+            fields = {key: _split(value, n) for key, value in kwargs.items()}
+            made = []
+            for index in range(n):
+                positional = [
+                    column[index] if column is not None else arg
+                    for column, arg in zip(columns, args)
+                ]
+                named = {
+                    key: (values[index] if values is not None else kwargs[key])
+                    for key, values in fields.items()
+                }
+                made.append(cls(model, *positional, **named))
+            return made
+        finally:
+            if enabled:
+                gc.enable()
 
 
 class Model(_AmbrModel):
