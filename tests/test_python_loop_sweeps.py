@@ -1481,3 +1481,65 @@ def test_rewrites_of_a_dropped_queue_take_no_part(monkeypatch, held):
 
     swept = compare(monkeypatch, lambda: build(Late, step=step, steps=1))
     assert swept[2] == [pl.Float32]
+
+
+def test_sweep_flushes_only_named_pending_only_columns(monkeypatch, held):
+    seen_during = []
+
+    class Deferred(am.Agent):
+        def step(self):
+            if self.id == 0:
+                seen_during.append((
+                    list(self.model.population._data.columns),
+                    list(self.model._pending_writes.keys()),
+                ))
+            self.wealth = self.wealth + 1
+
+    model = am.Model({"steps": 1, "seed": 1, "show_progress": False})
+    for agent_id in range(N):
+        agent = Deferred(model, agent_id)
+        model.add_agent(agent)
+        agent.wealth = float(agent_id)
+        agent.extra = agent_id * 2
+
+    assert "wealth" not in model.population._data.columns
+    assert "extra" not in model.population._data.columns
+    model.agents.call("step")
+    assert held == [["wealth"]]
+    assert seen_during == [(["id", "step", "wealth"], ["extra"])]
+
+
+def test_callable_names_and_begin_names_restore_on_error():
+    import functools
+
+    class Item(am.Agent):
+        def setup(self):
+            self.wealth = 1.0 + self.id
+
+    model = am.Model({"steps": 1, "seed": 1, "show_progress": False})
+    model.add_agents(N, agent_class=Item)
+
+    def fn(m, scale):
+        return max(a.wealth * scale for a in m.agents)
+
+    part = functools.partial(fn, scale=2)
+    assert "wealth" in _sweep.callable_names(part)
+    assert "wealth" in _sweep.callable_names(lambda m: sum(a.wealth for a in m.agents))
+
+    sweep = _sweep.begin_names(model, _sweep.callable_names(part))
+    assert sweep is not None
+    assert type(inspect.getattr_static(Item, "wealth")) is _SweepColumn
+    try:
+        # Calling begin_names while a sweep is active leaves the active sweep in place.
+        assert _sweep.begin_names(model, ("wealth",)) is None
+        assert base._active_sweep is sweep
+        try:
+            assert part(model) == (1.0 + N - 1) * 2
+            raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+    finally:
+        sweep.end()
+    assert type(inspect.getattr_static(Item, "wealth")) is _Column
+    assert base._active_sweep is None and not _held_columns
+

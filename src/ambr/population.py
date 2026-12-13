@@ -73,6 +73,11 @@ class Population:
         # _write_added appends them together when code next reads the table
         # or changes it. ``_data`` is the table without them.
         self._added: List[Dict[str, Any]] = []
+        # Greatest int id in ``_added``, or None when that list is empty or
+        # holds an id that is not an int. ``_next_id`` reads it instead of
+        # walking the list. A copy takes the same number as the copied list
+        # (``__getstate__`` copies this dict). ``_write_added`` clears it.
+        self._added_max_id: Optional[int] = None
         # (table, the Python type each column takes as it is or None, the
         # columns that take None) while rows wait, for the table they wait
         # for, which no other code holds.
@@ -93,6 +98,11 @@ class Population:
         # (``Agent.remove``): new agents get ids from here on, so that no id
         # names two agents.
         self._id_floor = 0
+        # ``(frame, max id or None)`` for the last ``_next_id`` lookup. The
+        # cache applies only while ``_data`` has not been handed out or replaced
+        # by external code (``_handed_out_frame``).
+        self._table_id_max: Any = None
+        self._handed_out_frame: Any = None
 
     def __getstate__(self) -> Dict[str, Any]:
         """The state of a copy or a pickle: the table with the held writes in it.
@@ -108,6 +118,7 @@ class Population:
         return {
             **self.__dict__, "_added": list(self._added),
             "_held_writes": None, "_waiting_writes": None,
+            "_table_id_max": None, "_handed_out_frame": None,
         }
 
     def _store_waiting(self) -> None:
@@ -178,6 +189,8 @@ class Population:
         held = self._held_writes
         if held is not None:
             held.settle(self)
+        self._handed_out_frame = self._data
+        self._table_id_max = None
         return self._data
 
     @data.setter
@@ -191,6 +204,8 @@ class Population:
         self._store_waiting()
         self._before_edit()
         self._data = value
+        self._handed_out_frame = value
+        self._table_id_max = None
         if self._change_counts:
             self._count_change()
 
@@ -291,6 +306,7 @@ class Population:
             block = block.with_columns(nulls)
         self._data = pl.concat([data, block.select(data.columns)], how="vertical")
         self._added = []
+        self._added_max_id = None
         self._row_types = None
 
     def _next_id(self) -> int:
@@ -300,11 +316,23 @@ class Population:
         """
         data = self._data
         floor = self.__dict__.get("_id_floor", 0)
-        highest = None
-        if not data.is_empty() and "id" in data.columns:
-            highest = data["id"].max()
+        if self.__dict__.get("_handed_out_frame") is data:
+            highest = None
+            if not data.is_empty() and "id" in data.columns:
+                highest = data["id"].max()
+        else:
+            cached = self.__dict__.get("_table_id_max")
+            if cached is not None and cached[0] is data:
+                highest = cached[1]
+            else:
+                highest = None
+                if not data.is_empty() and "id" in data.columns:
+                    highest = data["id"].max()
+                self._table_id_max = (data, highest)
         if self._added:
-            held = max(row["id"] for row in self._added)
+            held = self.__dict__.get("_added_max_id")
+            if held is None:
+                held = max(row["id"] for row in self._added)
             highest = held if highest is None else max(highest, held)
         return floor if highest is None else max(highest + 1, floor)
 
@@ -431,6 +459,13 @@ class Population:
                 # table, and cannot change the column types that _fits read.
                 self._data = self._data.clone()
                 self._row_types = (self._data,) + self._row_types[1:]
+            # A non-int id clears the cached maximum. Later ints do not
+            # restore it, so the next id scans the buffer until it is written.
+            if not (self._added and self._added_max_id is None):
+                if type(agent_id) is not int:
+                    self._added_max_id = None
+                elif self._added_max_id is None or agent_id > self._added_max_id:
+                    self._added_max_id = agent_id
             self._added.append(row)
             return
         self._row_types = None

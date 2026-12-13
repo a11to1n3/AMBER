@@ -896,3 +896,37 @@ def test_the_segregation_example_sets_up_with_the_same_table_work_for_more_agent
         assert model.agents_df.height == int(grid_size * grid_size * 0.6)
     assert work[10] == work[20]
     assert sum(work[10].values()) <= 8
+
+
+def test_next_id_tracks_out_of_order_and_non_int_held_ids():
+    model = RowModel({"show_progress": False, "seed": 1})
+    model.add_agent(am.Agent(model, 0))
+    model.add_agent(am.Agent(model, 10))
+    model.add_agent(am.Agent(model, 4))
+    assert model.population._next_id() == 11
+
+    # Non-int ids held in _added clear _added_max_id and fall back to scanning.
+    str_model = RowModel({"show_progress": False, "seed": 1})
+    str_model.add_agent(am.Agent(str_model, "a"))
+    str_model.add_agent(am.Agent(str_model, "b"))
+    assert len(str_model.population._added) == 1
+    assert str_model.population._added_max_id is None
+    with pytest.raises(TypeError):
+        str_model.population._next_id()
+
+
+def test_next_id_invalidates_cached_max_when_frame_is_handed_out():
+    model = RowModel({"show_progress": False, "seed": 1})
+    model.add_agents(3)
+    assert model.population._next_id() == 3
+
+    df = model.agents_df
+    df.replace_column(df.get_column_index("id"), pl.Series("id", [0, 1, 99], dtype=pl.Int64))
+    assert model.population._next_id() == 100
+
+    pop_df = model.population.data
+    pop_df.replace_column(
+        pop_df.get_column_index("id"), pl.Series("id", [0, 1, 250], dtype=pl.Int64)
+    )
+    assert model.population._next_id() == 251
+

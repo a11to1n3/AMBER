@@ -907,7 +907,18 @@ class Agent(BaseAgent):
                 if changes_sweep or name in _IDENTITY_NAMES:
                     _instance_changes += 1
                 return
-        changes_sweep = name not in attrs or callable(value)
+        is_callable = type(value) not in _HOST_TYPES and callable(value)
+        changes_sweep = name not in attrs or is_callable
+        if is_callable:
+            # A callable stored under a column name is what a later read
+            # returns, not the column. Data collection then cannot copy the
+            # column.
+            noted = attrs.get("model")
+            if noted is not None:
+                shadowed = noted.__dict__.get("_ambr_callable_columns")
+                if shadowed is None:
+                    noted.__dict__["_ambr_callable_columns"] = shadowed = set()
+                shadowed.add(name)
         if name in _MEMORY_NAMES:
             model = attrs.get("model")
             declared = getattr(model, "__dict__", _NO_ATTRS).get("_memories")

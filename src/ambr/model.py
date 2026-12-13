@@ -1076,6 +1076,10 @@ class Model(BaseModel):
         # the column again after each (see ambr.environments).
         state["_ambr_hand_outs"] = state.get("_ambr_hand_outs", 0) + 1
         state.pop("_ambr_read_cache", None)
+        pop = state.get("population")
+        if isinstance(pop, Population):
+            pop._table_id_max = None
+            pop._handed_out_frame = frame
 
     def _agents_frame(self) -> pl.DataFrame:
         """Return :attr:`agents_df` without recording a contract read.
@@ -1108,6 +1112,9 @@ class Model(BaseModel):
         self._pending_removals = {}
         self._list_whole_table()
         self._set_frame(value)
+        if isinstance(self.population, Population):
+            self.population._handed_out_frame = value
+            self.population._table_id_max = None
         self._bump_id_version()
         self._contract.record_frame_replacement()
 
