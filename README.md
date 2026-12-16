@@ -34,9 +34,21 @@ that AMBER recorded.
 
 ## When to use AMBER
 
-AMBER is fast when a rule runs on whole columns, and slower than Mesa when it
-runs one Python call per agent. The same agent code in AMBER 0.9.2 and Mesa
-3.5.4, 50 steps on an Apple M2 Pro:
+How much faster than Mesa a model runs depends on how it is written.
+
+**Column operations and the GPU** are where AMBER is much faster. Schelling's
+model written as column operations runs 4 to 38 times faster than Mesa's
+example from 720 to 72,000 households (AMBER 0.9.0, Apple M2 Pro;
+[speed comparison](https://ambr.readthedocs.io/en/latest/from_mesa.html#speed)).
+In the [matched-rule benchmark](https://ambr.readthedocs.io/en/latest/benchmarks.html#matched-rule-framework-scaling)
+at 100,000 agents (a 0.5.2 development build on a Threadripper PRO 7965WX and
+an RTX 5090), the column mode ran 9 to 176 times faster than Mesa and the GPU
+mode 136 to 926 times faster on the four workloads.
+
+**Agent objects**, written like Mesa code with a `step()` method per agent,
+are faster than Mesa where AMBER batches the rule and slower where each agent
+runs as one Python call. The same agent code in AMBER 0.9.2 and Mesa 3.5.4,
+50 steps on an Apple M2 Pro:
 
 | Agent rule | 1,000 agents | 10,000 to 1,000,000 agents |
 | --- | --- | --- |
@@ -46,10 +58,7 @@ runs one Python call per agent. The same agent code in AMBER 0.9.2 and Mesa
 
 A rule that AMBER does not batch, such as a household that inspects its
 neighbours one at a time, runs as one Python call per agent, as in the last
-row. Schelling's model written as column operations runs faster than Mesa's
-example from 720 households
-([speed comparison](https://ambr.readthedocs.io/en/latest/from_mesa.html#speed),
-[protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html)).
+row ([protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html#mesa-style-agent-code)).
 
 ## Install
 

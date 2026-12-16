@@ -787,14 +787,34 @@ def test_the_readme_speed_table_is_the_benchmark_record():
     label = "Either rule, one Python call per agent (`auto_batch=False`)"
     assert rows[label] == (f"| {label} | Mesa {span(loop[small])} faster | "
                            f"Mesa {span([v for n in large for v in loop[n]])} faster |")
-    # The Schelling sentence names the smallest grid on which the column version wins.
+    # Column operations: Schelling's record, from the smallest grid on which they win.
     schelling = json.loads((ROOT / "benchmarks/results/schelling_examples.json").read_text())
     cells = {(c["lane"], c["side"]): c for c in schelling["cells"]}
-    wins = [cells[("amber-columns", side)]["households"] for side in schelling["protocol"]["sides"]
-            if cells[("amber-columns", side)]["median_ms_per_step"]
-            < cells[("mesa", side)]["median_ms_per_step"]]
-    assert wins == sorted(wins) and len(wins) == len(schelling["protocol"]["sides"]) - 1
-    assert f"runs faster than Mesa's example from {wins[0]:,} households" in flat
+    sides = schelling["protocol"]["sides"]
+    ratios = [cells[("mesa", side)]["median_ms_per_step"]
+              / cells[("amber-columns", side)]["median_ms_per_step"] for side in sides]
+    assert ratios[0] < 1 and min(ratios[1:]) > 1
+    households = [cells[("amber-columns", side)]["households"] for side in sides[1:]]
+    assert (f"runs {_whole(min(ratios[1:]))} to {_whole(max(ratios[1:]))} times faster than "
+            f"Mesa's example from {households[0]:,} to {households[-1]:,} households "
+            f"(AMBER {schelling['environment']['ambr']}, {schelling['environment']['cpu']};") in flat
+    # Column and GPU modes: the matched-rule framework run at 100,000 agents.
+    scaling = json.loads((ROOT / "benchmarks/results/framework_scaling_fix11.json").read_text())
+    assert scaling["package"].startswith("ambr==0.5.2")
+    timed = {(c["implementation"], c["workload"], c["agents"]): c for c in scaling["timing_cells"]
+             if c["agents"] == 100_000 and c["status"] == "complete"}
+    workloads = sorted({workload for (_, workload, _) in timed})
+    assert len(workloads) == 4
+
+    def ahead(implementation):
+        return [timed[("Mesa", w, 100_000)]["median_s"] / timed[(implementation, w, 100_000)]["median_s"]
+                for w in workloads]
+
+    column, gpu = ahead("AMBER vectorized CPU"), ahead("AMBER GPU")
+    assert ("at 100,000 agents (a 0.5.2 development build on a Threadripper PRO 7965WX and an "
+            f"RTX 5090), the column mode ran {_whole(min(column))} to {_whole(max(column))} times "
+            f"faster than Mesa and the GPU mode {_whole(min(gpu))} to {_whole(max(gpu))} times "
+            "faster on the four workloads") in flat
 
 
 def _milliseconds(value: float) -> str:

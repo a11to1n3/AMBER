@@ -9,8 +9,10 @@
   times slower. The own-field rule runs 2.9–4.4 times faster. Mesa stays
   faster at 1,000 agents and whenever AMBER makes one Python call per agent.
   The benchmarks page, the "Coming from Mesa" page and `benchmarks/README.md`
-  quote the new record, and the README gains a "When to use AMBER" table
-  from it.
+  quote the new record. A "When to use AMBER" section in the README separates
+  column operations and the GPU from agent objects written like Mesa code.
+- Package metadata (`pyproject.toml`, `ambr.__email__`) and `CITATION.cff`
+  give the author's address at Universität Osnabrück.
 
 ## v0.9.2 - 2026-12-13
 
