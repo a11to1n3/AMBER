@@ -11,6 +11,13 @@
   The benchmarks page, the "Coming from Mesa" page and `benchmarks/README.md`
   quote the new record. A "When to use AMBER" section in the README separates
   column operations and the GPU from agent objects written like Mesa code.
+- AMBER 0.9.2 in its column mode and on the GPU is timed next to Mesa 3.5.4
+  on the four matched-rule workloads, on an Intel Core i9-11900KF and an RTX
+  3090 (`benchmarks/results/column_gpu_mesa_0_9_2.json`). At 100,000 agents
+  the column mode runs 6.8–85 times faster than Mesa and the GPU 110–761
+  times faster; with 1,000 agents Mesa is faster than the column mode on SIR
+  and than the GPU on Schelling. The README quotes this record instead of
+  the 0.5.2 build; the benchmarks page and `benchmarks/README.md` add it.
 - Package metadata (`pyproject.toml`, `ambr.__email__`) and `CITATION.cff`
   give the author's address at Universität Osnabrück.
 

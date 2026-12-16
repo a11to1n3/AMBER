@@ -217,6 +217,59 @@ POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_schelling_examples.py 
     --out benchmarks/results/schelling_examples.json
 ```
 
+### Column and GPU modes next to Mesa
+
+These runs time AMBER 0.9.2 (source at tag `v0.9.2`) in its column mode
+(`cpu(mode="vectorized")`, each model's `step_vectorized()`) and on the GPU
+(`model.gpu().run()` with each benchmark model's own CuPy step loop, enabled
+by `approve_fast_path`), next to Mesa 3.5.4 on the four matched-rule
+workloads. Mesa runs the Mesa port of the matched-rule framework campaign,
+which passes the same 1,007 shared-draw cases; AMBER's three modes pass the
+1,007 mode-agreement cases. The AMBER timing drivers are the files of the
+0.8.0 and 0.9.0 runs below (same SHA-256). Seed 42, 50 steps, two warm-ups and five
+timed runs per case, a 600-second guard, and every job alone, pinned to four
+physical cores with four Polars threads. Wall time covers construction,
+setup, the steps, the per-step statistics and the final host export. Every
+repeat of a case ends in the same final state. Mesa runs up to 1,000,000
+agents: in the framework campaign every Mesa workload exceeded the guard at
+10,000,000.
+
+Median seconds:
+
+| Workload | Agents | Mesa | AMBER column | AMBER GPU | Column vs Mesa | GPU vs Mesa |
+|---|---:|---:|---:|---:|---:|---:|
+| Wealth transfer | 1,000 | 0.0329 | 0.0120 | 0.0243 | 2.7× | 1.4× |
+|  | 10,000 | 0.304 | 0.0219 | 0.0250 | 14× | 12× |
+|  | 100,000 | 3.15 | 0.154 | 0.0251 | 20× | 125× |
+|  | 1,000,000 | 33.0 | 1.82 | 0.0359 | 18× | 920× |
+|  | 10,000,000 | not run | 22.1 | 0.262 | — | — |
+| Random walk | 1,000 | 0.0595 | 0.0125 | 0.0154 | 4.8× | 3.9× |
+|  | 10,000 | 0.580 | 0.0179 | 0.0158 | 32× | 37× |
+|  | 100,000 | 5.91 | 0.0695 | 0.0160 | 85× | 369× |
+|  | 1,000,000 | 59.7 | 0.789 | 0.0256 | 76× | 2,338× |
+|  | 10,000,000 | not run | 9.12 | 0.148 | — | — |
+| SIR | 1,000 | 0.202 | 0.386 | 0.0362 | 0.5× | 5.6× |
+|  | 10,000 | 1.90 | 1.31 | 0.0353 | 1.5× | 54× |
+|  | 100,000 | 28.8 | 4.23 | 0.0379 | 6.8× | 761× |
+|  | 1,000,000 | > 600 | 21.5 | 0.158 | > 27× | > 3,788× |
+|  | 10,000,000 | not run | 329 | 6.03 | — | — |
+| Schelling | 1,000 | 0.0835 | 0.0196 | 0.0900 | 4.3× | 0.9× |
+|  | 10,000 | 0.906 | 0.0326 | 0.0929 | 28× | 9.8× |
+|  | 100,000 | 10.4 | 0.182 | 0.0943 | 57× | 110× |
+|  | 1,000,000 | 151 | 2.13 | 0.115 | 71× | 1,316× |
+|  | 10,000,000 | not run | 34.9 | 0.876 | — | — |
+
+From 10,000 agents up, both AMBER modes are faster than Mesa on all four
+workloads. With 1,000 agents Mesa is faster than the column mode on SIR and
+than the GPU on Schelling. At 1,000,000 agents the 600-second guard stopped
+Mesa's SIR in its first warm-up, after 4 of the 50 steps.
+
+- Intel Core i9-11900KF, NVIDIA RTX 3090 (driver 560.35.05). AMBER on
+  Python 3.11.4 with Polars 1.42.0, NumPy 2.4.6 and CuPy 14.1.1; Mesa on
+  Python 3.12.12 with NumPy 2.4.6, since Mesa 3.5 needs Python 3.12.
+
+[Timing samples, gates, sources and driver hashes](results/column_gpu_mesa_0_9_2.json)
+
 ### AMBER 0.8.0 and 0.9.0
 
 These runs time the four matched-rule workloads with AMBER 0.8.0 and with

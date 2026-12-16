@@ -58,6 +58,25 @@ The three models differ in detail, so the runner compares what a step costs
 and not the states. :doc:`from_mesa` has the table, and
 ``benchmarks/README.md`` the protocol and the command.
 
+Column and GPU modes next to Mesa
+---------------------------------
+
+On the four matched-rule workloads, AMBER 0.9.2 was timed in its column mode
+(``cpu(mode="vectorized")``) and on the GPU (each benchmark model's own CuPy
+step loop), next to Mesa 3.5.4 from 1,000 to 1 million agents. At 100,000
+agents the column mode ran 6.8 to 85 times faster than Mesa and the GPU 110
+to 761 times faster. At 1 million agents, on the three workloads that Mesa
+finished within the 600-second guard, the column mode ran 18 to 76 times
+faster and the GPU 920 to 2,338 times faster. The guard stopped Mesa's SIR
+after 4 of its 50 steps. With 1,000 agents Mesa was faster than the column
+mode on SIR (0.20 s instead of 0.39 s) and than the GPU on Schelling (0.083 s
+instead of 0.090 s). Before timing, Mesa's port passed the 1,007 shared-draw
+cases of the framework comparison and AMBER's three modes the 1,007
+mode-agreement cases. The runs used a workstation with an Intel Core
+i9-11900KF and an RTX 3090; Mesa ran on Python 3.12, which Mesa 3.5 needs, and
+AMBER on Python 3.11. See ``benchmarks/README.md`` for the table and the
+protocol.
+
 AMBER 0.8.0 and 0.9.0
 ---------------------
 

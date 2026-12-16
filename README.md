@@ -36,14 +36,24 @@ that AMBER recorded.
 
 How much faster than Mesa a model runs depends on how it is written.
 
-**Column operations and the GPU** are where AMBER is much faster. Schelling's
-model written as column operations runs 4 to 38 times faster than Mesa's
-example from 720 to 72,000 households (AMBER 0.9.0, Apple M2 Pro;
-[speed comparison](https://ambr.readthedocs.io/en/latest/from_mesa.html#speed)).
-In the [matched-rule benchmark](https://ambr.readthedocs.io/en/latest/benchmarks.html#matched-rule-framework-scaling)
-at 100,000 agents (a 0.5.2 development build on a Threadripper PRO 7965WX and
-an RTX 5090), the column mode ran 9 to 176 times faster than Mesa and the GPU
-mode 136 to 926 times faster on the four workloads.
+**Column operations and the GPU** are where AMBER is much faster. Four
+workloads with the same rules in both frameworks (wealth transfer, random
+walk, SIR epidemic and Schelling segregation), AMBER 0.9.2 and Mesa 3.5.4,
+50 steps on an Intel Core i9-11900KF and an NVIDIA RTX 3090:
+
+| Agents | Column operations on the CPU | Column operations on the GPU |
+| --- | --- | --- |
+| 1,000 | AMBER 2.7–4.8× faster; Mesa 1.9× faster on SIR | AMBER 1.4–5.6× faster; Mesa 1.1× faster on Schelling |
+| 10,000 | AMBER 1.5–32× faster | AMBER 9.8–54× faster |
+| 100,000 | AMBER 6.8–85× faster | AMBER 110–761× faster |
+| 1,000,000 | AMBER 18–76× faster | AMBER 920–2,338× faster |
+
+On the GPU, each model runs its own CuPy step loop. At 1,000,000 agents
+Mesa's SIR did not finish within 10 minutes, so that row covers the other
+three workloads ([protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html#column-and-gpu-modes-next-to-mesa)).
+Schelling's model written as column operations also runs 4 to 38 times
+faster than Mesa's own example from 720 to 72,000 households (AMBER 0.9.0,
+Apple M2 Pro; [speed comparison](https://ambr.readthedocs.io/en/latest/from_mesa.html#speed)).
 
 **Agent objects**, written like Mesa code with a `step()` method per agent,
 are faster than Mesa where AMBER batches the rule and slower where each agent
