@@ -128,10 +128,9 @@ in Mesa 3). Both frameworks run the same agent code.
   as column operations.
 - **Random-partner exchange** (`exchange`): the Boltzmann wealth model. An
   agent with wealth gives one unit to a partner drawn with
-  `self.model.random.choice` from a list of the agents. The published
-  `exchange` column below is commit `9242652`, when both AMBER lanes stayed
-  in the Python loop. A rerun of the `amber` lane now uses one sequential
-  pass with the same draws. `amber-loop` is still one Python call per agent.
+  `self.model.random.choice` from a list of the agents. The `amber` lane
+  applies it as one sequential pass per step with the same draws as the
+  Python loop; `amber-loop` is one Python call per agent.
 
 Each case uses seed 42, 50 steps and five timed runs after two warm-ups, with
 the lane order rotated between repeats and a 600-second guard. Wall time
@@ -139,21 +138,23 @@ covers model construction, agent creation, the steps and the read of every
 agent's final `wealth` into a NumPy array. Both frameworks seed `model.random`
 as `random.Random(42)`, and all lanes end in the same final state in all
 eight cases. The runs used an Apple M2 Pro with Python 3.13.14, Polars 2.2.0,
-Mesa 3.5.4 and AMBER 0.9.0 at commit `9242652`.
+Mesa 3.5.4 and AMBER 0.9.2 at commit `9e5f99e`.
 
 Median seconds:
 
 | Agents | Own-field rule: AMBER | AMBER, `auto_batch=False` | Mesa | Exchange: AMBER | AMBER, `auto_batch=False` | Mesa |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 0.007 | 0.028 | 0.007 | 0.044 | 0.043 | 0.013 |
-| 10,000 | 0.024 | 0.240 | 0.070 | 0.394 | 0.383 | 0.140 |
-| 100,000 | 0.192 | 2.41 | 0.757 | 4.78 | 4.69 | 1.70 |
-| 1,000,000 | 1.97 | 27.0 | 8.86 | 56.7 | 57.7 | 21.6 |
+| 1,000 | 0.008 | 0.028 | 0.007 | 0.015 | 0.040 | 0.012 |
+| 10,000 | 0.024 | 0.227 | 0.069 | 0.118 | 0.378 | 0.133 |
+| 100,000 | 0.189 | 2.32 | 0.706 | 1.13 | 4.14 | 1.40 |
+| 1,000,000 | 1.99 | 26.9 | 8.74 | 11.8 | 53.1 | 19.7 |
 
-From 10,000 agents up, AMBER runs the own-field rule 2.9–4.5 times faster
-than Mesa. The exchange runs about three times slower than in Mesa: in the
-Python loop, each write of an agent field and each read of `model.random`
-costs more in AMBER than a plain attribute access does in Mesa.
+From 10,000 agents up, AMBER runs the own-field rule 2.9–4.4 times faster
+than Mesa and the exchange 1.1–1.7 times faster. With 1,000 agents Mesa is
+faster on both. With `auto_batch=False` AMBER is slower than Mesa on both
+workloads at every size: in the Python loop, each write of an agent field
+and each read of `model.random` costs more in AMBER than a plain attribute
+access does in Mesa.
 
 [Timing samples and environment](results/mesa_style.json) ·
 [Figure](results/mesa_style.svg) · [Plot script](plot_mesa_style.py)

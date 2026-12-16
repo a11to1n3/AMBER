@@ -32,6 +32,25 @@ in which agents act. It is unrelated to the Amber molecular dynamics package.
 Three of the [example models](https://ambr.readthedocs.io/en/latest/examples/index.html), each drawn from the states
 that AMBER recorded.
 
+## When to use AMBER
+
+AMBER is fast when a rule runs on whole columns, and slower than Mesa when it
+runs one Python call per agent. The same agent code in AMBER 0.9.2 and Mesa
+3.5.4, 50 steps on an Apple M2 Pro:
+
+| Agent rule | 1,000 agents | 10,000 to 1,000,000 agents |
+| --- | --- | --- |
+| Changes the agent's own numbers (batched automatically) | Mesa 1.1× faster | AMBER 2.9–4.4× faster |
+| Gives one coin to a partner drawn with `self.model.random.choice` (batched automatically) | Mesa 1.2× faster | AMBER 1.1–1.7× faster |
+| Either rule, one Python call per agent (`auto_batch=False`) | Mesa 3.3–3.9× faster | Mesa 2.7–3.3× faster |
+
+A rule that AMBER does not batch, such as a household that inspects its
+neighbours one at a time, runs as one Python call per agent, as in the last
+row. Schelling's model written as column operations runs faster than Mesa's
+example from 720 households
+([speed comparison](https://ambr.readthedocs.io/en/latest/from_mesa.html#speed),
+[protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html)).
+
 ## Install
 
 ```bash

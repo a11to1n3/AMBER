@@ -739,16 +739,62 @@ def test_the_same_code_timings_are_the_benchmark_record():
     sizes = [n for n in report["protocol"]["agents"] if n >= 10_000]
     ratios = [seconds[("decay", "mesa", n)] / seconds[("decay", "amber", n)] for n in sizes]
     assert f"{min(ratios):.1f}–{max(ratios):.1f} times faster" in FLAT
-    # At 1,000 agents the own-field rule takes the same time in both.
-    assert abs(seconds[("decay", "mesa", 1_000)] / seconds[("decay", "amber", 1_000)] - 1) < 0.05
+    # At 1,000 agents Mesa runs the own-field rule slightly faster.
+    amber, mesa = seconds[("decay", "amber", 1_000)], seconds[("decay", "mesa", 1_000)]
+    assert mesa < amber
+    assert f"Mesa is slightly faster: {mesa * 1e3:.1f} ms instead of {amber * 1e3:.1f} ms" in FLAT
     amber, mesa = seconds[("decay", "amber", 100_000)], seconds[("decay", "mesa", 100_000)]
     assert f"{amber:.2f} s instead of {mesa:.2f} s" in FLAT
     amber, mesa = seconds[("exchange", "amber", 100_000)], seconds[("exchange", "mesa", 100_000)]
     assert f"{amber:.1f} s instead of {mesa:.1f} s" in FLAT
-    slower = [seconds[("exchange", "amber", n)] / seconds[("exchange", "mesa", n)]
-              for n in report["protocol"]["agents"]]
-    assert f"{min(slower):.1f}–{max(slower):.1f} times slower" in FLAT
+    faster = [seconds[("exchange", "mesa", n)] / seconds[("exchange", "amber", n)] for n in sizes]
+    assert min(faster) > 1
+    assert f"exchange, which writes another agent's field, runs {min(faster):.1f}–{max(faster):.1f} times faster" in FLAT
+    small = seconds[("exchange", "amber", 1_000)] / seconds[("exchange", "mesa", 1_000)]
+    assert small > 1 and f"Mesa runs the exchange {small:.1f} times faster" in FLAT
+    # One Python call per agent is slower than Mesa on both rules at every size.
+    assert all(seconds[(workload, "amber-loop", n)] > seconds[(workload, "mesa", n)]
+               for workload in ("decay", "exchange") for n in report["protocol"]["agents"])
     assert all(check["same_final_state"] for check in report["checks"])
+
+
+def test_the_readme_speed_table_is_the_benchmark_record():
+    report, seconds = _mesa_style()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    flat = " ".join(readme.split())
+    environment, sizes = report["environment"], report["protocol"]["agents"]
+    assert (f"AMBER {environment['ambr']} and Mesa {environment['mesa']}, "
+            f"{report['protocol']['steps']} steps on an {environment['cpu']}") in flat
+    small, large = sizes[0], sizes[1:]
+    assert f"| Agent rule | {small:,} agents | {large[0]:,} to {large[-1]:,} agents |" in readme
+    rows = {line.split(" | ")[0][2:]: line for line in readme.splitlines() if line.startswith("| ")}
+
+    def span(values):
+        return f"{min(values):.1f}–{max(values):.1f}×"
+
+    for workload, label in (
+        ("decay", "Changes the agent's own numbers (batched automatically)"),
+        ("exchange", "Gives one coin to a partner drawn with `self.model.random.choice` (batched automatically)"),
+    ):
+        mesa_ahead = seconds[(workload, "amber", small)] / seconds[(workload, "mesa", small)]
+        amber_ahead = [seconds[(workload, "mesa", n)] / seconds[(workload, "amber", n)] for n in large]
+        assert mesa_ahead > 1 and min(amber_ahead) > 1
+        assert rows[label] == (f"| {label} | Mesa {mesa_ahead:.1f}× faster | "
+                               f"AMBER {span(amber_ahead)} faster |")
+    loop = {n: [seconds[(w, "amber-loop", n)] / seconds[(w, "mesa", n)] for w in ("decay", "exchange")]
+            for n in sizes}
+    assert min(min(values) for values in loop.values()) > 1
+    label = "Either rule, one Python call per agent (`auto_batch=False`)"
+    assert rows[label] == (f"| {label} | Mesa {span(loop[small])} faster | "
+                           f"Mesa {span([v for n in large for v in loop[n]])} faster |")
+    # The Schelling sentence names the smallest grid on which the column version wins.
+    schelling = json.loads((ROOT / "benchmarks/results/schelling_examples.json").read_text())
+    cells = {(c["lane"], c["side"]): c for c in schelling["cells"]}
+    wins = [cells[("amber-columns", side)]["households"] for side in schelling["protocol"]["sides"]
+            if cells[("amber-columns", side)]["median_ms_per_step"]
+            < cells[("mesa", side)]["median_ms_per_step"]]
+    assert wins == sorted(wins) and len(wins) == len(schelling["protocol"]["sides"]) - 1
+    assert f"runs faster than Mesa's example from {wins[0]:,} households" in flat
 
 
 def _milliseconds(value: float) -> str:

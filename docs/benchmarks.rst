@@ -28,12 +28,14 @@ random-partner exchange gives one unit of wealth to an agent drawn with
 same draws as the Python loop. ``run(auto_batch=False)`` stays one Python
 call per agent.
 
-The figure below is a measurement of AMBER 0.9.0 at commit ``9242652``,
-before that pass. From 10,000 agents up, AMBER ran the own-field rule 2.9–4.5
-times faster than Mesa 3.5.4: 0.19 s instead of 0.76 s at 100,000 agents. The
-exchange ran about three times slower than in Mesa: 4.8 s instead of 1.7 s at
-100,000 agents. In the Python loop, each write of an agent field and each
-read of ``model.random`` cost more in AMBER than a plain attribute access
+The figure below is a measurement of AMBER 0.9.2 at commit ``9e5f99e``. From
+10,000 agents up, AMBER ran the own-field rule 2.9–4.4 times faster than
+Mesa 3.5.4: 0.19 s instead of 0.71 s at 100,000 agents. It ran the exchange
+1.1–1.7 times faster than Mesa from 10,000 agents up: 1.1 s instead of 1.4 s
+at 100,000 agents. With 1,000 agents Mesa was faster on both workloads. With
+``auto_batch=False`` each agent is one Python call, and AMBER was slower than
+Mesa on both workloads at every size: each write of an agent field and each
+read of ``model.random`` costs more in AMBER than a plain attribute access
 does in Mesa. Both frameworks seeded ``model.random`` as ``random.Random(42)``,
 and all lanes ended in the same final state in every case. See
 ``benchmarks/README.md`` for the table and the commands.
@@ -43,9 +45,8 @@ and all lanes ended in the same final state in every case. See
 
    Medians and min–max whiskers from five timed runs after two warm-ups at
    seed 42. All runs cover 50 steps from construction through the read of
-   every agent's final wealth, on an Apple M2 Pro with AMBER 0.9.0 at commit
-   ``9242652``. In panel (b) the two AMBER lines coincide: at that commit the
-   exchange ran in the Python loop with or without automatic batching.
+   every agent's final wealth, on an Apple M2 Pro with AMBER 0.9.2 at commit
+   ``9e5f99e``.
 
 Schelling examples
 ------------------

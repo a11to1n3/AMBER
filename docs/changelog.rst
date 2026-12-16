@@ -9,6 +9,15 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* The Mesa-style benchmark (``benchmarks/run_mesa_style.py``) is re-timed on
+  AMBER 0.9.2 against Mesa 3.5.4 (Apple M2 Pro, 50 steps). With the
+  sequential pass from 0.9.1, the random-partner exchange runs 1.1–1.7 times
+  faster than in Mesa from 10,000 agents up; on 0.9.0 it ran about three
+  times slower. The own-field rule runs 2.9–4.4 times faster. Mesa stays
+  faster at 1,000 agents and whenever AMBER makes one Python call per agent.
+  :doc:`benchmarks`, :doc:`from_mesa` and ``benchmarks/README.md`` quote the
+  new record, and the README gains a "When to use AMBER" table from it.
+
 [0.9.2] - 2026-12-13
 --------------------
 
