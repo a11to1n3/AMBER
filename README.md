@@ -194,12 +194,14 @@ The run call chooses how a model executes:
 
 ## Performance
 
-![Log-log runtime of AMBER's three execution modes and seven other frameworks on four workloads from 1,000 to 10 million agents.](https://raw.githubusercontent.com/a11to1n3/AMBER/main/benchmarks/results/framework_scaling_fix11.svg)
+![Log-log runtime of AMBER's three execution modes and seven other frameworks on four workloads from 1,000 to 10 million agents.](https://raw.githubusercontent.com/a11to1n3/AMBER/main/benchmarks/results/framework_scaling_0_9_2.svg)
 
 Wealth transfer, random walk, SIR and Schelling from 1,000 to 10 million
-agents, against AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames
-and SimPy. The runs used a Threadripper PRO 7965WX and an RTX 5090. AMBER
-is a 0.5.2 development build. Each point is the median of five runs.
+agents, with AMBER 0.9.2 from PyPI against AgentPy, Agents.jl, FLAME GPU 2,
+Melodie, Mesa, mesa-frames and SimPy. The runs used an RTX 5090 and an AMD
+EPYC 7K62. Each point is the median of five runs. Agents.jl was the fastest
+with 1,000 and 10,000 agents; from 100,000 agents AMBER on the GPU was the
+fastest on all four workloads.
 [Protocol and other benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [the same rule in each framework](https://ambr.readthedocs.io/en/latest/comparison.html)
 

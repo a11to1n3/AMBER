@@ -324,31 +324,66 @@ agent row.
 
 ### Matched-rule framework scaling
 
-A 0.5.2 development build of AMBER was timed in GPU, vectorized CPU, and
-loop CPU modes, next to AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa,
-mesa-frames, and SimPy. Each port passed 1,007 shared-draw reference cases
-before it was timed. The timed runs use each port's own execution and output
-assembly on the same workload rules.
+AMBER 0.9.2, installed from the PyPI wheel, was timed in GPU, vectorized CPU,
+and loop CPU modes, next to AgentPy 0.1.5, Agents.jl 7.0.3, FLAME GPU 2
+(pyflamegpu 2.0.0rc4), Melodie 1.1.1, Mesa 3.5.1, mesa-frames 0.1.0a0, and
+SimPy 4.1.2. Before timing, each port passed 1,007 shared-draw reference
+cases, and AMBER's three modes passed 1,007 mode-agreement cases. The timed
+runs use each port's own execution and output assembly on the same workload
+rules. The Agents.jl port keeps agents in a `Vector`, passes concrete types
+to its inner loops, and holds Schelling occupancy in a dense array. Its rules
+and the order of its random draws are those of the earlier port below.
 
-The host had an NVIDIA RTX 5090 (driver 595.71.05) and an AMD Ryzen
-Threadripper PRO 7965WX. The CPU lanes share the same four physical cores.
-Each case uses seed 42, 50 steps, and five timed runs after two warm-ups.
-Wall time includes construction, setup, steps, and final host export. A
-600-second guard stopped 19 of 200 cells. Five larger cells were skipped
-after a stop. The other 176 cells have a median, a minimum, and a maximum.
+The host had an NVIDIA RTX 5090 (driver 595.112.07, power limit 400 W) and
+an AMD EPYC 7K62. The CPU lanes share the same four physical cores, with four
+Polars threads and four Julia threads, and one job ran at a time. Each case
+uses seed 42, 50 steps, and five timed runs after two warm-ups. Wall time
+includes construction, setup, steps, and final host export. A 600-second
+guard stopped 22 of 200 cells. Six larger cells were skipped after a stop.
+The other 172 cells have a median, a minimum, and a maximum.
+
+With 1,000 and 10,000 agents, Agents.jl was the fastest on all four
+workloads. It was faster than AMBER's vectorized CPU mode in 16 of the 19
+cases that both completed. From 100,000 agents, AMBER on the GPU was the
+fastest on all four workloads. At 1 million agents it ran 1,585 times faster
+than Mesa on wealth transfer, 11,551 times on the random walk, and 2,514 times
+on Schelling; the guard stopped Mesa's SIR at 1 million agents. Where both
+completed, AMBER's loop CPU mode took 0.92 to 2.05 times as long as Mesa.
+
+[Timing samples, stop records and environment](results/framework_scaling_0_9_2.json) ·
+[Scaling figure](results/framework_scaling_0_9_2.svg) ·
+[Plot script](plot_framework_scaling.py)
+
+The framework ports are commit `bd294dabc98faa16bd60afa0a3f52534b5b4ee0c`
+and the AMBER CPU-mode drivers commit
+`a2c545651f99f212d99dc09b72c3376f1071fd74`. The record lists the SHA-256 of
+every driver file and of the wheel
+(`731eb6db2a027ea352471eb156788bebbc3e18eefbb9164b857552f612d8c3da`).
+Regenerate the figure with Matplotlib 3.11.1 from the repository root:
+
+```bash
+python benchmarks/plot_framework_scaling.py
+```
+
+#### Earlier record: a 0.5.2 development build
+
+The same protocol timed a 0.5.2 development build on a host with an RTX 5090
+(driver 595.71.05) and an AMD Ryzen Threadripper PRO 7965WX, with the
+earlier Agents.jl port. A 600-second guard stopped 19 of 200 cells, and five
+larger cells were skipped after a stop. AgentPy, Melodie, Mesa, and SimPy
+took 1.6 to 2.7 times as long in the 0.9.2 record as in this one, so compare
+times within one record.
 
 [Timing samples and stop records](results/framework_scaling_fix11.json) ·
-[Scaling figure](results/framework_scaling_fix11.svg) ·
-[Plot script](plot_framework_scaling.py)
+[Scaling figure](results/framework_scaling_fix11.svg)
 
 The workload drivers are commit
 `a29811d8028380aab0ecd11aac652a83673be55f`. They load an installed wheel
 whose SHA-256 is
 `7f16701b8d30fdfb2b4e70862d60ba361d153c90b26854e1370127946bb5331b`.
-Regenerate the figure with Matplotlib 3.11.1 from the repository root:
 
 ```bash
-python benchmarks/plot_framework_scaling.py
+python benchmarks/plot_framework_scaling.py --data benchmarks/results/framework_scaling_fix11.json
 ```
 
 ### AMBER 0.6.0 automatic batching

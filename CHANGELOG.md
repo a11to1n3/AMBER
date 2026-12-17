@@ -18,6 +18,15 @@
   times faster; with 1,000 agents Mesa is faster than the column mode on SIR
   and than the GPU on Schelling. The README quotes this record instead of
   the 0.5.2 build; the benchmarks page and `benchmarks/README.md` add it.
+- The framework scaling figure in the README, the benchmarks page and
+  `benchmarks/README.md` is re-timed with AMBER 0.9.2 from PyPI next to
+  AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames and SimPy, on
+  an RTX 5090 with an AMD EPYC 7K62
+  (`benchmarks/results/framework_scaling_0_9_2.json`). The Agents.jl port
+  keeps its rules and draw order with typed containers; it is the fastest
+  with 1,000 and 10,000 agents, and from 100,000 agents AMBER on the GPU is
+  the fastest on all four workloads. `benchmarks/plot_framework_scaling.py`
+  takes `--data` to replot the earlier 0.5.2 record.
 - Package metadata (`pyproject.toml`, `ambr.__email__`) and `CITATION.cff`
   give the author's address at Universität Osnabrück.
 

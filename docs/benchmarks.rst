@@ -92,13 +92,15 @@ the table, the machine and the protocol.
 Matched-rule framework scaling
 --------------------------------
 
-A 0.5.2 development build was timed in three execution modes, next to
-AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames, and SimPy.
-The four workloads span 1,000 to 10 million agents on a Threadripper PRO
-7965WX and an RTX 5090. See ``benchmarks/README.md`` for the samples and
-the protocol.
+AMBER 0.9.2 from PyPI was timed in three execution modes, next to AgentPy,
+Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames, and SimPy. The four
+workloads span 1,000 to 10 million agents on an AMD EPYC 7K62 and an RTX
+5090. Agents.jl was the fastest with 1,000 and 10,000 agents; from 100,000
+agents AMBER on the GPU was the fastest on all four workloads. See
+``benchmarks/README.md`` for the samples, the protocol, and an earlier record
+of a 0.5.2 development build.
 
-.. figure:: ../benchmarks/results/framework_scaling_fix11.svg
+.. figure:: ../benchmarks/results/framework_scaling_0_9_2.svg
    :alt: Log-log end-to-end scaling across four workloads for AMBER and seven peers.
 
    Medians and min–max whiskers from five timed runs after two warm-ups at

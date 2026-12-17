@@ -72,6 +72,7 @@ benchmarks/results/amber_*.log
 !benchmarks/results/column_gpu_mesa_0_9_2.json
 !benchmarks/results/mesa_style.json
 !benchmarks/results/framework_scaling_fix11.json
+!benchmarks/results/framework_scaling_0_9_2.json
 !benchmarks/results/compare_0_8_0.json
 
 # Local release notes / scratch (never ship)

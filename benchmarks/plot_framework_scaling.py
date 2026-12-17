@@ -1,4 +1,4 @@
-"""Plot the matched-rule RTX 5090 framework benchmark."""
+"""Plot a matched-rule framework scaling record (RTX 5090 hosts)."""
 
 import argparse
 from io import StringIO
@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FixedLocator, NullLocator, StrMethodFormatter
 
 
-DATA = Path(__file__).resolve().parent / "results" / "framework_scaling_fix11.json"
+DATA = Path(__file__).resolve().parent / "results" / "framework_scaling_0_9_2.json"
 POPULATIONS = (1_000, 10_000, 100_000, 1_000_000, 10_000_000)
 WORKLOADS = (
     ("wealth", "Wealth transfer"),
@@ -35,7 +35,7 @@ SERIES = (
 )
 
 
-def plot(report):
+def plot(report, salt="ambr-framework-scaling-0_9_2"):
     mpl.rcParams.update({
         "font.family": "sans-serif",
         "font.sans-serif": ["Helvetica Neue", "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"],
@@ -45,12 +45,15 @@ def plot(report):
         "axes.linewidth": 0.6,
         "axes.axisbelow": True,
         "pdf.fonttype": 42,
-        "svg.hashsalt": "ambr-framework-scaling-fix11",
+        "svg.hashsalt": salt,
     })
     cells = {
         (row["workload"], row["implementation"], row["agents"]): row
         for row in report["timing_cells"]
     }
+    fastest = min(min(row["samples"]) for row in report["timing_cells"]
+                  if row["status"] == "complete")
+    floor = 0.001 if fastest >= 0.001 else 0.0005
     figure, axes = plt.subplots(2, 2, sharex=True, sharey=True, figsize=(7.5, 5.4),
                                 layout="constrained")
     for panel, (axis, (workload, label)) in enumerate(zip(axes.flat, WORKLOADS)):
@@ -77,7 +80,7 @@ def plot(report):
         axis.set_xscale("log")
         axis.set_yscale("log")
         axis.set_xlim(760, 13_000_000)
-        axis.set_ylim(0.001, 1_000)
+        axis.set_ylim(floor, 1_000)
         axis.xaxis.set_major_locator(FixedLocator(POPULATIONS))
         axis.set_xticklabels(["1k", "10k", "100k", "1M", "10M"])
         axis.yaxis.set_major_locator(FixedLocator([0.001, 0.01, 0.1, 1, 10, 100, 1_000]))
@@ -98,12 +101,17 @@ def plot(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DATA.with_suffix(".svg"))
+    parser.add_argument("--data", type=Path, default=DATA,
+                        help="timing record (default: the AMBER 0.9.2 record)")
+    parser.add_argument("--output", type=Path,
+                        help="SVG path (default: the record's path with .svg)")
     args = parser.parse_args()
-    figure = plot(json.loads(DATA.read_text()))
+    output = args.output or args.data.with_suffix(".svg")
+    salt = "ambr-framework-scaling-" + args.data.stem.removeprefix("framework_scaling_")
+    figure = plot(json.loads(args.data.read_text()), salt)
     with StringIO() as svg:
         figure.savefig(svg, format="svg", metadata={"Date": None})
-        args.output.write_text("\n".join(line.rstrip() for line in svg.getvalue().splitlines()) + "\n")
+        output.write_text("\n".join(line.rstrip() for line in svg.getvalue().splitlines()) + "\n")
     plt.close(figure)
 
 
