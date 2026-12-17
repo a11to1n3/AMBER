@@ -128,10 +128,9 @@ in Mesa 3). Both frameworks run the same agent code.
   as column operations.
 - **Random-partner exchange** (`exchange`): the Boltzmann wealth model. An
   agent with wealth gives one unit to a partner drawn with
-  `self.model.random.choice` from a list of the agents. The published
-  `exchange` column below is commit `9242652`, when both AMBER lanes stayed
-  in the Python loop. A rerun of the `amber` lane now uses one sequential
-  pass with the same draws. `amber-loop` is still one Python call per agent.
+  `self.model.random.choice` from a list of the agents. The `amber` lane
+  applies it as one sequential pass per step with the same draws as the
+  Python loop; `amber-loop` is one Python call per agent.
 
 Each case uses seed 42, 50 steps and five timed runs after two warm-ups, with
 the lane order rotated between repeats and a 600-second guard. Wall time
@@ -139,21 +138,23 @@ covers model construction, agent creation, the steps and the read of every
 agent's final `wealth` into a NumPy array. Both frameworks seed `model.random`
 as `random.Random(42)`, and all lanes end in the same final state in all
 eight cases. The runs used an Apple M2 Pro with Python 3.13.14, Polars 2.2.0,
-Mesa 3.5.4 and AMBER 0.9.0 at commit `9242652`.
+Mesa 3.5.4 and AMBER 0.9.2 at commit `9e5f99e`.
 
 Median seconds:
 
 | Agents | Own-field rule: AMBER | AMBER, `auto_batch=False` | Mesa | Exchange: AMBER | AMBER, `auto_batch=False` | Mesa |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1,000 | 0.007 | 0.028 | 0.007 | 0.044 | 0.043 | 0.013 |
-| 10,000 | 0.024 | 0.240 | 0.070 | 0.394 | 0.383 | 0.140 |
-| 100,000 | 0.192 | 2.41 | 0.757 | 4.78 | 4.69 | 1.70 |
-| 1,000,000 | 1.97 | 27.0 | 8.86 | 56.7 | 57.7 | 21.6 |
+| 1,000 | 0.008 | 0.028 | 0.007 | 0.015 | 0.040 | 0.012 |
+| 10,000 | 0.024 | 0.227 | 0.069 | 0.118 | 0.378 | 0.133 |
+| 100,000 | 0.189 | 2.32 | 0.706 | 1.13 | 4.14 | 1.40 |
+| 1,000,000 | 1.99 | 26.9 | 8.74 | 11.8 | 53.1 | 19.7 |
 
-From 10,000 agents up, AMBER runs the own-field rule 2.9–4.5 times faster
-than Mesa. The exchange runs about three times slower than in Mesa: in the
-Python loop, each write of an agent field and each read of `model.random`
-costs more in AMBER than a plain attribute access does in Mesa.
+From 10,000 agents up, AMBER runs the own-field rule 2.9–4.4 times faster
+than Mesa and the exchange 1.1–1.7 times faster. With 1,000 agents Mesa is
+faster on both. With `auto_batch=False` AMBER is slower than Mesa on both
+workloads at every size: in the Python loop, each write of an agent field
+and each read of `model.random` costs more in AMBER than a plain attribute
+access does in Mesa.
 
 [Timing samples and environment](results/mesa_style.json) ·
 [Figure](results/mesa_style.svg) · [Plot script](plot_mesa_style.py)
@@ -216,6 +217,59 @@ POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_schelling_examples.py 
     --out benchmarks/results/schelling_examples.json
 ```
 
+### Column and GPU modes next to Mesa
+
+These runs time AMBER 0.9.2 (source at tag `v0.9.2`) in its column mode
+(`cpu(mode="vectorized")`, each model's `step_vectorized()`) and on the GPU
+(`model.gpu().run()` with each benchmark model's own CuPy step loop, enabled
+by `approve_fast_path`), next to Mesa 3.5.4 on the four matched-rule
+workloads. Mesa runs the Mesa port of the matched-rule framework campaign,
+which passes the same 1,007 shared-draw cases; AMBER's three modes pass the
+1,007 mode-agreement cases. The AMBER timing drivers are the files of the
+0.8.0 and 0.9.0 runs below (same SHA-256). Seed 42, 50 steps, two warm-ups and five
+timed runs per case, a 600-second guard, and every job alone, pinned to four
+physical cores with four Polars threads. Wall time covers construction,
+setup, the steps, the per-step statistics and the final host export. Every
+repeat of a case ends in the same final state. Mesa runs up to 1,000,000
+agents: in the framework campaign every Mesa workload exceeded the guard at
+10,000,000.
+
+Median seconds:
+
+| Workload | Agents | Mesa | AMBER column | AMBER GPU | Column vs Mesa | GPU vs Mesa |
+|---|---:|---:|---:|---:|---:|---:|
+| Wealth transfer | 1,000 | 0.0329 | 0.0120 | 0.0243 | 2.7× | 1.4× |
+|  | 10,000 | 0.304 | 0.0219 | 0.0250 | 14× | 12× |
+|  | 100,000 | 3.15 | 0.154 | 0.0251 | 20× | 125× |
+|  | 1,000,000 | 33.0 | 1.82 | 0.0359 | 18× | 920× |
+|  | 10,000,000 | not run | 22.1 | 0.262 | — | — |
+| Random walk | 1,000 | 0.0595 | 0.0125 | 0.0154 | 4.8× | 3.9× |
+|  | 10,000 | 0.580 | 0.0179 | 0.0158 | 32× | 37× |
+|  | 100,000 | 5.91 | 0.0695 | 0.0160 | 85× | 369× |
+|  | 1,000,000 | 59.7 | 0.789 | 0.0256 | 76× | 2,338× |
+|  | 10,000,000 | not run | 9.12 | 0.148 | — | — |
+| SIR | 1,000 | 0.202 | 0.386 | 0.0362 | 0.5× | 5.6× |
+|  | 10,000 | 1.90 | 1.31 | 0.0353 | 1.5× | 54× |
+|  | 100,000 | 28.8 | 4.23 | 0.0379 | 6.8× | 761× |
+|  | 1,000,000 | > 600 | 21.5 | 0.158 | > 27× | > 3,788× |
+|  | 10,000,000 | not run | 329 | 6.03 | — | — |
+| Schelling | 1,000 | 0.0835 | 0.0196 | 0.0900 | 4.3× | 0.9× |
+|  | 10,000 | 0.906 | 0.0326 | 0.0929 | 28× | 9.8× |
+|  | 100,000 | 10.4 | 0.182 | 0.0943 | 57× | 110× |
+|  | 1,000,000 | 151 | 2.13 | 0.115 | 71× | 1,316× |
+|  | 10,000,000 | not run | 34.9 | 0.876 | — | — |
+
+From 10,000 agents up, both AMBER modes are faster than Mesa on all four
+workloads. With 1,000 agents Mesa is faster than the column mode on SIR and
+than the GPU on Schelling. At 1,000,000 agents the 600-second guard stopped
+Mesa's SIR in its first warm-up, after 4 of the 50 steps.
+
+- Intel Core i9-11900KF, NVIDIA RTX 3090 (driver 560.35.05). AMBER on
+  Python 3.11.4 with Polars 1.42.0, NumPy 2.4.6 and CuPy 14.1.1; Mesa on
+  Python 3.12.12 with NumPy 2.4.6, since Mesa 3.5 needs Python 3.12.
+
+[Timing samples, gates, sources and driver hashes](results/column_gpu_mesa_0_9_2.json)
+
 ### AMBER 0.8.0 and 0.9.0
 
 These runs time the four matched-rule workloads with AMBER 0.8.0 and with
@@ -270,31 +324,66 @@ agent row.
 
 ### Matched-rule framework scaling
 
-A 0.5.2 development build of AMBER was timed in GPU, vectorized CPU, and
-loop CPU modes, next to AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa,
-mesa-frames, and SimPy. Each port passed 1,007 shared-draw reference cases
-before it was timed. The timed runs use each port's own execution and output
-assembly on the same workload rules.
+AMBER 0.9.2, installed from the PyPI wheel, was timed in GPU, vectorized CPU,
+and loop CPU modes, next to AgentPy 0.1.5, Agents.jl 7.0.3, FLAME GPU 2
+(pyflamegpu 2.0.0rc4), Melodie 1.1.1, Mesa 3.5.1, mesa-frames 0.1.0a0, and
+SimPy 4.1.2. Before timing, each port passed 1,007 shared-draw reference
+cases, and AMBER's three modes passed 1,007 mode-agreement cases. The timed
+runs use each port's own execution and output assembly on the same workload
+rules. The Agents.jl port keeps agents in a `Vector`, passes concrete types
+to its inner loops, and holds Schelling occupancy in a dense array. Its rules
+and the order of its random draws are those of the earlier port below.
 
-The host had an NVIDIA RTX 5090 (driver 595.71.05) and an AMD Ryzen
-Threadripper PRO 7965WX. The CPU lanes share the same four physical cores.
-Each case uses seed 42, 50 steps, and five timed runs after two warm-ups.
-Wall time includes construction, setup, steps, and final host export. A
-600-second guard stopped 19 of 200 cells. Five larger cells were skipped
-after a stop. The other 176 cells have a median, a minimum, and a maximum.
+The host had an NVIDIA RTX 5090 (driver 595.112.07, power limit 400 W) and
+an AMD EPYC 7K62. The CPU lanes share the same four physical cores, with four
+Polars threads and four Julia threads, and one job ran at a time. Each case
+uses seed 42, 50 steps, and five timed runs after two warm-ups. Wall time
+includes construction, setup, steps, and final host export. A 600-second
+guard stopped 22 of 200 cells. Six larger cells were skipped after a stop.
+The other 172 cells have a median, a minimum, and a maximum.
+
+With 1,000 and 10,000 agents, Agents.jl was the fastest on all four
+workloads. It was faster than AMBER's vectorized CPU mode in 16 of the 19
+cases that both completed. From 100,000 agents, AMBER on the GPU was the
+fastest on all four workloads. At 1 million agents it ran 1,585 times faster
+than Mesa on wealth transfer, 11,551 times on the random walk, and 2,514 times
+on Schelling; the guard stopped Mesa's SIR at 1 million agents. Where both
+completed, AMBER's loop CPU mode took 0.92 to 2.05 times as long as Mesa.
+
+[Timing samples, stop records and environment](results/framework_scaling_0_9_2.json) ·
+[Scaling figure](results/framework_scaling_0_9_2.svg) ·
+[Plot script](plot_framework_scaling.py)
+
+The framework ports are commit `bd294dabc98faa16bd60afa0a3f52534b5b4ee0c`
+and the AMBER CPU-mode drivers commit
+`a2c545651f99f212d99dc09b72c3376f1071fd74`. The record lists the SHA-256 of
+every driver file and of the wheel
+(`731eb6db2a027ea352471eb156788bebbc3e18eefbb9164b857552f612d8c3da`).
+Regenerate the figure with Matplotlib 3.11.1 from the repository root:
+
+```bash
+python benchmarks/plot_framework_scaling.py
+```
+
+#### Earlier record: a 0.5.2 development build
+
+The same protocol timed a 0.5.2 development build on a host with an RTX 5090
+(driver 595.71.05) and an AMD Ryzen Threadripper PRO 7965WX, with the
+earlier Agents.jl port. A 600-second guard stopped 19 of 200 cells, and five
+larger cells were skipped after a stop. AgentPy, Melodie, Mesa, and SimPy
+took 1.6 to 2.7 times as long in the 0.9.2 record as in this one, so compare
+times within one record.
 
 [Timing samples and stop records](results/framework_scaling_fix11.json) ·
-[Scaling figure](results/framework_scaling_fix11.svg) ·
-[Plot script](plot_framework_scaling.py)
+[Scaling figure](results/framework_scaling_fix11.svg)
 
 The workload drivers are commit
 `a29811d8028380aab0ecd11aac652a83673be55f`. They load an installed wheel
 whose SHA-256 is
 `7f16701b8d30fdfb2b4e70862d60ba361d153c90b26854e1370127946bb5331b`.
-Regenerate the figure with Matplotlib 3.11.1 from the repository root:
 
 ```bash
-python benchmarks/plot_framework_scaling.py
+python benchmarks/plot_framework_scaling.py --data benchmarks/results/framework_scaling_fix11.json
 ```
 
 ### AMBER 0.6.0 automatic batching

@@ -10,7 +10,8 @@ authors:
   - family-names: Pham
     given-names: Anh-Duy
     alias: a11to1n3
-    email: anh-duy.pham@uni-wuerzburg.de
+    email: anh-duy.pham@uni-osnabrueck.de
+    affiliation: "Universität Osnabrück"
     orcid: "https://orcid.org/0000-0003-3832-9453"
 repository-code: "https://github.com/a11to1n3/AMBER"
 url: "https://github.com/a11to1n3/AMBER"

@@ -49,7 +49,7 @@ def test_contact_email_is_not_a_placeholder():
     citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
 
     assert "example.com" not in ambr.__email__
-    assert "@uni-wuerzburg.de" in ambr.__email__
+    assert "@uni-osnabrueck.de" in ambr.__email__
     assert "example.com" not in pyproject
     assert ambr.__email__ in pyproject
     assert ambr.__email__ in citation

@@ -739,16 +739,181 @@ def test_the_same_code_timings_are_the_benchmark_record():
     sizes = [n for n in report["protocol"]["agents"] if n >= 10_000]
     ratios = [seconds[("decay", "mesa", n)] / seconds[("decay", "amber", n)] for n in sizes]
     assert f"{min(ratios):.1f}–{max(ratios):.1f} times faster" in FLAT
-    # At 1,000 agents the own-field rule takes the same time in both.
-    assert abs(seconds[("decay", "mesa", 1_000)] / seconds[("decay", "amber", 1_000)] - 1) < 0.05
+    # At 1,000 agents Mesa runs the own-field rule slightly faster.
+    amber, mesa = seconds[("decay", "amber", 1_000)], seconds[("decay", "mesa", 1_000)]
+    assert mesa < amber
+    assert f"Mesa is slightly faster: {mesa * 1e3:.1f} ms instead of {amber * 1e3:.1f} ms" in FLAT
     amber, mesa = seconds[("decay", "amber", 100_000)], seconds[("decay", "mesa", 100_000)]
     assert f"{amber:.2f} s instead of {mesa:.2f} s" in FLAT
     amber, mesa = seconds[("exchange", "amber", 100_000)], seconds[("exchange", "mesa", 100_000)]
     assert f"{amber:.1f} s instead of {mesa:.1f} s" in FLAT
-    slower = [seconds[("exchange", "amber", n)] / seconds[("exchange", "mesa", n)]
-              for n in report["protocol"]["agents"]]
-    assert f"{min(slower):.1f}–{max(slower):.1f} times slower" in FLAT
+    faster = [seconds[("exchange", "mesa", n)] / seconds[("exchange", "amber", n)] for n in sizes]
+    assert min(faster) > 1
+    assert f"exchange, which writes another agent's field, runs {min(faster):.1f}–{max(faster):.1f} times faster" in FLAT
+    small = seconds[("exchange", "amber", 1_000)] / seconds[("exchange", "mesa", 1_000)]
+    assert small > 1 and f"Mesa runs the exchange {small:.1f} times faster" in FLAT
+    # One Python call per agent is slower than Mesa on both rules at every size.
+    assert all(seconds[(workload, "amber-loop", n)] > seconds[(workload, "mesa", n)]
+               for workload in ("decay", "exchange") for n in report["protocol"]["agents"])
     assert all(check["same_final_state"] for check in report["checks"])
+
+
+def test_the_readme_speed_table_is_the_benchmark_record():
+    report, seconds = _mesa_style()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    flat = " ".join(readme.split())
+    environment, sizes = report["environment"], report["protocol"]["agents"]
+    assert (f"AMBER {environment['ambr']} and Mesa {environment['mesa']}, "
+            f"{report['protocol']['steps']} steps on an {environment['cpu']}") in flat
+    small, large = sizes[0], sizes[1:]
+    assert f"| Agent rule | {small:,} agents | {large[0]:,} to {large[-1]:,} agents |" in readme
+    rows = {line.split(" | ")[0][2:]: line for line in readme.splitlines() if line.startswith("| ")}
+
+    def span(values):
+        return f"{min(values):.1f}–{max(values):.1f}×"
+
+    for workload, label in (
+        ("decay", "Changes the agent's own numbers (batched automatically)"),
+        ("exchange", "Gives one coin to a partner drawn with `self.model.random.choice` (batched automatically)"),
+    ):
+        mesa_ahead = seconds[(workload, "amber", small)] / seconds[(workload, "mesa", small)]
+        amber_ahead = [seconds[(workload, "mesa", n)] / seconds[(workload, "amber", n)] for n in large]
+        assert mesa_ahead > 1 and min(amber_ahead) > 1
+        assert rows[label] == (f"| {label} | Mesa {mesa_ahead:.1f}× faster | "
+                               f"AMBER {span(amber_ahead)} faster |")
+    loop = {n: [seconds[(w, "amber-loop", n)] / seconds[(w, "mesa", n)] for w in ("decay", "exchange")]
+            for n in sizes}
+    assert min(min(values) for values in loop.values()) > 1
+    label = "Either rule, one Python call per agent (`auto_batch=False`)"
+    assert rows[label] == (f"| {label} | Mesa {span(loop[small])} faster | "
+                           f"Mesa {span([v for n in large for v in loop[n]])} faster |")
+    # Column operations: Schelling's record, from the smallest grid on which they win.
+    schelling = json.loads((ROOT / "benchmarks/results/schelling_examples.json").read_text())
+    cells = {(c["lane"], c["side"]): c for c in schelling["cells"]}
+    sides = schelling["protocol"]["sides"]
+    ratios = [cells[("mesa", side)]["median_ms_per_step"]
+              / cells[("amber-columns", side)]["median_ms_per_step"] for side in sides]
+    assert ratios[0] < 1 and min(ratios[1:]) > 1
+    households = [cells[("amber-columns", side)]["households"] for side in sides[1:]]
+    assert (f"runs {_whole(min(ratios[1:]))} to {_whole(max(ratios[1:]))} times faster than "
+            f"Mesa's own example from {households[0]:,} to {households[-1]:,} households "
+            f"(AMBER {schelling['environment']['ambr']}, {schelling['environment']['cpu']};") in flat
+    # Column and GPU modes: the 0.9.2 run on the RTX 3090 workstation.
+    report, cells = _column_gpu()
+    assert report["amber"].startswith("0.9.2") and report["mesa"] == ["3.5.4"]
+    assert report["machine"]["cpu"].startswith("11th Gen Intel(R) Core(TM) i9-11900KF")
+    assert report["machine"]["gpu"] == "NVIDIA GeForce RTX 3090"
+    assert ("AMBER 0.9.2 and Mesa 3.5.4, "
+            f"{report['steps']} steps on an Intel Core i9-11900KF and an NVIDIA RTX 3090:") in flat
+    assert "| Agents | Column operations on the CPU | Column operations on the GPU |" in readme
+    sizes = sorted({n for (implementation, _, n) in cells if implementation == "Mesa"})
+    assert sizes == [1_000, 10_000, 100_000, 1_000_000]
+
+    def comparison(implementation, n):
+        ratios = _column_gpu_ratios(cells, implementation, n)
+        ahead = [r for r in ratios.values() if r >= 1]
+        text = f"AMBER {_times(min(ahead))}–{_times(max(ahead))}× faster"
+        behind = {w: 1 / r for w, r in ratios.items() if r < 1}
+        assert len(behind) <= 1
+        for workload, ratio in behind.items():
+            text += f"; Mesa {ratio:.1f}× faster on {_WORKLOADS[workload]}"
+        return text
+
+    rows = {line.split(" | ")[0][2:]: line for line in readme.splitlines() if line.startswith("| ")}
+    for n in sizes:
+        assert rows[f"{n:,}"] == f"| {n:,} | {comparison(COLUMN, n)} | {comparison(GPU, n)} |"
+    unfinished = [w for w in _WORKLOADS if cells[("Mesa", w, sizes[-1])]["status"] != "complete"]
+    assert unfinished == ["sir"] and report["guard_seconds"] == 600
+    assert (f"At {sizes[-1]:,} agents Mesa's SIR did not finish within 10 minutes, so that row "
+            "covers the other three workloads") in flat
+
+
+COLUMN, GPU = "AMBER vectorized CPU", "AMBER GPU"
+_WORKLOADS = {"wealth": "Wealth transfer", "walk": "Random walk", "sir": "SIR", "schelling": "Schelling"}
+
+
+def _column_gpu():
+    report = json.loads((ROOT / "benchmarks/results/column_gpu_mesa_0_9_2.json").read_text())
+    return report, {(c["implementation"], c["workload"], c["agents"]): c for c in report["cells"]}
+
+
+def _column_gpu_ratios(cells, implementation, n) -> dict[str, float]:
+    """Mesa's median over AMBER's, for each workload that Mesa finished."""
+    return {w: cells[("Mesa", w, n)]["median_s"] / cells[(implementation, w, n)]["median_s"]
+            for w in _WORKLOADS if cells[("Mesa", w, n)]["status"] == "complete"}
+
+
+def _times(value: float) -> str:
+    return f"{value:.1f}" if value < 10 else f"{value:,.0f}"
+
+
+def _seconds(value: float) -> str:
+    return f"{value:.0f}" if value >= 100 else f"{value:#.3g}".rstrip(".")
+
+
+def test_the_column_gpu_table_is_the_benchmark_record():
+    report, cells = _column_gpu()
+    assert report["gates"] == {"amber_modes": "ALL_MODE_AGREEMENT_CHECKS_PASSED 1007",
+                               "mesa_port_cases": 1007, "mesa_port_passed": 1007}
+    assert (report["seed"], report["steps"], report["warmups"], report["retained_runs"]) == (42, 50, 2, 5)
+    compare = json.loads((ROOT / "benchmarks/results/compare_0_8_0.json").read_text())
+    # The timing drivers are the files of the 0.8.0 and 0.9.0 comparison.
+    assert compare["driver_sha256"].items() <= report["driver_sha256"].items()
+    assert set(report["driver_sha256"]) - set(compare["driver_sha256"]) == {"modes/check_mode_agreement.py"}
+    guard = report["guard_seconds"]
+    lines = []
+    for workload, name in _WORKLOADS.items():
+        for i, n in enumerate(sorted({n for (_, w, n) in cells if w == workload})):
+            column, gpu = cells[(COLUMN, workload, n)], cells[(GPU, workload, n)]
+            assert column["status"] == gpu["status"] == "complete"
+            assert len(column["samples_s"]) == len(gpu["samples_s"]) == 5
+            mesa = cells.get(("Mesa", workload, n))
+            if mesa is None:
+                times = ["not run", "—", "—"]
+            elif mesa["status"] == "complete":
+                times = [_seconds(mesa["median_s"]),
+                         f"{_times(mesa['median_s'] / column['median_s'])}×",
+                         f"{_times(mesa['median_s'] / gpu['median_s'])}×"]
+            else:
+                assert mesa["seconds_lower_bound"] == guard
+                times = [f"> {guard}", f"> {guard // column['median_s']:,.0f}×",
+                         f"> {guard // gpu['median_s']:,.0f}×"]
+            lines.append(f"| {name if i == 0 else ''} | {n:,} | {times[0]} | {_seconds(column['median_s'])} | "
+                         f"{_seconds(gpu['median_s'])} | {times[1]} | {times[2]} |")
+    readme = (ROOT / "benchmarks/README.md").read_text(encoding="utf-8")
+    section = readme[readme.index("### Column and GPU modes next to Mesa"):readme.index("### AMBER 0.8.0 and 0.9.0")]
+    assert "\n".join(lines) in section
+    flat = " ".join(section.split())
+    stop = next(c for c in cells.values() if c["status"] != "complete")
+    assert (stop["stopped_phase"], stop["stopped_repeat"]) == ("warmup", 0)
+    assert (f"At {stop['agents']:,} agents the {guard}-second guard stopped Mesa's SIR in its first "
+            f"warm-up, after {stop['steps_completed_before_stop']} of the {report['steps']} steps") in flat
+    assert ("Python 3.11.4" in flat and report["machine"]["amber_python"] == "3.11.4"
+            and f"Mesa on Python {report['machine']['mesa_python']}" in flat)
+
+
+def test_the_benchmarks_page_quotes_the_column_gpu_record():
+    report, cells = _column_gpu()
+    page = " ".join((ROOT / "docs/benchmarks.rst").read_text(encoding="utf-8").split())
+
+    def span(implementation, n):
+        ratios = _column_gpu_ratios(cells, implementation, n).values()
+        return f"{_times(min(ratios))} to {_times(max(ratios))} times faster"
+
+    assert (f"At 100,000 agents the column mode ran {span(COLUMN, 100_000)} than Mesa and the GPU "
+            f"{span(GPU, 100_000).removesuffix(' times faster')} times faster") in page
+    finished = _column_gpu_ratios(cells, COLUMN, 1_000_000)
+    assert len(finished) == 3
+    assert (f"At 1 million agents, on the three workloads that Mesa finished within the "
+            f"{report['guard_seconds']}-second guard, the column mode ran {span(COLUMN, 1_000_000)} "
+            f"and the GPU {span(GPU, 1_000_000)}") in page
+    stop = next(c for c in cells.values() if c["status"] != "complete")
+    assert (f"The guard stopped Mesa's SIR after {stop['steps_completed_before_stop']} of its "
+            f"{report['steps']} steps") in page
+    sir, schelling = (lambda i: cells[(i, "sir", 1_000)]["median_s"]), (lambda i: cells[(i, "schelling", 1_000)]["median_s"])
+    assert sir("Mesa") < sir(COLUMN) and schelling("Mesa") < schelling(GPU)
+    assert (f"Mesa was faster than the column mode on SIR ({sir('Mesa'):.2f} s instead of {sir(COLUMN):.2f} s) "
+            f"and than the GPU on Schelling ({schelling('Mesa'):.3f} s instead of {schelling(GPU):.3f} s)") in page
 
 
 def _milliseconds(value: float) -> str:

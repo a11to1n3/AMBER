@@ -1,0 +1,1529 @@
+{
+ "title": "AMBER 0.9.2 column (vectorized CPU) and GPU modes next to Mesa on the matched-rule workloads",
+ "amber": "0.9.2 source (tag v0.9.2)",
+ "mesa": [
+  "3.5.4"
+ ],
+ "source": [
+  "AMBER source: tag v0.9.2, commit 95333950fe8b06de2f1d7e2b844231780c24b95c, src tree a3d2e3c22de20c120497352542c8381d58c6082d",
+  "Mesa port: paper_revision_round73 fresh-framework-evaluation/source/frameworks (common.py gate.py python_ports.py time_framework.py)",
+  "ffa323cc057b46f3c94575ba142a7afad3e5ff4e42cfafaad1b6342e7b9881c0  common.py",
+  "a99ff9c98377ebc2e4f7b393e8253ea97986bac1783f2e318678fe4d04b87d02  gate.py",
+  "c3ab91d60cbd9575ed38449e98c6d51ec4edd82e746a6274843bf8b626feced9  python_ports.py",
+  "9e583b60ab94b1a885f8b36886c5ee84ecb149e441705b569ea610e040594940  time_framework.py"
+ ],
+ "seed": 42,
+ "steps": 50,
+ "warmups": 2,
+ "retained_runs": 5,
+ "guard_seconds": 600,
+ "timing_scope": "construction, setup, 50 steps, per-step statistics, End, host state export; imports and post-timer checks excluded",
+ "machine": {
+  "cpu": "11th Gen Intel(R) Core(TM) i9-11900KF @ 3.50GHz",
+  "gpu": "NVIDIA GeForce RTX 3090",
+  "pinning": "taskset -c 0,1,2,3 (four physical cores), POLARS_MAX_THREADS=4, BLAS/OpenMP threads 1",
+  "amber_python": "3.11.4",
+  "mesa_python": "3.12.12"
+ },
+ "gates": {
+  "amber_modes": "ALL_MODE_AGREEMENT_CHECKS_PASSED 1007",
+  "mesa_port_cases": 1007,
+  "mesa_port_passed": 1007
+ },
+ "environment_sha256": "7a83d05abc9333cdfed0bc2beec7480a2e29e0f269ca11430fc2b325f49b1352",
+ "jobs": [
+  "2026-12-16T21:07:13Z start gate_rel092",
+  "2026-12-16T21:07:48Z end gate_rel092 exit 0",
+  "2026-12-16T21:07:48Z start gpu_rel092",
+  "2026-12-16T21:08:58Z end gpu_rel092 exit 0",
+  "2026-12-16T21:08:58Z start wealth_vectorized_rel092",
+  "2026-12-16T21:11:51Z end wealth_vectorized_rel092 exit 0",
+  "2026-12-16T21:11:51Z start walk_vectorized_rel092",
+  "2026-12-16T21:13:05Z end walk_vectorized_rel092 exit 0",
+  "2026-12-16T21:13:05Z start sir_vectorized_rel092",
+  "2026-12-16T21:54:47Z end sir_vectorized_rel092 exit 0",
+  "2026-12-16T21:54:47Z start schelling_vectorized_rel092",
+  "2026-12-16T21:59:44Z end schelling_vectorized_rel092 exit 0",
+  "2026-12-16T21:59:44Z start gate_mesa",
+  "2026-12-16T22:00:01Z end gate_mesa exit 0",
+  "2026-12-16T22:00:01Z start mesa_wealth",
+  "2026-12-16T22:04:18Z end mesa_wealth exit 0",
+  "2026-12-16T22:04:18Z start mesa_walk",
+  "2026-12-16T22:12:04Z end mesa_walk exit 0",
+  "2026-12-16T22:12:04Z start mesa_sir",
+  "2026-12-16T22:25:41Z end mesa_sir exit 0",
+  "2026-12-16T22:25:41Z start mesa_schelling",
+  "2026-12-16T22:44:42Z end mesa_schelling exit 0"
+ ],
+ "cells": [
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.024286639876663685,
+   "minimum_s": 0.02412626426666975,
+   "maximum_s": 0.02447479125112295,
+   "samples_s": [
+    0.024289310909807682,
+    0.02447479125112295,
+    0.024286639876663685,
+    0.024224850349128246,
+    0.02412626426666975
+   ],
+   "warmups_s": [
+    0.1950853979215026,
+    0.024445218965411186
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "wealth": "8af73724e9ea6031965ae40600b4df61a22aed219dfd7a257c136b9a1eccba4e"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.025013001635670662,
+   "minimum_s": 0.024810252711176872,
+   "maximum_s": 0.02507968246936798,
+   "samples_s": [
+    0.025016415864229202,
+    0.025013001635670662,
+    0.024810252711176872,
+    0.02481923159211874,
+    0.02507968246936798
+   ],
+   "warmups_s": [
+    0.03208018187433481,
+    0.02481655403971672
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "wealth": "c75bd0011811837b4a82781487aa042e4092e557b7675d26aebe93966cfec118"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.025136452168226242,
+   "minimum_s": 0.025064446963369846,
+   "maximum_s": 0.025357861071825027,
+   "samples_s": [
+    0.025064446963369846,
+    0.02510329894721508,
+    0.025158780626952648,
+    0.025357861071825027,
+    0.025136452168226242
+   ],
+   "warmups_s": [
+    0.02559495624154806,
+    0.025076511316001415
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "wealth": "6ccf7d93aa8bba6818b8fe9a77fdc707717631a0d47abc01a1486993c4af7d54"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.03586098738014698,
+   "minimum_s": 0.03580694552510977,
+   "maximum_s": 0.035943630151450634,
+   "samples_s": [
+    0.03580694552510977,
+    0.03588574659079313,
+    0.03586098738014698,
+    0.03581176418811083,
+    0.035943630151450634
+   ],
+   "warmups_s": [
+    0.03624050412327051,
+    0.03583474922925234
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "wealth": "2a01f56c12ea2e006032cc49608769fe320d88d941322396e50e198e7a9139ec"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.26163154281675816,
+   "minimum_s": 0.26070933882147074,
+   "maximum_s": 0.26170891243964434,
+   "samples_s": [
+    0.26163154281675816,
+    0.261646531522274,
+    0.26070933882147074,
+    0.26156554836779833,
+    0.26170891243964434
+   ],
+   "warmups_s": [
+    0.2607415672391653,
+    0.2614655699580908
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "wealth": "9cb013680ef5309cb0f7ceb18ca685e1381ec15dd7035fb41b97299ff1cdba87"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.01203007623553276,
+   "minimum_s": 0.01196520496159792,
+   "maximum_s": 0.012311896309256554,
+   "samples_s": [
+    0.012055170722305775,
+    0.012025856412947178,
+    0.01203007623553276,
+    0.012311896309256554,
+    0.01196520496159792
+   ],
+   "warmups_s": [
+    0.1218681363388896,
+    0.012108136899769306
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.021923421882092953,
+   "minimum_s": 0.02184911258518696,
+   "maximum_s": 0.021978378295898438,
+   "samples_s": [
+    0.021923421882092953,
+    0.021955045871436596,
+    0.02184911258518696,
+    0.021884248591959476,
+    0.021978378295898438
+   ],
+   "warmups_s": [
+    0.022580773569643497,
+    0.0219403263181448
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.15353226568549871,
+   "minimum_s": 0.15276954788714647,
+   "maximum_s": 0.1585493152961135,
+   "samples_s": [
+    0.15353226568549871,
+    0.1585493152961135,
+    0.15331774298101664,
+    0.15276954788714647,
+    0.15603127144277096
+   ],
+   "warmups_s": [
+    0.158075756393373,
+    0.15202899184077978
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 1.8205098221078515,
+   "minimum_s": 1.7686484511941671,
+   "maximum_s": 1.8946646424010396,
+   "samples_s": [
+    1.8946646424010396,
+    1.8205098221078515,
+    1.773920296691358,
+    1.8893761299550533,
+    1.7686484511941671
+   ],
+   "warmups_s": [
+    1.8321031676605344,
+    1.8921229178085923
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 22.08828694280237,
+   "minimum_s": 22.031318379566073,
+   "maximum_s": 22.167682274244726,
+   "samples_s": [
+    22.031318379566073,
+    22.08828694280237,
+    22.103173196315765,
+    22.07583790179342,
+    22.167682274244726
+   ],
+   "warmups_s": [
+    22.042158634401858,
+    22.172239642590284
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "wealth": "5de772e8f4a3fcc3dc61145bc4c6eea8657706fc9821c0b5954ed69ce65f56f3"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.03289676737040281,
+   "minimum_s": 0.032583014108240604,
+   "maximum_s": 0.0329654011875391,
+   "samples_s": [
+    0.03292424604296684,
+    0.0329654011875391,
+    0.03279138635843992,
+    0.03289676737040281,
+    0.032583014108240604
+   ],
+   "warmups_s": [
+    0.03316253051161766,
+    0.03246016427874565
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.3042583968490362,
+   "minimum_s": 0.30280803330242634,
+   "maximum_s": 0.3050844809040427,
+   "samples_s": [
+    0.30280803330242634,
+    0.30426650308072567,
+    0.3042583968490362,
+    0.30347901210188866,
+    0.3050844809040427
+   ],
+   "warmups_s": [
+    0.3036338184028864,
+    0.30327253695577383
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 3.145389852114022,
+   "minimum_s": 3.119620244950056,
+   "maximum_s": 3.167576308362186,
+   "samples_s": [
+    3.119620244950056,
+    3.138723867945373,
+    3.1523874681442976,
+    3.167576308362186,
+    3.145389852114022
+   ],
+   "warmups_s": [
+    3.09379218891263,
+    3.1243155747652054
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 32.99839720595628,
+   "minimum_s": 32.91456706169993,
+   "maximum_s": 33.135794774629176,
+   "samples_s": [
+    32.99839720595628,
+    32.91456706169993,
+    33.135794774629176,
+    33.0345192020759,
+    32.97772222664207
+   ],
+   "warmups_s": [
+    32.6444131238386,
+    32.88744879793376
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.015377428382635117,
+   "minimum_s": 0.015271165408194065,
+   "maximum_s": 0.015520218759775162,
+   "samples_s": [
+    0.015520218759775162,
+    0.015344642102718353,
+    0.015434406697750092,
+    0.015377428382635117,
+    0.015271165408194065
+   ],
+   "warmups_s": [
+    0.018272888846695423,
+    0.015441280789673328
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "66537e01252c991dce9a94284e3be1df9f488e780c07c927c0a6eda282c4eeb3",
+    "y": "ef332524437308c961dc6f8883a2503d458a434d9a98a9f3a893f252c0cd6ec4"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.015790846198797226,
+   "minimum_s": 0.01574480440467596,
+   "maximum_s": 0.015917121432721615,
+   "samples_s": [
+    0.015790846198797226,
+    0.01587222982198,
+    0.015917121432721615,
+    0.01574480440467596,
+    0.01575338374823332
+   ],
+   "warmups_s": [
+    0.015751167200505733,
+    0.01575605385005474
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "5ddc9d976f16dfa5e13224f4b203eda540af29fdffb8264d8dc7f8169aa50009",
+    "y": "e49ee535d125f403ce11a26da9c364de956e2eb9f6ee7f330e08b7000406f34f"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.016025912947952747,
+   "minimum_s": 0.015997235663235188,
+   "maximum_s": 0.016051599755883217,
+   "samples_s": [
+    0.016051599755883217,
+    0.015997235663235188,
+    0.016025912947952747,
+    0.01603126712143421,
+    0.016010788269340992
+   ],
+   "warmups_s": [
+    0.015955577604472637,
+    0.01605351362377405
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "080abb17ce4ae1e5d8315718d099081b39c621d7c2208f3095febc02037202de",
+    "y": "3a10775d12f2f7f144572946a270f8aea86edd20d0c5118b3890aeea3dc17fa1"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.025551297701895237,
+   "minimum_s": 0.025519447401165962,
+   "maximum_s": 0.025652529671788216,
+   "samples_s": [
+    0.0255597410723567,
+    0.02553325518965721,
+    0.025519447401165962,
+    0.025652529671788216,
+    0.025551297701895237
+   ],
+   "warmups_s": [
+    0.0250731585547328,
+    0.025684330612421036
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "9fd2a6b06beec5861c598cf09b68a3e45270094c01eae6c4714edd575a6e508c",
+    "y": "bbacaf72d97e5eb677833ce126ca61a666442561993ae48c35ba52aa614136dd"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.14837044663727283,
+   "minimum_s": 0.14834564086049795,
+   "maximum_s": 0.14888096414506435,
+   "samples_s": [
+    0.14834564086049795,
+    0.1484248535707593,
+    0.14835728518664837,
+    0.14888096414506435,
+    0.14837044663727283
+   ],
+   "warmups_s": [
+    0.14836779795587063,
+    0.14895164221525192
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "703223e21e925418689d845a84c30a6af6dcbcc5e995df1155d6fb6f57108214",
+    "y": "c485a757586191e1ab0d7f4cb17ef0bb4c8d64ffcbe57176f179c4db2a20d9a1"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.01247728057205677,
+   "minimum_s": 0.012453406117856503,
+   "maximum_s": 0.01976576540619135,
+   "samples_s": [
+    0.01976576540619135,
+    0.012538393028080463,
+    0.01247728057205677,
+    0.012471197172999382,
+    0.012453406117856503
+   ],
+   "warmups_s": [
+    0.015931361354887486,
+    0.013269812799990177
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.01786035392433405,
+   "minimum_s": 0.01782260090112686,
+   "maximum_s": 0.01834072172641754,
+   "samples_s": [
+    0.018304627388715744,
+    0.017832262441515923,
+    0.01786035392433405,
+    0.01782260090112686,
+    0.01834072172641754
+   ],
+   "warmups_s": [
+    0.01838782336562872,
+    0.017784005030989647
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.06947360839694738,
+   "minimum_s": 0.06930359546095133,
+   "maximum_s": 0.07419784180819988,
+   "samples_s": [
+    0.06960461288690567,
+    0.07419784180819988,
+    0.06947360839694738,
+    0.06930359546095133,
+    0.06945351231843233
+   ],
+   "warmups_s": [
+    0.07174539379775524,
+    0.06959459651261568
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.7893242314457893,
+   "minimum_s": 0.7850449904799461,
+   "maximum_s": 0.8392818011343479,
+   "samples_s": [
+    0.7850449904799461,
+    0.7893242314457893,
+    0.8392818011343479,
+    0.7879531839862466,
+    0.7928016446530819
+   ],
+   "warmups_s": [
+    0.8395355474203825,
+    0.7919308478012681
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 9.122230675071478,
+   "minimum_s": 9.014173151925206,
+   "maximum_s": 9.494088706560433,
+   "samples_s": [
+    9.12217864766717,
+    9.12981656100601,
+    9.122230675071478,
+    9.494088706560433,
+    9.014173151925206
+   ],
+   "warmups_s": [
+    9.010542279109359,
+    9.486786766909063
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "3ba4d500f1bce003e6855682359a3d5357c440cde7049186430db0aafc515102",
+    "y": "93363cc619684cd632ce764a7fa863142f761d86940a2bf48d343f53097758b1"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.059475754387676716,
+   "minimum_s": 0.05910826846957207,
+   "maximum_s": 0.059778367169201374,
+   "samples_s": [
+    0.059148733504116535,
+    0.05957781057804823,
+    0.059475754387676716,
+    0.05910826846957207,
+    0.059778367169201374
+   ],
+   "warmups_s": [
+    0.05983592662960291,
+    0.05975875072181225
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "b775be99ba2d270197f995cb5c396c1c905f8fa85ed801720dddc76d8caeaeea",
+    "y": "735a01c186f17d958a948637b14c525d234cd360f65a9c49ba6c89dc198e453b"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.5798441106453538,
+   "minimum_s": 0.5786306913942099,
+   "maximum_s": 0.5821528872475028,
+   "samples_s": [
+    0.5786306913942099,
+    0.5798441106453538,
+    0.5821528872475028,
+    0.5813468340784311,
+    0.5795070882886648
+   ],
+   "warmups_s": [
+    0.5766343930736184,
+    0.5817768480628729
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "61084e2a6e4270ef7e666664933f67efd22e49a51356f5dff5a6956ff544511e",
+    "y": "fe05c5e7a236c1836df3775edea65aa168e48ec4f7ca5f4d9e78421b772621fb"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 5.911928384564817,
+   "minimum_s": 5.890120037831366,
+   "maximum_s": 5.923866187222302,
+   "samples_s": [
+    5.890120037831366,
+    5.909119591116905,
+    5.911928384564817,
+    5.923866187222302,
+    5.919037650339305
+   ],
+   "warmups_s": [
+    5.855966434814036,
+    5.856842145323753
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "4a014ac6341135e00418e57c7a14fe94f6ba8342a37e32f7c144d62009c29cf1",
+    "y": "444262be506f7a9b1d9866284c191763e08126d376be811b0af196addd21e764"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 59.73347418755293,
+   "minimum_s": 59.48824487812817,
+   "maximum_s": 59.857686596922576,
+   "samples_s": [
+    59.624812917783856,
+    59.73347418755293,
+    59.77858938276768,
+    59.48824487812817,
+    59.857686596922576
+   ],
+   "warmups_s": [
+    59.417640435509384,
+    59.46473062224686
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c520595b223b429950f4cf2f09cede9946fdd332703a7200d28166c7462342c3",
+    "y": "95587024f625c60ac3c0c36b08be34b3111c743acd74b803621aeeddd6a50035"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.03621743246912956,
+   "minimum_s": 0.03617240022867918,
+   "maximum_s": 0.03636723291128874,
+   "samples_s": [
+    0.03621743246912956,
+    0.03624896053224802,
+    0.03636723291128874,
+    0.03617801237851381,
+    0.03617240022867918
+   ],
+   "warmups_s": [
+    0.049480157904326916,
+    0.0361500084400177
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "2b1ee00fd27730d0ba2038ea168c3c1880b6fb32d4aa729296eb5ab8d7f53fdb",
+    "status": "ce94315cfca7ed82476b1e4f90213e837d2cd09d27b7517559acb009fa55c6bc",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "cbb686faf333bf67682db4c1496a6047bf0a3333b240ab643b20cc1af424c1d3",
+    "y": "de07d4ccc5292074de0be857cbd9249a09b7001395418bfe592b5752166c4530"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.035288913175463676,
+   "minimum_s": 0.03506380692124367,
+   "maximum_s": 0.03532191272825003,
+   "samples_s": [
+    0.03506380692124367,
+    0.03532191272825003,
+    0.035297918133437634,
+    0.035175058990716934,
+    0.035288913175463676
+   ],
+   "warmups_s": [
+    0.042347948998212814,
+    0.03513040766119957
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "61a06ecbaaa4d6e19943e70a0fb3e61956461dfd08c5fc8cb8142409df9b91fa",
+    "status": "77d19643a1cf13e6027e53283399f41c7d9bb4a1ee49ec4f716819cba3a38319",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "05eea0aa28378f590edf43c0653e49169370ceb3bd5b65e4b65c805bb007acbe",
+    "y": "9e4d09ac3cde02f01e9bec2cc0dd355ff858cbce65f6a9817306c1cbadd57735"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.03785642422735691,
+   "minimum_s": 0.037700120359659195,
+   "maximum_s": 0.037962659262120724,
+   "samples_s": [
+    0.03793542459607124,
+    0.037962659262120724,
+    0.03785642422735691,
+    0.037700120359659195,
+    0.03778951335698366
+   ],
+   "warmups_s": [
+    0.0379311041906476,
+    0.03789268061518669
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "b9dbbbbaaacac30137e036680ef2707d1d6cfc4a3b8cb3c9cc9c55e1f00a430d",
+    "status": "6d480505cf66cc002a7ac867d163e114e3c6f9a4a01f568177f8c9a5ae04bf23",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "c309b1a995c24aa2090aff79b07502758813e9dda2bf0205347719ebc94de6b3",
+    "y": "84e7d007f0d19ebc00b179d003b798b5f8aa6e5e17ffb4eddce58df721f9e1fe"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.15836067870259285,
+   "minimum_s": 0.15819376707077026,
+   "maximum_s": 0.1586244897916913,
+   "samples_s": [
+    0.15836067870259285,
+    0.1586174974218011,
+    0.15819376707077026,
+    0.15829059574753046,
+    0.1586244897916913
+   ],
+   "warmups_s": [
+    0.15824647154659033,
+    0.1580703742802143
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "f0467e5639cf396497141bcf6894e726cb08e640dccd8d317b60bd752bfb8cc0",
+    "status": "d95df32a84545f3693b5a4dd66c84931c2ca577ffce450bc6089a8fe9c2bdab8",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "6f565d9b425c8c69fbdfde4a864dd93eba4ff27b47bdf6606281e7d13293f243",
+    "y": "bd482939c74ef9a6aaa317a90d33cb579e46279ef1d5d9fe8c4ad9ecca33cba3"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 6.025123951025307,
+   "minimum_s": 6.022613827139139,
+   "maximum_s": 6.0709562404081225,
+   "samples_s": [
+    6.0709562404081225,
+    6.024190688505769,
+    6.02707736287266,
+    6.025123951025307,
+    6.022613827139139
+   ],
+   "warmups_s": [
+    5.982269182801247,
+    6.006610139273107
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "infection_time": "0fb90ec56080c5c5e0e10a7b3c2ae85a55ded27b942d4d740d40f3b8d6f8b494",
+    "status": "43fb16e2024959a93a3002372756e0c618e68920616babb9496ddfd0c62a1024",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "cf1a93fd7263024aef1198d829377630e9cfb9ce6355217981dd72afbdc097d1",
+    "y": "18ac5733e2d8996cb9c14122f586d8fec6965d728eb4d5899c45315d824450f9"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.38635379634797573,
+   "minimum_s": 0.3856524499133229,
+   "maximum_s": 0.38722995668649673,
+   "samples_s": [
+    0.38635379634797573,
+    0.38592542987316847,
+    0.3856524499133229,
+    0.38722995668649673,
+    0.38639802765101194
+   ],
+   "warmups_s": [
+    0.3896259181201458,
+    0.3862928915768862
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "aad25a6f3ac93956287796d1ac9c5b0d6ad24102968c1426dfa9214bd0810b4f",
+    "status": "5dad08916d84db463850cdb66c5d51823f3a79a21707d1fa17f48ba9ad1c9cb0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 1.3109301337972283,
+   "minimum_s": 1.3089200556278229,
+   "maximum_s": 1.3119568340480328,
+   "samples_s": [
+    1.3089200556278229,
+    1.3096984410658479,
+    1.3119568340480328,
+    1.3109617745503783,
+    1.3109301337972283
+   ],
+   "warmups_s": [
+    1.3120891796424985,
+    1.3113957904279232
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "61a06ecbaaa4d6e19943e70a0fb3e61956461dfd08c5fc8cb8142409df9b91fa",
+    "status": "77d19643a1cf13e6027e53283399f41c7d9bb4a1ee49ec4f716819cba3a38319",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 4.2334240125492215,
+   "minimum_s": 4.231257705017924,
+   "maximum_s": 4.236219035461545,
+   "samples_s": [
+    4.235982913523912,
+    4.2334240125492215,
+    4.231257705017924,
+    4.236219035461545,
+    4.231878876686096
+   ],
+   "warmups_s": [
+    4.238626885227859,
+    4.231491533108056
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "b9dbbbbaaacac30137e036680ef2707d1d6cfc4a3b8cb3c9cc9c55e1f00a430d",
+    "status": "6d480505cf66cc002a7ac867d163e114e3c6f9a4a01f568177f8c9a5ae04bf23",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 21.495296982116997,
+   "minimum_s": 21.453355187550187,
+   "maximum_s": 21.55722064524889,
+   "samples_s": [
+    21.513551286421716,
+    21.55722064524889,
+    21.495296982116997,
+    21.453355187550187,
+    21.47592751029879
+   ],
+   "warmups_s": [
+    21.504827487282455,
+    21.512158810161054
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "f0467e5639cf396497141bcf6894e726cb08e640dccd8d317b60bd752bfb8cc0",
+    "status": "d95df32a84545f3693b5a4dd66c84931c2ca577ffce450bc6089a8fe9c2bdab8",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "4a3706d1e0a4480638a97379462edeb547db1efb4b827a198c090ac994f1363d",
+    "y": "f2aacb35d3ca6e2a2d6c703b17fa6b754981ec0081a730df1f3dd71cd882f4f8"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 329.42724547628313,
+   "minimum_s": 321.63321913406253,
+   "maximum_s": 344.8039798401296,
+   "samples_s": [
+    321.63321913406253,
+    321.9065987523645,
+    329.42724547628313,
+    343.6919056205079,
+    344.8039798401296
+   ],
+   "warmups_s": [
+    321.5414676144719,
+    322.1937914630398
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "infection_time": "0fb90ec56080c5c5e0e10a7b3c2ae85a55ded27b942d4d740d40f3b8d6f8b494",
+    "status": "43fb16e2024959a93a3002372756e0c618e68920616babb9496ddfd0c62a1024",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "1a7a3cec1ec4a9e95d25917c4ddc59294a5d3aa1fd6b74cd623b2e6f67e2cfdf",
+    "y": "10bd4600db56d8fa4a0d16748c7bad6f5067f5a230e616a4cd908611ce4fe1a7"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.20151949021965265,
+   "minimum_s": 0.20085927564650774,
+   "maximum_s": 0.20165834296494722,
+   "samples_s": [
+    0.20160458609461784,
+    0.20085927564650774,
+    0.20151949021965265,
+    0.20165834296494722,
+    0.2014747504144907
+   ],
+   "warmups_s": [
+    0.2003792067989707,
+    0.2007420202717185
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "acded5a560b4492ad00bf9c9fdefc48631b6fef075e1e720d384027a4cf1265e",
+    "y": "f6eceb012fdf84d010941199bcf49f4ef52e3224da33cd77c861ce45c277f46e"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 1.9010491920635104,
+   "minimum_s": 1.8982820408418775,
+   "maximum_s": 1.9113641008734703,
+   "samples_s": [
+    1.9010491920635104,
+    1.905722443945706,
+    1.8998237829655409,
+    1.9113641008734703,
+    1.8982820408418775
+   ],
+   "warmups_s": [
+    1.8933008508756757,
+    1.8986644791439176
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "08c3d0b7e5cd57fdc4a1bcbd2846e153800a9ed414feef6191688a5bb33f7ead",
+    "y": "ccb2079991299b4954f4fba30b06fd93e297d16d36d93914c45fe7dae4bc3b82"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 28.82006146479398,
+   "minimum_s": 28.763513742014766,
+   "maximum_s": 28.82910575158894,
+   "samples_s": [
+    28.763513742014766,
+    28.791348026134074,
+    28.825291672721505,
+    28.82006146479398,
+    28.82910575158894
+   ],
+   "warmups_s": [
+    28.88589219748974,
+    28.741895455867052
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "671e88d5a4f2e2cbe0d19b07877f453cee268801ddc35ab3aeac9b4810cd0afd",
+    "y": "ddcea66f21a3537b7870c1ad76f7d55c7af09a215f7e38fdb24cc49f2c94d9a6"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "seconds_lower_bound": 600.0,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 4
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.09002573788166046,
+   "minimum_s": 0.08971335645765066,
+   "maximum_s": 0.09056299738585949,
+   "samples_s": [
+    0.08971335645765066,
+    0.09056299738585949,
+    0.08997868746519089,
+    0.09005304425954819,
+    0.09002573788166046
+   ],
+   "warmups_s": [
+    0.11361590679734945,
+    0.09003979619592428
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "type": "4c59712e252ba5bac7bd0ae3ad8c84cfbbf12ffa264273119ccb492e1e1ee491",
+    "x": "b2166e44491a3999964a82bea46ea68052a0b3751f532ace8812b64851eacd71",
+    "y": "f9d2803afb4bb4c75e8724b384d383f30d0c1eda48eca659a68b846747ae3f6d"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.09290075767785311,
+   "minimum_s": 0.09272302594035864,
+   "maximum_s": 0.09298633690923452,
+   "samples_s": [
+    0.09290075767785311,
+    0.09298633690923452,
+    0.09272302594035864,
+    0.09291837550699711,
+    0.09282054658979177
+   ],
+   "warmups_s": [
+    0.09261185023933649,
+    0.09259925875812769
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "type": "8619b10d9a79fc3592acfb5b83c52d87fae8cd556a902e8d06d882a9b27ae2cb",
+    "x": "f46e6b9b5ba972fa74f889ed5b53d653eb21de0ec0f9a6e3ceb6ad3a62b5af99",
+    "y": "d7615156332b4c08df5ec9fdf45d1eecb2b6ae96d01983f58899f16b9f2f356f"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.09430745895951986,
+   "minimum_s": 0.09392552264034748,
+   "maximum_s": 0.09453500621020794,
+   "samples_s": [
+    0.09392552264034748,
+    0.09430745895951986,
+    0.09437116794288158,
+    0.09453500621020794,
+    0.09427215065807104
+   ],
+   "warmups_s": [
+    0.09416492097079754,
+    0.09429055452346802
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "type": "19127a9714a3e2ee0375120c9a5253d8d4efd39760e310881313a9076ca961f2",
+    "x": "3efc212d64635ce4a316db6c65498e32b00b8c44dcb242e6945641515f97c79b",
+    "y": "32e6e38fd17969ab758d9aac600f3167e4ae22597ac28a41a1cbef19829e2c06"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.11505108140408993,
+   "minimum_s": 0.11477510817348957,
+   "maximum_s": 0.11510389763861895,
+   "samples_s": [
+    0.11477510817348957,
+    0.11510389763861895,
+    0.11510144453495741,
+    0.114822450093925,
+    0.11505108140408993
+   ],
+   "warmups_s": [
+    0.1150139132514596,
+    0.114975955337286
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "type": "dc60ff2fbd942b8098d6938ce75a7725c4ed6b23e9d08084c67a672f8ec63db0",
+    "x": "eed1ae1b15c298056a403f0f106da40bd34011e0306f42840949dcf3798f1658",
+    "y": "a52d2d61b0519640400b556b920ef8c8b548c6c4c9eb021438d42a1068b5f7a1"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.8760798079892993,
+   "minimum_s": 0.8755087470635772,
+   "maximum_s": 0.8767169108614326,
+   "samples_s": [
+    0.8757499661296606,
+    0.8767169108614326,
+    0.8760798079892993,
+    0.8762610526755452,
+    0.8755087470635772
+   ],
+   "warmups_s": [
+    0.8761805668473244,
+    0.8763924976810813
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "type": "ff7d658def4a5373641a867d381d58fd6c035d7dac5be31ca40ce7ebc1b22864",
+    "x": "bc922790486c016fdfe2d9deee86fd154b8c506a7ca5d44b8107048a626f29ca",
+    "y": "8656c863538d8d4a40cbabbef1921ab97917c379725fefead57c8605c72c72f2"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.019622760824859142,
+   "minimum_s": 0.01934708096086979,
+   "maximum_s": 0.020442618057131767,
+   "samples_s": [
+    0.01956702582538128,
+    0.019622760824859142,
+    0.01934708096086979,
+    0.01965396013110876,
+    0.020442618057131767
+   ],
+   "warmups_s": [
+    0.023956745862960815,
+    0.01963345054537058
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "type": "9257e6a40ae3b3e3ac88863388e740be14033c7720df59283504e7c0311d7535",
+    "x": "9eca04a38dd3c604694689495c5034a9c7633b187175f611a0a59b8d50c534f9",
+    "y": "218929768933f78f7378e6d62428141b5278de64b0886ff1240f3c44de754b53"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.032550509087741375,
+   "minimum_s": 0.032372256740927696,
+   "maximum_s": 0.03269254695624113,
+   "samples_s": [
+    0.03269254695624113,
+    0.0324403028935194,
+    0.032630172558128834,
+    0.032550509087741375,
+    0.032372256740927696
+   ],
+   "warmups_s": [
+    0.03314641583710909,
+    0.03261778876185417
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "type": "87fa3ec6e8abb2dcb9364c7349a5dd7e6f3620034deedcb196b889b5dc448a19",
+    "x": "90f4ab904717f612bdcc61a2a622819a0afd3d66eb5fada456f0ab12740dc1af",
+    "y": "de665e971893e71a9b108e0f5c87b6c0c31a35d6881f7b151c4ff7b90f70e660"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.1823758278042078,
+   "minimum_s": 0.1822158694267273,
+   "maximum_s": 0.1827958496287465,
+   "samples_s": [
+    0.1823758278042078,
+    0.1827351301908493,
+    0.1827958496287465,
+    0.18224861286580563,
+    0.1822158694267273
+   ],
+   "warmups_s": [
+    0.20111317466944456,
+    0.18045965023338795
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "type": "7e06566d343e966e1e90b71db83ae0d9a8d7c52a175da6511ba0e56491b839e1",
+    "x": "06399bdd4bf0b9c7adcc201f9400b92aa88333ec3a6ee38ac2927322a8e5a94d",
+    "y": "5bb68e83eafce1244741d9f82444cc84a75aa81349aa17261e42dd3b9ffa252c"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 2.1259002620354295,
+   "minimum_s": 2.12107265368104,
+   "maximum_s": 2.1613478800281882,
+   "samples_s": [
+    2.1558409798890352,
+    2.12107265368104,
+    2.1613478800281882,
+    2.1259002620354295,
+    2.1229109428822994
+   ],
+   "warmups_s": [
+    2.358213492669165,
+    2.155026280321181
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "type": "348c1c918301667390e09c8f9742e00b2f53c7d93b3ffff32638f2735bb775c6",
+    "x": "0bed1bad267940b1b26588796550deeab76eda673fd6f31eef57c6b507afac4f",
+    "y": "1b98598f9d28ed7e1079b3b11011a7189e2b9142f7f00041ba413d3790ef6d19"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 34.94976007845253,
+   "minimum_s": 34.08149495348334,
+   "maximum_s": 35.8450306430459,
+   "samples_s": [
+    35.8450306430459,
+    35.50225716736168,
+    34.94976007845253,
+    34.08149495348334,
+    34.28366815019399
+   ],
+   "warmups_s": [
+    39.89314103499055,
+    38.62120880372822
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "type": "cd63fb2bc66006525e8de7ebe8afd5055b3900a8a58f984645154ad7f27ea25e",
+    "x": "805f6f34bd82321768f0ebf3bc4f84a638bc8f609e6e95b4128edc42e4917983",
+    "y": "6cdf130ab2952e03b414343eba8f1649a4775adeed6ee97aa1fad51fd7801912"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.08347510080784559,
+   "minimum_s": 0.08287021238356829,
+   "maximum_s": 0.08368395175784826,
+   "samples_s": [
+    0.08368395175784826,
+    0.08287021238356829,
+    0.08347510080784559,
+    0.08288139384239912,
+    0.08354797028005123
+   ],
+   "warmups_s": [
+    0.08436547219753265,
+    0.08296459913253784
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.905946746468544,
+   "minimum_s": 0.905088453553617,
+   "maximum_s": 0.9118433836847544,
+   "samples_s": [
+    0.905946746468544,
+    0.9118433836847544,
+    0.9055835185572505,
+    0.9065867708995938,
+    0.905088453553617
+   ],
+   "warmups_s": [
+    0.9078029301017523,
+    0.9055094663053751
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 10.413148953579366,
+   "minimum_s": 10.358075429685414,
+   "maximum_s": 10.414399486035109,
+   "samples_s": [
+    10.358075429685414,
+    10.413148953579366,
+    10.414121537469327,
+    10.384562581777573,
+    10.414399486035109
+   ],
+   "warmups_s": [
+    10.35818637162447,
+    10.410159319639206
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 151.4069290785119,
+   "minimum_s": 147.8604554226622,
+   "maximum_s": 151.76620300114155,
+   "samples_s": [
+    151.4069290785119,
+    151.76620300114155,
+    147.8604554226622,
+    151.65011605340987,
+    148.42225932516158
+   ],
+   "warmups_s": [
+    151.83754795510322,
+    152.99136338569224
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c59b0d01d2bb8697c6b5489286c5e8121a5e7dc26c9bd7663617866f6bf141fd",
+    "y": "7ff4825010f3bdc77e21d8406d2837c7ea39ce44f10a9cfa62bef1be5f10086e"
+   }
+  }
+ ],
+ "driver_sha256": {
+  "modes/time_cpu_modes.py": "5e6e14f5dea22b199f1ed817dc0a1d83100e0a99f77798ddef05a47db13607e2",
+  "modes/matched_cpu_models.py": "24c030e944904a956f759d43b3280bc5acb26a10b6fb671db919d43afd40c311",
+  "experiments/time_public_gpu.py": "66ec46a67fe289dc5f982af59e7df8fbf93edaa84efca848d340561ad71f4821",
+  "modes/check_mode_agreement.py": "939006f9ff3f4c7de4841bf19f741fd46e562f81e3c95cc42c70e6ffd03dd24b"
+ },
+ "populations_note": "Mesa runs 1,000 to 1,000,000 agents; every Mesa workload exceeded the 600-second guard at 10,000,000 agents in the matched-rule framework campaign."
+}
