@@ -280,11 +280,15 @@ def test_a_gpu_run_uses_the_draws_and_boolean_arrays():
             income = self.agents.array("income") * self.rng.lognormal(0.0, 0.1, size=1_000)
             rich = self.agents.array("rich") | (income > 1.1)
             self.rng.shuffle(income)
-            self.agents.set(income=income, rich=rich)
+            if self.t == 0:
+                self.agents.tax = income * 0.1
+            paid = self.agents.array("tax") + income
+            self.agents.set(income=income, rich=rich, paid=paid)
 
     model = Incomes({"steps": 5, "seed": 1, "show_progress": False}).gpu()
     agents = model.run().agents
     assert agents["rich"].dtype == pl.Boolean and 0 < agents["rich"].sum() < 1_000
     assert agents["income"].n_unique() == 1_000
+    assert np.allclose(agents["paid"], agents["tax"] + agents["income"])
     again = Incomes({"steps": 5, "seed": 1, "show_progress": False}).gpu().run().agents
     assert again.equals(agents)

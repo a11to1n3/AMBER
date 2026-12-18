@@ -16,9 +16,10 @@
   tuple as `size`. CuPy's generator has none of these, so a model that used
   them raised `AttributeError` on the GPU. For the methods that are still
   missing, such as `zipf`, the error names a way around.
-- In a GPU run, `self.agents.array(name)` returns a device array for a Boolean
-  column too. It returned a NumPy array, which CuPy refuses to combine with
-  the arrays of the numeric columns.
+- In a GPU run, `self.agents.array(name)` returns a device array also for a
+  Boolean column, a column with nulls and a column added during the run. It
+  returned a NumPy array, which CuPy refuses to combine with the arrays of the
+  other columns.
 - A parameter named like a dictionary method (`copy`, `items`, `values`, ...)
   raises a `UserWarning`, because `self.p.copy` is then the method and not the
   parameter. `self.p["copy"]` reads the parameter.

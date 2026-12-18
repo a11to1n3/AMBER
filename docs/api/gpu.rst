@@ -78,9 +78,9 @@ methods are missing. ``setup()`` runs on the CPU before the columns move to
 the GPU, so it can use them.
 
 ``self.agents.array(name)`` returns a device array for every numeric column
-and for Boolean columns. A Boolean column is kept on the host and copied at
-each call. A flag that the model reads in every step can be a 0/1 integer
-column instead, which stays on the device.
+and for Boolean columns. Boolean columns, columns with nulls and columns that
+a step adds are kept on the host and copied at each call. To keep a column on
+the device, create it in ``setup()``, and store a flag as a 0/1 integer.
 
 With CuPy 14.0 or older, ``scatter_add`` and ``scatter_max`` on an Int64
 column raise ``TypeError`` in a GPU run: these versions cannot reduce into

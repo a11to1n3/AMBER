@@ -860,9 +860,10 @@ class _BaseView:
         if hasattr(col, "array"):
             return col.array
         model = self.__dict__["model"]
-        if type(self) is AgentList and col.dtype == pl.Boolean and model.xp is not np:
-            # Boolean columns stay in Polars, as masks. Their array goes to
-            # the device like those of the numeric columns it is used with.
+        if type(self) is AgentList and model.xp is not np:
+            # Boolean columns stay in Polars, as masks, and so do columns that
+            # hold nulls or were added during the run. Their array goes to the
+            # device like those of the resident columns it is used with.
             from .execution import _numeric_host_array
 
             host = _numeric_host_array(col, allow_boolean=True)
@@ -875,9 +876,10 @@ class _BaseView:
         """Return columns as NumPy/CuPy arrays aligned to this view.
 
         On ``model.gpu().run()``, the numeric columns of ``model.agents`` are
-        device-resident and returned without a host round-trip. A Boolean
-        column is copied to the device at each call. Use :meth:`numpy` when
-        you need host ``ndarray`` outputs.
+        device-resident and returned without a host round-trip. Boolean
+        columns, columns with nulls and columns added during the run are
+        copied to the device at each call. Use :meth:`numpy` when you need
+        host ``ndarray`` outputs.
         """
         arrays = tuple(self._column_array(c) for c in columns)
         return arrays[0] if len(columns) == 1 else arrays
