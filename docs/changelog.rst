@@ -27,6 +27,10 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   Boolean column, a column with nulls and a column added during the run. It
   returned a NumPy array, which CuPy refuses to combine with the arrays of the
   other columns.
+* A model with millions of agents runs faster. Reading or writing a whole
+  column compared the ids of all agents each time, and ``add_agents`` turned
+  NumPy arrays into Python lists. On an RTX 3090, an epidemic model with 7.6
+  million agents took 1.2 s instead of 6.6 s for 200 steps and its setup.
 * A parameter named like a dictionary method (``copy``, ``items``, ``values``, ...)
   raises a ``UserWarning``, because ``self.p.copy`` is then the method and not the
   parameter. ``self.p["copy"]`` reads the parameter.

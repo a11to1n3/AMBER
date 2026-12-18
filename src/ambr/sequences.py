@@ -176,9 +176,27 @@ def _ensure_columns(df: pl.DataFrame, names: List[str]) -> pl.DataFrame:
     )
 
 
+def _same_buffer(a: pl.Series, b: pl.Series) -> bool:
+    """True when both hold the same memory, so that their values are equal.
+
+    Polars copies a shared buffer before it changes a value in place, so this
+    stays true for as long as both exist. False does not mean that they differ.
+    """
+    if a.len() != b.len() or a.dtype != b.dtype:
+        return False
+    try:
+        first, second = a.to_numpy(allow_copy=False), b.to_numpy(allow_copy=False)
+    except Exception:  # several chunks, nulls, or a type that NumPy cannot view
+        return False
+    return first.ctypes.data == second.ctypes.data
+
+
 def _is_full_population(ids: pl.Series, df: pl.DataFrame) -> bool:
     """True when ``ids`` is exactly the full agent table order (fast path)."""
-    return ids.len() == df.height and ids.equals(df["id"])
+    if ids.len() != df.height:
+        return False
+    table_ids = df["id"]
+    return _same_buffer(ids, table_ids) or ids.equals(table_ids)
 
 
 def _commit_with_columns(
@@ -224,8 +242,13 @@ def _ordinary_targets(model: Model, ids: pl.Series, df: pl.DataFrame):
     elif full:
         # Most populations have increasing integer IDs. Avoid a hash pass for
         # them and check actual values even after a direct frame replacement.
-        values = ids.to_numpy()
-        unique = (values.dtype.kind in "iu" and np.all(values[:-1] < values[1:]))
+        # The ids of the last check are kept, so their buffer is not reused.
+        checked = model.__dict__.get("_increasing_ids")
+        unique = checked is not None and _same_buffer(ids, checked)
+        if not unique:
+            values = ids.to_numpy()
+            unique = bool(values.dtype.kind in "iu" and np.all(values[:-1] < values[1:]))
+            model.__dict__["_increasing_ids"] = ids if unique else None
     else:
         unique = False
     if not unique and ids.n_unique() != ids.len():

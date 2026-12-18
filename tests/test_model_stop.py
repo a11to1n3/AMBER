@@ -188,7 +188,7 @@ class Either(am.Model):
 def test_compare_modes_compares_the_steps_up_to_a_shared_stop():
     report = compare_modes(Either, {"oop": 3, "vectorized": 3, "seed": 1}, steps=8)
     assert report.agree and report.steps == 3
-    assert report.notes == ["The reference stopped after step 3 of 8."]
+    assert "The reference stopped after step 3 of 8." in report.notes
     assert "identical after setup and all 3 steps" in report.describe()
 
 

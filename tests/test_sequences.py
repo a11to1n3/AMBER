@@ -2,9 +2,12 @@
 Tests for ambr.sequences module.
 """
 
+import numpy as np
+import polars as pl
 import pytest
 from unittest.mock import Mock
 import ambr as am
+from ambr import sequences
 from ambr.sequences import AgentList
 
 
@@ -623,3 +626,47 @@ class TestAgentListIntegration:
         # Test access performance
         middle_agent = agent_list[500]
         assert middle_agent.id == 500
+
+
+class TestWholeTableIds:
+    """Whole columns are found by the memory of the ids, not by their values."""
+
+    @staticmethod
+    def _model(n=5):
+        model = am.Model({"seed": 1})
+        model.add_agents(n, x=np.arange(float(n)))
+        return model
+
+    def test_a_shared_buffer_needs_no_comparison(self, monkeypatch):
+        model = self._model()
+        ids = model.agents_df["id"]
+        assert sequences._same_buffer(ids, ids.clone())
+        assert not sequences._same_buffer(ids, pl.Series("id", ids.to_list()))
+        assert not sequences._same_buffer(ids, ids[:4])
+        assert not sequences._same_buffer(ids, ids.cast(pl.Float64))
+        assert not sequences._same_buffer(ids, pl.Series("id", ["a"] * 5))
+        assert not sequences._same_buffer(*[pl.concat([ids[:2], ids[2:]], rechunk=False)] * 2)
+        model.agents.x = 1.0
+        monkeypatch.setattr(pl.Series, "equals", lambda *_: pytest.fail("compared the ids"))
+        model.agents.x = model.agents.array("x") + 1
+        assert model.agents.array("x").tolist() == [2.0] * 5
+
+    def test_ids_changed_in_place_are_checked_again(self):
+        model = self._model()
+        model.agents.x = 1.0
+        kept = model._increasing_ids
+        frame = model.agents_df
+        frame[4, "id"] = 0
+        assert kept.to_list() == [0, 1, 2, 3, 4]
+        with pytest.raises(ValueError, match="unique target IDs"):
+            model.agents.x = 2.0
+
+    def test_a_new_table_is_checked_again(self):
+        model = self._model()
+        model.agents.x = 1.0
+        model.agents_df = pl.DataFrame({"id": [3, 3], "x": [0.0, 0.0]})
+        with pytest.raises(ValueError, match="unique target IDs"):
+            model.agents.x = 2.0
+        model.agents_df = pl.DataFrame({"id": [7, 3], "x": [0.0, 0.0]})
+        model.agents.x = [1.0, 2.0]
+        assert dict(zip(*model.agents_df[["id", "x"]].to_dict(as_series=False).values())) == {7: 1.0, 3: 2.0}

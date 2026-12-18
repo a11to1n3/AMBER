@@ -2614,6 +2614,7 @@ class Model(BaseModel):
         "_id_pos_cache",
         "_id_version",
         "_ids_arange_cache",
+        "_increasing_ids",
         "_keyed_seed",
         "_last_progress_time",
         "_listed_agents",
