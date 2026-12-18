@@ -25,6 +25,10 @@ NOTEBOOKS = (
     EXAMPLES / "gpu_quickstart.ipynb",
     EXAMPLES / "wealth_tails.ipynb",
     EXAMPLES / "epidemic_size.ipynb",
+    EXAMPLES / "measles_schools.ipynb",
+    EXAMPLES / "lynx_cycles.ipynb",
+    EXAMPLES / "market_moods.ipynb",
+    EXAMPLES / "long_ties.ipynb",
 )
 # tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
 # smaller than the 10,000,000 agents it times.

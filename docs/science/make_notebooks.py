@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Write the notebooks of the case studies from their scripts.
 
-examples/wealth_tails.ipynb and examples/epidemic_size.ipynb copy the
-model code of examples/wealth_tails.py and examples/epidemic_size.py;
-tests/test_case_studies.py checks that the copies match. After changing a
+The notebooks copy the model code of the scripts of the same name in
+``examples``; tests/test_case_studies.py checks that the copies match. After changing a
 script, run::
 
     python docs/science/make_notebooks.py
@@ -30,8 +29,9 @@ def source_of(path, *names):
     for node in tree.body:
         name = getattr(node, "name", None)
         if name is None and isinstance(node, ast.Assign):
-            name = getattr(node.targets[0], "id", None) or (
-                getattr(node.targets[0], "elts", None) and "S, I, R")
+            # A line such as ``S, I, R = 0, 1, 2`` has the name "S, I, R".
+            target = node.targets[0]
+            name = ", ".join(part.id for part in getattr(target, "elts", [target]))
         if name in names:
             out.append("\n".join(lines[node.lineno - 1:node.end_lineno]))
     assert len(out) == len(names), (names, len(out))
@@ -359,5 +359,576 @@ if am.GPU_AVAILABLE:
     print(final_sizes(big.gpu().run(), 1)[0] / 10_000_000)
 else:
     print("No GPU here: run `python examples/epidemic_size.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Lynx cycles -------------------------------------------------------------------
+
+lynx = EXAMPLES / "lynx_cycles.py"
+write("lynx_cycles.ipynb", [
+    md(f"""
+# Can chance alone drive the lynx cycle?
+
+[Open in Colab]({COLAB.format("lynx_cycles.ipynb")}) ·
+[Case study page]({DOCS.format("lynx_cycles")})
+
+The number of lynx trapped in the Mackenzie River district of Canada rose and
+fell about every ten years from 1821 to 1934. The simplest equations for a
+predator, a prey and limited room settle down instead. McKane and Newman
+(2005) showed that the same rules, played out by individuals, keep cycling by
+chance.
+
+This notebook simulates their model in AMBER, checks the size of the cycles
+against theory, and then compares **how large the cycles are, and how long they
+keep their rhythm**, with the lynx. It runs in a few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import math
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+from ambr.gpu import to_host
+"""),
+    md("""
+## The lynx
+
+One number per year, as in the data set `lynx` of R (Elton and Nicholson 1942).
+"""),
+    code(source_of(lynx, "LYNX")),
+    code("""
+plt.figure(figsize=(9, 3))
+plt.semilogy(np.arange(1821, 1935), LYNX, "o-", ms=3)
+plt.xlabel("year"); plt.ylabel("lynx trapped"); plt.show()
+"""),
+    md("""
+## The model
+
+A patch has $n$ places, each empty or taken by one prey or one predator. In
+every step the places meet in random pairs. A prey next to an empty place may
+fill it with offspring, and a predator may eat the prey it meets and put its
+own offspring in its place. Then predators die at random. Every place is one
+agent, and one model holds many separate patches.
+"""),
+    code(source_of(lynx, "EMPTY, PREY, PREDATOR", "RATES", "PredatorPrey", "series")),
+    md("""
+## The equations settle, a patch does not
+
+`average_step` is one step of the model in a patch without end, where chance
+averages out.
+"""),
+    code(source_of(lynx, "average_step", "balance")),
+    code("""
+n, steps = 3_200, 3_000
+model = PredatorPrey({"n": n, "patches": 20, "steps": steps, "predators": 0.2, "prey": 0.2,
+                      "seed": 1, "show_progress": False})
+model.run()
+share = series(model)[0] / n
+
+shares, line = np.array([0.2, 0.2]), [0.2]
+for _ in range(steps):
+    shares = average_step(shares)
+    line.append(shares[0])
+
+time = np.arange(0, steps + 1, 10) / 10
+plt.figure(figsize=(9, 3))
+plt.plot(time, share[:, 0], label="one patch")
+plt.plot(time, share.mean(axis=1), lw=3, alpha=0.6, label="mean of 20 patches")
+plt.plot(time, line[::10], "k--", lw=1, label="averaged equations")
+plt.xlabel("time"); plt.ylabel("share of predators"); plt.legend(); plt.show()
+"""),
+    md("""
+## How large are the cycles?
+
+Every step pushes a patch a little away from the balance, and the balance pulls
+it back in a spiral. `spread` adds up these pushes for large patches: the
+standard deviation of the number of predators falls like $1/\\sqrt{n}$.
+"""),
+    code(source_of(lynx, "slope", "step_noise", "spread")),
+    code("""
+for n in (400, 800, 3_200):
+    model = PredatorPrey({"n": n, "patches": 60_000 // n, "steps": 4_000, "seed": 2,
+                          "show_progress": False})
+    model.run()
+    predators, prey = series(model)[:, 100:]
+    alive = np.minimum(predators, prey).min(axis=0) > 0
+    kept = predators[:, alive]
+    theory = math.sqrt(spread()[0, 0] / n) / balance()[0]
+    print(f"{n:>5,} places: standard deviation / mean {kept.std() / kept.mean():.3f} "
+          f"(theory {theory:.3f}), {np.sum(~alive)} of {alive.size} patches lost a species")
+"""),
+    md("""
+## The test on the lynx
+
+One cycle of the lynx took 9.6 years on average. One cycle of the equations takes
+21.2 units of time, so a simulated "year" is 2.2 units, or 22 steps, and each
+simulated record is cut to 114 years.
+
+A cycle driven by chance slowly forgets when its peaks are due. To see how fast,
+`rhythm` compares each record with itself one to five cycles later.
+"""),
+    code(source_of(lynx, "PERIOD", "autocorrelation", "rhythm")),
+    code("""
+model = PredatorPrey({"n": 1_600, "patches": 100, "every": 22, "steps": 22 * 164, "seed": 3,
+                      "show_progress": False})
+model.run()
+records = series(model)[0, -114:]
+real = LYNX[:, None]
+
+print(f"standard deviation of log10: lynx {np.log10(LYNX).std():.3f}, "
+      f"model {np.median(np.log10(records).std(axis=0)):.3f}")
+print("correlation after 1 to 5 cycles")
+print("  lynx         ", rhythm(real)[:, 0].round(2))
+print("  model, median", np.median(rhythm(records), axis=1).round(2))
+print("  records below the lynx", (rhythm(records) < rhythm(real)).mean(axis=1).round(2))
+
+fig, (left, right) = plt.subplots(1, 2, figsize=(10, 3.5))
+years = np.arange(1821, 1935)
+left.plot(years, np.log10(LYNX) - np.log10(LYNX).mean(), "k", label="lynx")
+left.plot(years, np.log10(records[:, 0]) - np.log10(records[:, 0]).mean(), label="model")
+left.set_xlabel("year"); left.set_ylabel("log10, from its mean"); left.legend()
+low, middle, high = np.quantile(autocorrelation(records), [0.05, 0.5, 0.95], axis=1)
+right.fill_between(np.arange(58), low, high, alpha=0.3, label="middle 90% of the records")
+right.plot(middle, label="median"); right.plot(autocorrelation(real), "k", label="lynx")
+right.set_xlabel("years between"); right.set_ylabel("correlation with itself")
+right.legend(); plt.show()
+"""),
+    md("""
+The swings of the lynx are many times larger than the simulated ones, and their
+rhythm lasts longer. Chance explains in this model why a cycle goes on, not why
+the lynx catch varied 179-fold.
+
+Would other rates do better? The theory answers without a simulation. In 1904
+alone, 6,991 lynx were trapped, so take patches with that many predators and
+try random rates of birth, death and hunting:
+"""),
+    code(source_of(lynx, "other_rates")),
+    code("""
+regularity, share, swing = other_rates(5_000)
+sizes = swing / np.sqrt(LYNX.max() / share) / math.log(10)
+print(f"{sizes.size:,} sets of rates with a cycle: standard deviation of log10 at most "
+      f"{sizes.max():.3f}, lynx {np.log10(LYNX).std():.3f}")
+"""),
+    md("""
+The case study page adds the rhythm of the cycles against theory and patches of up
+to 100,000 places. With an NVIDIA GPU and CuPy, the same class runs on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = PredatorPrey({"n": 100_000, "patches": 16, "steps": 2_000, "seed": 4,
+                        "show_progress": False})
+    big.gpu().run()
+    kept = series(big)[0, 100:]
+    print(kept.std() / kept.mean(), "theory", math.sqrt(spread()[0, 0] / 100_000) / balance()[0])
+else:
+    print("No GPU here: run `python examples/lynx_cycles.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Market moods ------------------------------------------------------------------
+
+market = EXAMPLES / "market_moods.py"
+write("market_moods.ipynb", [
+    md(f"""
+# Why do wild days on the stock market come in clusters?
+
+[Open in Colab]({COLAB.format("market_moods.ipynb")}) ·
+[Case study page]({DOCS.format("market_moods")})
+
+Large daily gains and losses are far more common than a bell curve allows, and
+a wild day is followed by more wild days for months. One explanation needs no
+news at all: traders copy the mood of other traders, so nervous and calm times
+arise by themselves (Kirman 1993; Alfarano, Lux and Wagner 2005).
+
+This notebook simulates such a market in AMBER with four numbers fitted to 100
+years of daily returns. It then asks **whether the wild days cluster as in the
+real market, and whether copying still matters in a market of many traders**. It
+runs in a few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import io
+import math
+import urllib.request
+import zipfile
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+from ambr.gpu import to_host
+"""),
+    md("""
+## The real market
+
+Daily returns of the U.S. stock market above the interest rate since July 1926,
+from the data library of Kenneth R. French.
+"""),
+    code(source_of(market, "DATA_URL", "load_returns", "autocorrelation")),
+    code("""
+try:
+    date, returns = load_returns()
+    returns = returns - returns.mean()
+    print(f"{returns.size:,} days from {date[0]} to {date[-1]}")
+except (OSError, zipfile.BadZipFile) as error:
+    returns = None
+    print("The data library did not answer:", error)
+
+if returns is not None:
+    size = np.abs(returns) / returns.std()
+    for k in (3, 5):
+        print(f"days beyond {k} standard deviations: {(size > k).mean():.3%} "
+              f"(bell curve {math.erfc(k / math.sqrt(2)):.5%})")
+    print("correlation of the sizes of two moves 1, 20 and 100 days apart:",
+          autocorrelation(size, (1, 20, 100)).round(2))
+    plt.figure(figsize=(9, 3))
+    plt.plot(date // 10_000 + (date // 100 % 100 - 1) / 12, 100 * returns, lw=0.3)
+    plt.xlabel("year"); plt.ylabel("daily return (%)"); plt.show()
+"""),
+    md("""
+## The model
+
+Each trader is calm or nervous. In every round a trader may take over the mood
+of another trader met at random, and once in a while changes mood without being
+asked. Calm traders keep the price in place and nervous ones push it around, so
+the spread of a day's return is in proportion to the number of nervous traders
+per calm trader.
+"""),
+    code(source_of(market, "CALM, NERVOUS", "TO_NERVOUS, TO_CALM, SPREAD, MEMORY", "Market",
+                   "rules")),
+    md("""
+Four numbers are fitted: the pull to each mood, the spread of the returns, and how
+many days the market remembers its mood. `rules` turns all but the spread into
+chances per round. The case study page explains the fit. Here are 100 years of one
+market of 1,000 traders:
+"""),
+    code("""
+days = 25_000
+model = Market({"markets": 4, "steps": days, "seed": 1, "show_progress": False, **rules(1_000)})
+model.run()
+simulated, nervous = np.stack(model.returns), np.stack(model.shares)
+
+fig, (top, bottom) = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
+years = np.arange(days) / 252
+top.plot(years, 100 * simulated[:, 0], lw=0.3); top.set_ylabel("daily return (%)")
+bottom.plot(years, nervous[:, 0], lw=0.6); bottom.set_ylabel("share of nervous traders")
+bottom.set_xlabel("year of the simulation"); plt.show()
+"""),
+    md("""
+No news reaches this market, and still it has calm years and wild months. Compare
+it with the real one: how often large moves happen, on the left, and how long they
+stay together, on the right. The left side was fitted, so it has to agree. The right
+side is the test: the model keeps wild days together too tightly for months, and
+forgets them sooner than the real record in the end.
+"""),
+    code("""
+def curve(values, at):
+    size = np.sort(np.abs(values) / values.std())
+    return 1 - np.searchsorted(size, at) / size.size
+
+
+at = np.geomspace(0.3, 20, 40)
+lags = np.unique(np.geomspace(1, 400, 30).astype(int))
+fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4))
+left.loglog(at, curve(simulated.ravel(), at), label="model")
+left.loglog(at, [math.erfc(x / math.sqrt(2)) for x in at], "--", label="bell curve")
+for k, column in enumerate(simulated.T):
+    right.semilogx(lags, autocorrelation(np.abs(column), lags), "C0", lw=0.8,
+                   label="four simulated markets" if k == 0 else None)
+if returns is not None:
+    left.loglog(at, curve(returns, at), "k.", label="U.S. market")
+    right.semilogx(lags, autocorrelation(np.abs(returns), lags), "k.", label="U.S. market")
+left.set_ylim(1e-5, 1.5)
+left.set_xlabel("size of the move (standard deviations)"); left.set_ylabel("share of days with more")
+right.set_xlabel("days between two moves"); right.set_ylabel("correlation of their sizes")
+left.legend(); right.legend(); plt.show()
+"""),
+    md("""
+## Does copying matter in a large market?
+
+Now let each trader copy as many others a day as above, and make the market
+larger. The chance that two given traders meet falls, and with it the swings of
+the mood: the standard deviation of the nervous share shrinks toward zero, and
+the returns turn into a bell curve. The last row is a single market over 2,000 days,
+so its numbers vary from seed to seed.
+"""),
+    code(source_of(market, "beta_sd")),
+    code("""
+for traders in (1_000, 10_000, 100_000):
+    params = {**rules(1_000), "traders": traders}
+    model = Market({"markets": 1_000_000 // traders // 10, "steps": 3_000, "seed": 2,
+                    "show_progress": False, **params})
+    model.run()
+    returns_, shares = np.stack(model.returns)[1_000:], np.stack(model.shares)[1_000:]
+    pull = traders / 1_000
+    print(f"{traders:>7,} traders: nervous share varies by {shares.std():.3f} "
+          f"(theory {beta_sd(TO_NERVOUS * pull, TO_CALM * pull):.3f}), "
+          f"days beyond 4 standard deviations "
+          f"{(np.abs(returns_) > 4 * returns_.std()).mean():.3%}")
+"""),
+    md("""
+The mood keeps its swings and its pace only if traders in a larger market copy more
+others, in proportion to its size. So this model fits the real market only if millions of
+traders move like about a thousand who copy each other, for example because they
+follow a small group of opinion leaders (Alfarano and Milaković 2009).
+
+The case study page runs 400 markets as long as the real record, and markets of
+up to 1,000,000 traders. With an NVIDIA GPU and CuPy, the same class runs on the
+GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = Market({"markets": 400, "steps": 3_000, "seed": 3, "show_progress": False,
+                  **rules(1_000)})
+    big.gpu().run()
+    shares = to_host(big.xp.stack(big.shares))[1_000:]  # after a warm-up
+    print(shares.std(), "theory", beta_sd(TO_NERVOUS, TO_CALM))
+else:
+    print("No GPU here: run `python examples/market_moods.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Measles -----------------------------------------------------------------------
+
+measles = EXAMPLES / "measles_schools.py"
+write("measles_schools.ipynb", [
+    md(f"""
+# Where would measles spread?
+
+[Open in Colab]({COLAB.format("measles_schools.ipynb")}) ·
+[Case study page]({DOCS.format("measles_schools")})
+
+In the school year 2016-17, 3.1% of the pupils in the school records of Washington
+State had an exemption from the measles vaccine. Spread evenly, they are few enough
+for outbreaks to stay small if one case infects 15 others in a population without
+immunity. But they were not spread evenly. This notebook puts the pupils of a county
+into one AMBER agent table, school by school, and asks **what one case of measles
+starts there**. Without a GPU it needs several minutes.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import polars as pl
+
+import ambr as am
+"""),
+    md("""
+## The schools
+
+One row per school (Washington State Department of Health): pupils, pupils with an
+exemption from the measles vaccine, and pupils with neither a complete record of
+vaccinations nor an exemption. The records do not say which vaccine the last group
+lacks, and this notebook counts them as vaccinated against measles.
+"""),
+    code(source_of(measles, "S, I, R, V", "EFFICACY", "susceptible_share", "by_county")),
+    code("""
+DATA = Path("docs/science/data/wa_schools_2016_17.csv")
+DATA_URL = "https://raw.githubusercontent.com/a11to1n3/AMBER/main/" + str(DATA)
+schools = pl.read_csv(DATA if DATA.exists() else DATA_URL).sort("county", maintain_order=True)
+
+counties = by_county(schools).with_columns(exempt_share=pl.col("exempt") / pl.col("pupils"))
+print(counties.sort("pupils", descending=True).head(8))
+print("state:", schools["exempt"].sum() / schools["pupils"].sum())
+"""),
+    md("""
+Estimates of how many others one case of measles infects in a population without
+immunity are often given as 12 to 18; this notebook takes 15. With two doses the vaccine
+is 97% effective.
+One case then infects on average $R = 15 s$ others, where $s$ is the share of
+susceptible pupils.
+"""),
+    code("""
+thurston, clark = (schools.filter(pl.col("county") == name) for name in ("Thurston", "Clark"))
+for name, table in (("state", schools), ("Thurston County", thurston), ("Clark County", clark)):
+    share = susceptible_share(table["pupils"].sum(), table["exempt"].sum())
+    print(f"{name}: {share:.1%} susceptible, R = {15 * share:.2f}")
+
+share = thurston["exempt"] / thurston["pupils"]
+plt.hist(share, bins=30, weights=thurston["pupils"])
+plt.xlabel("share of exempt pupils in the school"); plt.ylabel("pupils of Thurston County")
+plt.show()
+"""),
+    md("""
+## The model
+
+An infected pupil infects others for one generation. Half of the contacts are in
+the own school, and the other half anywhere in the county. With
+`placement="even"` the same susceptible pupils are dealt out at random over the
+schools of the county.
+"""),
+    code(source_of(measles, "MeaslesSchools", "outbreak_sizes")),
+    md("""
+## One case in Thurston County, 200 times
+
+Every copy of the county is separate, so one run gives 200 outbreaks. From the county
+average one case infects slightly less than one other.
+"""),
+    code("""
+def run(table, copies, **params):
+    model = MeaslesSchools({"schools": table, "copies": copies, "steps": 300, "seed": 1,
+                            "show_progress": False, **params})
+    return outbreak_sizes(model.run(), table, copies)[:, 0]
+
+
+def report(name, found):
+    error = found.std() / np.sqrt(found.size)
+    print(f"{name:<8} mean {found.mean():5.0f} cases (standard error {error:.0f}), "
+          f"20 or more in {(found >= 20).mean():.0%}")
+
+
+sizes = {"even": run(thurston, 200, placement="even"), "schools": run(thurston, 200)}
+for name, found in sizes.items():
+    report(name, found)
+
+bins = np.geomspace(1, 2_000, 25)
+plt.hist([sizes["even"], sizes["schools"]], bins, label=["spread evenly", "in their real schools"])
+plt.xscale("log"); plt.yscale("log")
+plt.xlabel("cases"); plt.ylabel("outbreaks"); plt.legend(); plt.show()
+"""),
+    md("""
+Most outbreaks stay small either way. The mean differs because in the real schools
+some become large: the susceptible pupils share schools, so a case meets more of them
+than the county average says.
+
+## The same vaccinations, given in two ways
+
+In Clark County, $R$ is above 1 even from the county average. Vaccinate 500 of its
+4,104 exempt pupils before the case arrives: anywhere, or always in the school with
+the largest share of exempt pupils.
+"""),
+    code(source_of(measles, "vaccinate")),
+    code("""
+report("none", run(clark, 100))
+for how in ("random", "lowest"):
+    report(how, run(vaccinate(clark, 500, how, np.random.default_rng(2)), 100))
+"""),
+    md("""
+With 100 outbreaks these means are rough, as their standard errors show. A measles
+outbreak in Clark County in 2018-19 ended at 71 cases after tests, quarantine and
+vaccinations, and most of its infections happened in households and churches. The model
+has none of these, so it does not estimate how that outbreak could have gone.
+
+The case study page runs all 39 counties, 1,000 outbreaks in each, other values for the
+number and the place of contacts, and compares the model with theory. With an NVIDIA GPU and CuPy, the same class runs on the
+GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    state = MeaslesSchools({"schools": schools, "copies": 10, "steps": 300, "seed": 3,
+                            "show_progress": False})
+    found = outbreak_sizes(state.gpu().run(), schools, 10)
+    print(f"{found.sum(axis=1).mean():,.0f} cases in the state from one case in every county")
+else:
+    print("No GPU here: run `python examples/measles_schools.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Long ties ---------------------------------------------------------------------
+
+ties = EXAMPLES / "long_ties.py"
+write("long_ties.ipynb", [
+    md(f"""
+# Do long-distance ties help a new habit spread?
+
+[Open in Colab]({COLAB.format("long_ties.ipynb")}) ·
+[Case study page]({DOCS.format("long_ties")})
+
+A rumour needs one contact to pass on, and long-distance ties carry it far. A new
+habit often needs encouragement from two people one knows, and then long ties seem
+useless, because two long ties rarely lead to the same person
+(Centola and Macy 2007). Eckles, Mossel, Rahimian and Sen (2024) showed that a
+small chance to adopt after a single contact turns this around.
+
+This notebook simulates both kinds of networks in AMBER and measures **how small
+that chance can be before the long ties lose**. It runs in a few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import math
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+"""),
+    md("""
+## The model
+
+$n$ people stand in a ring, and everyone knows both neighbours. In the *short*
+network everyone also knows the people two steps away. In the *long* network
+these ties go to random people instead. Someone with two adopting contacts
+adopts in the next step, and someone with exactly one adopts with probability
+$q$ in every step.
+"""),
+    code(source_of(ties, "NoisyContagion", "adoption_times", "short_time")),
+    md("""
+## One habit, three towns
+
+With short ties the habit moves around the ring at a steady pace. With long ties
+it starts slowly and then grows everywhere at once.
+"""),
+    code("""
+def run(steps, **params):
+    model = NoisyContagion({"steps": steps, "seed": 1, "show_progress": False, **params})
+    return adoption_times(model.run(), params["n"])
+
+
+n = 5_000
+share = np.arange(1, n + 1) / n
+plt.plot(run(n, n=n, network="short", q=0.02)[0], share, "k", label="short ties")
+for q in (0.02, 0.002):
+    plt.plot(run(int(60 / q), n=n, network="long", q=q)[0], share, label=f"long ties, q = {q}")
+plt.xlabel("steps"); plt.ylabel("share who adopted"); plt.legend(); plt.show()
+"""),
+    md("""
+## Where the long ties start to lose
+
+Measure the time until everyone has adopted for several $q$ and compare it with
+the short network, where the time is $(n - 2) / (2 (1 + q))$ steps.
+"""),
+    code("""
+for n in (300, 1_000, 3_000):
+    guess = math.log(n) / n
+    ratios = []
+    for factor in (0.5, 1.0, 2.0):
+        q = factor * guess
+        times = run(int(4 * (math.log(n) + 5) / q), n=n, towns=20, network="long", q=q)
+        ratios.append(times[:, -1].mean() / short_time(n, q))
+    print(f"n = {n:>5,}: time over long ties / time over short ties at q = 0.5, 1 and 2 "
+          f"x log(n)/n:", np.round(ratios, 2))
+"""),
+    md("""
+The two networks are about equally fast at $q = \\log(n) / n$. In a town of 3,000
+people a single contact has to persuade in only about 3 of 1,000 steps for the
+long ties to win, and the larger the town, the smaller the chance that is needed.
+
+The case study page derives this law, runs towns of up to 10,000,000 people, and
+treats a stricter version in which a single long tie never persuades. With an
+NVIDIA GPU and CuPy, the same class runs on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = NoisyContagion({"n": 1_000_000, "network": "long", "q": 0.02, "steps": 3_000,
+                          "seed": 2, "show_progress": False})
+    print(adoption_times(big.gpu().run(), 1_000_000)[0, -1], "steps for 1,000,000 people")
+else:
+    print("No GPU here: run `python examples/long_ties.py --gpu` on a machine with one.")
 """),
 ])
