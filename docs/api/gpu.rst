@@ -62,6 +62,11 @@ are given).
 
 For many short replicate runs (calibration), see :doc:`gpu_ensemble`.
 
+In a GPU run ``self.rng`` draws on the device. It has the methods of CuPy's
+``Generator`` plus ``choice`` (without weights) and ``permutation``. NumPy's
+``shuffle`` is missing; write ``x = self.rng.permutation(x)`` instead. The
+draws differ from those of a CPU run with the same seed.
+
 With CuPy 14.0 or older, ``scatter_add`` and ``scatter_max`` on an Int64
 column raise ``TypeError`` in a GPU run: these versions cannot reduce into
 signed 64-bit integers at given positions. On a Float64 column both work, and
