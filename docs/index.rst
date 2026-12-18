@@ -110,8 +110,10 @@ Everyone starts equal and every recipient is picked at random, yet inequality
 grows. :doc:`quickstart` explains this model and makes it run faster.
 
 You can `run this example on Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/quickstart.ipynb>`_
-without installing anything. More models are in :doc:`examples/index`, and
-the :doc:`changelog` lists what each release changed.
+without installing anything. More models are in :doc:`examples/index`.
+:doc:`science/index` uses AMBER to answer research questions, such as why
+wealth distributions grow fat tails and how big an epidemic gets. The
+:doc:`changelog` lists what each release changed.
 
 Table of Contents
 -----------------
@@ -137,6 +139,12 @@ Table of Contents
    release_gates
    benchmarks
    examples/index
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Case studies
+
+   science/index
 
 .. toctree::
    :maxdepth: 2

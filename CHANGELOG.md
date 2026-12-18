@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Two case studies use AMBER to answer research questions
+  (`docs/science/`). "Why do wealth distributions grow fat tails?"
+  (`examples/wealth_tails.py`, `examples/wealth_tails.ipynb`) checks a kinetic
+  exchange model against the exponential, gamma and Pareto laws and shows
+  that, with saving rates that differ between agents, the share of the
+  richest 1% keeps rising for many times as many rounds as there are agents,
+  and that the level at which an economy settles grows with its number of
+  agents. "How big does an epidemic get?" (`examples/epidemic_size.py`,
+  `examples/epidemic_size.ipynb`) simulates up to 100,000 towns in one model
+  to check the final-size theory of stochastic epidemics, and measures how
+  variation in activity lowers the final size and the herd immunity
+  threshold. The figures are drawn from records of runs on an RTX 3090
+  (`docs/science/data/`) by `docs/science/make_figures.py`;
+  `tests/test_case_studies.py` ties the pages to the records, and the CI
+  notebook job runs both notebooks.
 - The Mesa-style benchmark (`benchmarks/run_mesa_style.py`) is re-timed on
   AMBER 0.9.2 against Mesa 3.5.4 (Apple M2 Pro, 50 steps). With the
   sequential pass from 0.9.1, the random-partner exchange runs 1.1–1.7 times
