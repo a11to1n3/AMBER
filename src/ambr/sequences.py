@@ -180,7 +180,8 @@ def _same_buffer(a: pl.Series, b: pl.Series) -> bool:
     """True when both hold the same memory, so that their values are equal.
 
     Polars copies a shared buffer before it changes a value in place, so this
-    stays true for as long as both exist. False does not mean that they differ.
+    stays true for as long as both exist, unless code changes a NumPy array
+    from which a Series was made. False does not mean that they differ.
     """
     if a.len() != b.len() or a.dtype != b.dtype:
         return False
@@ -883,7 +884,8 @@ class _BaseView:
         if hasattr(col, "array"):
             return col.array
         model = self.__dict__["model"]
-        if type(self) is AgentList and model.xp is not np:
+        if (type(self) is AgentList and model.xp is not np
+                and _is_full_population(self._ids_series(), model._frame_for_columns())):
             # Boolean columns stay in Polars, as masks, and so do columns that
             # hold nulls or were added during the run. Their array goes to the
             # device like those of the resident columns it is used with.
@@ -901,8 +903,9 @@ class _BaseView:
         On ``model.gpu().run()``, the numeric columns of ``model.agents`` are
         device-resident and returned without a host round-trip. Boolean
         columns, columns with nulls and columns added during the run are
-        copied to the device at each call. Use :meth:`numpy` when you need
-        host ``ndarray`` outputs.
+        copied to the device at each call, so write a changed copy back to
+        the column. The arrays of some of the agents are host arrays. Use
+        :meth:`numpy` when you need host ``ndarray`` outputs.
         """
         arrays = tuple(self._column_array(c) for c in columns)
         return arrays[0] if len(columns) == 1 else arrays

@@ -7,6 +7,8 @@ lacks.
 
 from __future__ import annotations
 
+import datetime as dt
+
 import numpy as np
 import polars as pl
 import pytest
@@ -23,6 +25,16 @@ class OnlyCuPyMethods:
         rng = np.random.default_rng(seed)
         for name in ("random", "integers", "standard_normal", "standard_gamma", "chisquare", "poisson"):
             setattr(self, name, getattr(rng, name))
+        for name in ("standard_gamma", "chisquare", "poisson"):
+            setattr(self, name, self._strict(getattr(rng, name)))
+
+    @staticmethod
+    def _strict(draw):
+        def strict(parameter, size=None):  # CuPy takes no NumPy scalars
+            if type(parameter) not in (int, float) and type(parameter) is not np.ndarray:
+                raise TypeError(f"cupy.ndarray or a scalar is required, not {type(parameter).__name__}")
+            return draw(parameter, size)
+        return strict
 
 
 @pytest.fixture(params=["emulated", pytest.param("cuda", marks=needs_gpu)])
@@ -257,8 +269,16 @@ def test_permuted_shuffles_each_row_on_its_own(device_rng):
     assert to_host(out).tolist() == shuffled.tolist()
 
 
+@pytest.mark.parametrize("number", [np.float64, np.float32, np.int64])
+def test_the_parameters_may_be_numpy_scalars(device_rng, number):
+    for name, *parameters in (("standard_t", 5), ("negative_binomial", 2, 1), ("normal", 1, 2), ("weibull", 3),
+                              ("triangular", 0, 1, 2)):
+        mine = getattr(device_rng(5), name)(*map(number, parameters), size=4)
+        assert to_host(mine).tolist() == to_host(getattr(device_rng(5), name)(*parameters, size=4)).tolist()
+
+
 def test_a_missing_draw_names_the_way_around(device_rng):
-    with pytest.raises(AttributeError, match=r"no 'zipf' in a GPU run.*default_rng\(seed\)\.zipf"):
+    with pytest.raises(AttributeError, match=r"no 'zipf' in a GPU run.*self\.host_rng\.zipf"):
         device_rng(20).zipf(2.0, size=3)
     assert not hasattr(device_rng(20), "zipf") and not hasattr(device_rng(20), "no_such_draw")
 
@@ -292,3 +312,20 @@ def test_a_gpu_run_uses_the_draws_and_boolean_arrays():
     assert np.allclose(agents["paid"], agents["tax"] + agents["income"])
     again = Incomes({"steps": 5, "seed": 1, "show_progress": False}).gpu().run().agents
     assert again.equals(agents)
+
+
+@needs_gpu
+def test_only_the_arrays_of_all_agents_move_to_the_device():
+    class Herd(am.Model):
+        def setup(self):
+            self.add_agents(4, energy=1.0)
+            self.some = am.AgentList(self, 2, am.Agent)
+
+        def step_vectorized(self):
+            self.agents.tax = np.arange(len(self.agents)) * 1.0
+            assert not isinstance(self.agents.array("tax"), np.ndarray)
+            assert isinstance(self.some.array("tax"), np.ndarray)
+            self.agents.waited = pl.Series([dt.timedelta(days=1)] * len(self.agents))
+            assert self.agents.array("waited").dtype.kind == "m"
+
+    Herd({"steps": 1, "seed": 1, "show_progress": False}).gpu().run()

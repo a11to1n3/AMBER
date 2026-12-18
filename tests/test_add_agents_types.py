@@ -213,3 +213,13 @@ def test_changing_an_array_afterwards_leaves_the_agents_unchanged(values):
     m.add_agents(3, x=array)
     array[:] = 0
     assert m.agents_df["x"].to_list() == values
+
+
+@pytest.mark.parametrize("agent_class", [None, am.Agent])
+def test_a_negative_number_of_agents_adds_none(agent_class):
+    model = am.Model({"seed": 1, "show_progress": False})
+    model.add_agents(3, x=1.0)
+    options = {} if agent_class is None else {"agent_class": agent_class}
+    assert len(model.add_agents(3 - 5, x=2.0, **options)) == 0
+    assert model.agents_df["x"].to_list() == [1.0] * 3
+    assert len(model.add_agents(1, x=3.0)) == 1 and model.agents_df["id"].to_list() == [0, 1, 2, 3]

@@ -174,7 +174,8 @@ def _numeric_host_array(series: pl.Series, *, allow_boolean: bool = False) -> np
             return arr.astype(np.bool_, copy=False)
     except Exception:
         return None
-    if not np.issubdtype(arr.dtype, np.number):
+    # NumPy counts a duration (kind "m") as a number, but CuPy has no such type.
+    if arr.dtype.kind == "m" or not np.issubdtype(arr.dtype, np.number):
         return None
     return arr
 

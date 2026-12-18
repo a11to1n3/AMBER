@@ -1,3 +1,4 @@
+import operator
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union, TYPE_CHECKING, Type
 import warnings
 import polars as pl
@@ -493,8 +494,9 @@ class Population:
         """Append ``count`` new rows, with ids from ``start_id`` or the next free id on.
 
         ``attributes`` holds the columns by name in a dict, so that one can be
-        named ``count`` or ``step``.
+        named ``count`` or ``step``. A negative ``count`` adds no agents.
         """
+        count = max(operator.index(count), 0)
         self._store_waiting()
         held = self._held_writes
         if held is not None and not held.columns.isdisjoint(attributes):

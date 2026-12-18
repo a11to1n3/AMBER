@@ -222,3 +222,9 @@ def test_a_parameter_named_like_a_dictionary_method_warns(name):
     with pytest.warns(UserWarning, match=rf"self\.p\[{name!r}\]"):
         model = am.Model({name: 0.5, "seed": 1})
     assert model.p[name] == 0.5
+
+    class Declared(am.Model):
+        params = {name: (float, 0.5)}
+
+    with pytest.warns(UserWarning, match=rf"self\.p\[{name!r}\]"):
+        assert Declared({"seed": 1}).p[name] == 0.5

@@ -113,7 +113,9 @@ def _check_parameters(message, test, *values):
 
 def _draw_parameters(size, *values):
     """Return the shape of a draw, as NumPy has it, and its device parameters."""
-    values = [v if _np.isscalar(v) else _cp.asarray(v) for v in values]
+    # CuPy's generator takes Python numbers and device arrays, no NumPy scalars.
+    values = [v.item() if isinstance(v, _np.generic) else v if _np.isscalar(v) else _cp.asarray(v)
+              for v in values]
     shapes = [_np.shape(v) for v in values]
     if size is None:
         shape = _np.broadcast_shapes(*shapes) or None  # None draws one value
@@ -345,8 +347,9 @@ class DeviceRNG:
             return getattr(rng, name)
         raise AttributeError(
             f"self.rng has no {name!r} in a GPU run. Draw these values in setup(), which runs "
-            f"on the CPU, or call numpy.random.default_rng(seed).{name}(...) and move them with "
-            "self.xp.asarray(...)."
+            "on the CPU, or create a NumPy generator there with "
+            "self.host_rng = numpy.random.default_rng(self.rng.integers(2**32)), call "
+            f"self.host_rng.{name}(...) in step() and move the values with self.xp.asarray(...)."
         )
 
     @staticmethod
