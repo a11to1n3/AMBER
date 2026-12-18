@@ -58,7 +58,7 @@ class NoisyContagion(am.Model):
 
     def setup(self):
         n, towns = self.p.n, self.p.towns
-        rng = np.random.default_rng(self.p.seed)  # on the host, also in a GPU run
+        rng = self.rng  # in setup a NumPy generator, also in a GPU run
         person, shift = np.arange(n), np.arange(towns)[:, None] * n
         # The ends of all ties along the ring, and of the other ties.
         ring = [(end + shift).ravel() for end in (person, (person + 1) % n)]

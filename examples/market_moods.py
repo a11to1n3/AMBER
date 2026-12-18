@@ -80,7 +80,7 @@ class Market(am.Model):
 
     def setup(self):
         n, markets = self.p.traders, self.p.markets
-        rng = np.random.default_rng(self.p.seed)  # on the host, also in a GPU run
+        rng = self.rng  # in setup a NumPy generator, also in a GPU run
         share = self.p.to_nervous / (self.p.to_nervous + self.p.to_calm)
         self.add_agents(n * markets, mood=(rng.random(n * markets) < share).astype(np.int8))
         self.shares, self.returns = [], []

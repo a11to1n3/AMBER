@@ -81,7 +81,7 @@ class MeaslesSchools(am.Model):
 
     def setup(self):
         schools, copies = self.p.schools, self.p.copies
-        rng = np.random.default_rng(self.p.seed)  # on the host, also in a GPU run
+        rng = self.rng  # in setup a NumPy generator, also in a GPU run
         pupils = np.tile(schools["pupils"].to_numpy(), copies)
         exempt = np.tile(schools["exempt"].to_numpy(), copies)
         county = schools["county"].rle_id().to_numpy().astype(np.int64)
