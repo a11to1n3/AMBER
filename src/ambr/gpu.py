@@ -80,31 +80,67 @@ def synchronize() -> None:
         _cp.cuda.Stream.null.synchronize()
 
 
+def _choice_pool(xp, a):
+    """Return ``(pool, n)``: the array to choose from and its number of items.
+
+    As in NumPy, an integer stands for ``range(a)``. Its pool is ``None``,
+    because the drawn positions are the result.
+    """
+    if isinstance(a, (int, _np.integer)):
+        pool, n = None, int(a)
+    else:
+        pool = xp.asarray(a)
+        if pool.ndim:
+            n = len(pool)
+        elif pool.dtype.kind in "iu":
+            pool, n = None, int(pool)
+        else:
+            raise ValueError("choice requires an array or an integer")
+    if n <= 0:
+        raise ValueError("choice requires a non-empty array or a positive integer")
+    return pool, n
+
+
 class DeviceRNG:
-    """CuPy RNG with NumPy-compatible :meth:`choice` for model ``step()`` code."""
+    """CuPy RNG with NumPy-style ``choice`` and ``permutation`` for model code.
+
+    CuPy's ``Generator`` has neither method, so both are built from its
+    uniform and integer draws. Their values differ from NumPy's for the same
+    seed, as all draws of this generator do.
+    """
 
     def __init__(self, rng):
         self._rng = rng
 
     def choice(self, a, size=None, replace=True, p=None):
-        xp = _cp
-        pool = xp.asarray(a)
-        n = int(pool.size)
-        if n == 0:
-            raise ValueError("choice requires a non-empty array")
+        """Sample from ``a``, or from ``range(a)`` when ``a`` is an integer.
+
+        Sampling without replacement shuffles the positions of the whole pool.
+        """
+        pool, n = _choice_pool(_cp, a)
         if p is not None:
             raise NotImplementedError("weighted choice is not supported on GPU yet")
         if size is None:
             idx = self._rng.integers(0, n)
-            return pool[idx]
+            return idx if pool is None else pool[idx]
         size = int(size)
         if not replace and size > n:
             raise ValueError(f"cannot sample {size} unique items from {n}")
         if not replace:
-            idx = self._rng.permutation(n)[:size]
+            idx = self.permutation(n)[:size]
         else:
             idx = self._rng.integers(0, n, size=size)
-        return pool[idx]
+        return idx if pool is None else pool[idx]
+
+    def permutation(self, x):
+        """Return a shuffled copy of ``x`` along its first axis.
+
+        An integer stands for ``range(x)``.
+        """
+        if isinstance(x, (int, _np.integer)):
+            return _cp.argsort(self._rng.random(int(x)))
+        x = _cp.asarray(x)
+        return x[_cp.argsort(self._rng.random(len(x)))]
 
     def __getattr__(self, name):
         return getattr(self._rng, name)
@@ -479,24 +515,24 @@ class KeyedDeviceRNG(DeviceRNG):
     def choice(self, a, size=None, replace=True, p=None):
         """Sample from ``a`` using one key per draw or candidate.
 
-        Sampling without replacement ranks the entire pool, so it needs one
-        key per candidate when agent keys are bound.
+        An integer ``a`` stands for ``range(a)``. Sampling without replacement
+        ranks the entire pool, so it needs one key per candidate when agent
+        keys are bound.
         """
         if p is not None:
             raise NotImplementedError("weighted choice is not supported for keyed draws")
-        pool = self._xp.asarray(a)
-        n = int(pool.size)
-        if n == 0:
-            raise ValueError("choice requires a non-empty array")
+        pool, n = _choice_pool(self._xp, a)
         if size is None:
-            return pool[self.integers(0, n)]
+            idx = self.integers(0, n)
+            return idx if pool is None else pool[idx]
         size = int(size)
         if not replace:
             if size > n:
                 raise ValueError(f"cannot sample {size} unique items from {n}")
-            order = self._xp.argsort(self.random(n), kind="stable")
-            return pool[order[:size]]
-        return pool[self.integers(0, n, size=size)]
+            idx = self._xp.argsort(self.random(n), kind="stable")[:size]
+        else:
+            idx = self.integers(0, n, size=size)
+        return idx if pool is None else pool[idx]
 
     def permutation(self, x):
         """Permutation keyed by position under :data:`EVT_PRIORITY`."""

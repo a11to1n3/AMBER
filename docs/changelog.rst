@@ -36,6 +36,13 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   takes ``--data`` to replot the earlier 0.5.2 record.
 * Package metadata (``pyproject.toml``, ``ambr.__email__``) and
   ``CITATION.cff`` give the author's address at Universität Osnabrück.
+* In a GPU run, ``self.rng.choice(..., replace=False)`` and
+  ``self.rng.permutation(...)`` work. Both raised ``AttributeError``, because
+  CuPy's generator has no ``permutation``. ``self.rng.choice(n, size=k)`` with
+  an integer ``n`` now draws from ``range(n)``, as NumPy does, instead of
+  raising ``IndexError``, and a matrix is sampled by rows. The keyed generator
+  (:func:`~ambr.gpu.make_keyed_device_rng`) gets the same two ``choice``
+  fixes. Draws from a one-dimensional array with replacement do not change.
 
 [0.9.2] - 2026-12-13
 --------------------
