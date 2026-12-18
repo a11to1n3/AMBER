@@ -325,6 +325,30 @@ happens when a parameter is changed.
    virus_on_network
    spatial_seir
 
+Case studies
+------------
+
+Each case study uses AMBER to answer a research question and checks the
+answer against theory; :doc:`../science/index` lists them.
+
+**Why do wealth distributions grow fat tails?**
+   Agents trade in pairs and keep a fraction of their wealth; once saving
+   rates differ, the richest 1% keep gaining. See
+   :doc:`../science/wealth_tails`.
+
+   - Script: `examples/wealth_tails.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wealth_tails.py>`_
+   - Notebook: `examples/wealth_tails.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb>`__)
+
+**How big does an epidemic get?**
+   Up to 100,000 towns in one model, each with one case on arrival; variation
+   in activity lowers the final size and the herd immunity threshold. See
+   :doc:`../science/epidemic_size`.
+
+   - Script: `examples/epidemic_size.py <https://github.com/a11to1n3/AMBER/blob/main/examples/epidemic_size.py>`_
+   - Notebook: `examples/epidemic_size.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb>`__)
+
 Large-scale & Colab notebooks
 -----------------------------
 

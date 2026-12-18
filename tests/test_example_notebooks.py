@@ -23,6 +23,8 @@ NOTEBOOKS = (
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
     EXAMPLES / "gpu_quickstart.ipynb",
+    EXAMPLES / "wealth_tails.ipynb",
+    EXAMPLES / "epidemic_size.ipynb",
 )
 # tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
 # smaller than the 10,000,000 agents it times.

@@ -13,6 +13,7 @@ NVIDIA GPU.**
 [Documentation](https://ambr.readthedocs.io/) ·
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
 [Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
+[Case studies](https://ambr.readthedocs.io/en/latest/science/index.html) ·
 [Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html) ·
 [Mesa adapter](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
 [Coming from AgentPy](https://ambr.readthedocs.io/en/latest/from_agentpy.html) ·
@@ -100,6 +101,8 @@ More interactive notebooks:
 
 - Mesa 3 adapter & migration: [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
 - [Spatial SEIR showcase](https://ambr.readthedocs.io/en/latest/examples/spatial_seir.html) (100k agents & sweep): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb)
+- Case study, [why do wealth distributions grow fat tails?](https://ambr.readthedocs.io/en/latest/science/wealth_tails.html): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb)
+- Case study, [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb)
 
 ```python
 import ambr as am
