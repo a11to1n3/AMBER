@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- A model can end its run early. `self.stop()`, called in `setup()`, `step()`,
+  `update()` or an agent method, lets the current step finish and be recorded,
+  and `run()` then calls `end()` and returns. `results.info["steps"]` gives the
+  steps taken. `am.animate` keeps the last step, `am.compare_modes` compares
+  the steps up to the stop and reports modes that stop after different steps,
+  and in `ambr.mesa` `stop()` sets `running` to false. The "Coming from
+  AgentPy" programs use it.
+- In a GPU run, `self.rng` has more of the methods of NumPy's generator:
+  `shuffle`, `permuted`, `normal`, `lognormal`, `laplace`, `logistic`,
+  `gumbel`, `rayleigh`, `weibull`, `pareto`, `triangular`, `standard_cauchy`,
+  `standard_t` and `negative_binomial`. `choice` takes weights (`p`) and a
+  tuple as `size`. CuPy's generator has none of these, so a model that used
+  them raised `AttributeError` on the GPU. For the methods that are still
+  missing, such as `zipf`, the error names a way around.
+- In a GPU run, `self.agents.array(name)` returns a device array for a Boolean
+  column too. It returned a NumPy array, which CuPy refuses to combine with
+  the arrays of the numeric columns.
+- A parameter named like a dictionary method (`copy`, `items`, `values`, ...)
+  raises a `UserWarning`, because `self.p.copy` is then the method and not the
+  parameter. `self.p["copy"]` reads the parameter.
 - Two case studies use AMBER to answer research questions
   (`docs/science/`). "Why do wealth distributions grow fat tails?"
   (`examples/wealth_tails.py`, `examples/wealth_tails.ipynb`) checks a kinetic

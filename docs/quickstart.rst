@@ -64,7 +64,8 @@ grows.
 * ``agents.random_agent()`` returns a random agent, which can be the agent
   that gives the coin.
 * ``update()`` runs after each step. ``record_model`` stores a value for that
-  step.
+  step. A model that has nothing left to do can end its run with
+  ``self.stop()``.
 * The dictionary holds the parameters. ``steps`` and ``seed`` set how long the
   model runs and make it repeatable; ``n`` is our own, read as ``self.p.n``.
 * ``results.model`` has one row per step, and ``results.agents`` one row per

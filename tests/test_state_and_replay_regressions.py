@@ -568,7 +568,9 @@ def test_framework_private_model_attributes_are_not_replay_state():
             name for name in vars(model)
             if name.startswith("_") and model._is_replay_model_attr(name)
         }
-        assert user <= {"_steps"}
+        # A request to stop the run is the model's own decision, so a replay
+        # compares and restores it (see tests/test_model_stop.py).
+        assert user <= {"_steps", "_stop_requested"}
 
 
 class _CountingList(list):
