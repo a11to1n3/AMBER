@@ -343,4 +343,7 @@ Key concepts
   ``device=`` / ``mode=`` to ``run``). Prefer fluent placement over legacy
   ``backend=``.
 * **Reproducibility** comes from ``self.rng`` and ``self.random``,
-  both seeded from ``parameters['seed']``.
+  both seeded from ``parameters['seed']``. Use them in ``setup()`` too: a
+  generator of your own with the same seed, such as
+  ``np.random.default_rng(self.p.seed)``, repeats the numbers that
+  ``self.rng`` draws.
