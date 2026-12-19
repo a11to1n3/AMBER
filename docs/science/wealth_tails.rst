@@ -4,6 +4,11 @@ Why do wealth distributions grow fat tails?
 .. meta::
    :description: A case study with AMBER ABM: a kinetic exchange model of wealth on a GPU reproduces the exponential, gamma and Pareto laws, and economies of up to 1,000,000 agents run for 100,000 rounds show how long an economy with differing saving rates takes to settle, and that its settled inequality grows with its size.
 
+.. container:: case-facts
+
+   **Field** Economics · **Level** Intermediate · **Data** none, simulated
+   economies · **Checked against** exponential, gamma and Pareto laws
+
 Among the richest people, the number richer than :math:`w` falls off like a
 power of :math:`w`: Pareto's law. Kinetic exchange models ask how little is
 needed to produce it. Agents meet in pairs and trade, and nothing else

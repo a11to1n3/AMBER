@@ -9,6 +9,16 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* Four more case studies, three of them with real data (:doc:`science/index`):
+  :doc:`science/measles_schools` puts the 1,129,795 pupils in the school records of
+  Washington State in their real schools; :doc:`science/lynx_cycles` compares predators and prey
+  that are born and die at random with 114 years of lynx trapped in Canada;
+  :doc:`science/market_moods` fits traders who copy each other's mood to 100
+  years of daily returns; and :doc:`science/long_ties` measures when
+  long-distance ties help a new habit spread in towns of up to 10,000,000
+  people. Each has a script, a notebook, a record of its full run and tests that
+  tie the page to the record (``tests/test_case_studies_2.py``). The overview
+  page shows the six studies with a picture each, sorted by field.
 * Two case studies use AMBER to answer research questions
   (:doc:`science/index`). :doc:`science/wealth_tails` checks a kinetic
   exchange model against the exponential, gamma and Pareto laws and shows

@@ -44,3 +44,17 @@
 .wy-table-responsive table.wrap-cells code {
     white-space: normal;
 }
+
+/* The line with field, level and data at the top of a case study. */
+
+.case-facts {
+    margin: 0 0 24px;
+    padding: 10px 14px;
+    border-left: 3px solid #e8a33d;
+    background: #f7f7f7;
+    font-size: 90%;
+}
+
+.case-facts p {
+    margin: 0;
+}

@@ -4,6 +4,11 @@ How big does an epidemic get?
 .. meta::
    :description: A case study with AMBER ABM: models of 10,000,000 agents in up to 100,000 towns at once check the final-size theory of stochastic epidemics, and show how variation in activity lowers the final size and the herd immunity threshold.
 
+.. container:: case-facts
+
+   **Field** Epidemiology · **Level** Beginner · **Data** none, simulated towns ·
+   **Checked against** branching processes, final-size equations
+
 One infected person arrives in a town. This case study asks whether an
 outbreak follows, how many people it reaches, and how the answers depend on
 the size of the town and on how differently people behave. It simulates up to

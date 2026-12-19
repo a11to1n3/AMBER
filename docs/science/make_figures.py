@@ -254,10 +254,372 @@ def _final(r0, cv2):
     return low if cv2 == 0 else 1 - (1 + low * cv2) ** (-1 / cv2)
 
 
+# -- Lynx cycles --------------------------------------------------------------------
+
+
+def lynx_patch(plt, record, out):
+    example, cycles = record["example"], record["cycles"]
+    fig, (left, right) = _figure(plt)
+    time = example["time"]
+    left.plot(time, example["one"], color=G.ORANGE, lw=1.0, label="one patch")
+    left.plot(time, example["mean"], color=G.BLUE, lw=2.2, label=f"mean of {example['patches']} patches")
+    left.plot(time, example["equations"], "--", color=G.CHARCOAL, lw=1.0, label="averaged equations")
+    left.set_xlabel("time")
+    left.set_ylabel("share of predators")
+    left.set_ylim(0.15, 0.62)
+    left.legend(frameon=False, fontsize=8, loc="upper right")
+    _label(left, "a", "Each patch keeps cycling, their mean settles")
+    right.plot(cycles["frequency"], cycles["power"], "o", ms=3, color=G.ORANGE, label="simulation")
+    right.plot(cycles["frequency"], cycles["theory"], color=G.CHARCOAL, label="theory")
+    right.set_xlabel("frequency (cycles per unit of time)")
+    right.set_ylabel(r"power of the predators $\times\ n$")
+    right.set_ylim(bottom=0)
+    right.legend(frameon=False, fontsize=8)
+    _label(right, "b", "Chance is amplified at one rhythm")
+    _save(fig, "lynx_patch.svg", out)
+
+
+def lynx_sizes(plt, record, out):
+    rows = record["sizes"]["rows"]
+    fig, (left, right) = _figure(plt)
+    n = np.array([row["n"] for row in rows])
+    alive = [row for row in rows if row["relative_sd"]]
+    left.plot(n, record["sizes"]["root"] / np.sqrt(n), color=G.CHARCOAL, label=r"theory, $\sim 1/\sqrt{n}$")
+    left.plot([row["n"] for row in alive], [row["relative_sd"] for row in alive], "o",
+              color=G.ORANGE, label="simulation")
+    left.set_xscale("log")
+    left.set_yscale("log")
+    left.set_xlabel("places per patch $n$")
+    left.set_ylabel("standard deviation / mean")
+    left.legend(frameon=False, fontsize=8)
+    _label(left, "a", "Larger patches have smaller cycles")
+    right.plot(n, [row["extinct"] for row in rows], "o-", color=G.BLUE)
+    right.set_xscale("log")
+    right.set_xlabel("places per patch $n$")
+    right.set_ylabel("share of patches")
+    _label(right, "b", "Patches that lost a species")
+    _save(fig, "lynx_sizes.svg", out)
+
+
+def lynx_record(plt, record, out):
+    found = record["lynx"]
+    row = next(r for r in found["rows"] if "sample" in r)
+    fig, (left, right) = _figure(plt)
+    years = np.arange(1821, 1935)
+    real = np.log10(_script("lynx_cycles").LYNX)
+    model = np.log10(row["sample"])
+    left.plot(years, real - real.mean(), color=G.CHARCOAL, label="lynx")
+    left.plot(years, model - model.mean(), color=G.ORANGE, label=f"model, {row['n']:,} places")
+    left.set_xlabel("year")
+    left.set_ylabel(r"$\log_{10}$ of the number, from its mean")
+    left.set_ylim(-1.35, 1.6)
+    left.legend(frameon=False, fontsize=8, loc="upper right", ncols=2)
+    _label(left, "a", "The swings of the lynx are far larger")
+    low, middle, high = row["correlation"]
+    years = np.arange(len(middle))
+    right.axhline(0, color=G.INK_2, lw=0.6)
+    right.fill_between(years, low, high, color=G.ORANGE, alpha=0.25, lw=0,
+                       label=f"middle 90% of {row['patches']} simulations")
+    right.plot(years, middle, color=G.ORANGE, lw=1.4, label="median")
+    right.plot(years, found["correlation"], color=G.CHARCOAL, lw=1.4, label="lynx")
+    right.set_ylim(-0.75, 1.5)
+    right.set_xlabel("years between")
+    right.set_ylabel("correlation with itself")
+    right.legend(frameon=False, fontsize=8, loc="upper right")
+    _label(right, "b", "The lynx keep their rhythm longer")
+    _save(fig, "lynx_record.svg", out)
+
+
+# -- Market moods -------------------------------------------------------------------
+
+
+def market_century(plt, record, out):
+    real, model = record["real"], record["model"]
+    fig, axes = _figure(plt)
+    months = np.asarray(real["months"])
+    years = months // 100 + (months % 100 - 0.5) / 12
+    axes[0].plot(years, 100 * np.asarray(real["monthly"]), color=G.CHARCOAL, lw=0.7)
+    axes[1].plot(np.arange(len(model["monthly"])) / 12, 100 * np.asarray(model["monthly"]),
+                 color=G.ORANGE, lw=0.7)
+    top = 1.05 * 100 * max(max(real["monthly"]), max(model["monthly"]))
+    for axis in axes:
+        axis.set_ylim(0, top)
+        axis.set_ylabel("mean daily move in a month (%)")
+    axes[0].set_xlabel("year")
+    axes[1].set_xlabel("year of the simulation")
+    _label(axes[0], "a", "U.S. stock market")
+    _label(axes[1], "b", f"One market of {model['traders']:,} simulated traders")
+    _save(fig, "market_century.svg", out)
+
+
+def market_facts(plt, record, out):
+    from math import erfc
+
+    real, model = record["real"], record["model"]
+    fig, (left, right) = _figure(plt)
+    at = np.geomspace(0.1, 30, len(real["curve"]))
+    for curve, style, colour, label in ((real["curve"], "o", G.CHARCOAL, "U.S. market"),
+                                        (model["curve"], "-", G.ORANGE, "model")):
+        curve = np.asarray(curve)
+        seen = curve > (0.5 / real["days"] if style == "o" else 1e-6)
+        left.plot(at[seen], curve[seen], style, ms=3.5, color=colour, label=label)
+    left.plot(at, [erfc(x / 2**0.5) for x in at], "--", color=G.INK_2, lw=1.2, label="bell curve")
+    left.set_xscale("log")
+    left.set_yscale("log")
+    left.set_ylim(1e-5, 1.5)
+    left.set_xlim(0.3, 30)
+    left.set_xlabel("size of the move (standard deviations)")
+    left.set_ylabel("share of days with a larger move")
+    left.legend(frameon=False, fontsize=8, loc="lower left")
+    _label(left, "a", "The fit: sizes of the moves")
+    lags = _script("market_moods").LAGS
+    low, middle, high = np.asarray(model["clustering"])
+    right.fill_between(lags, low, high, color=G.ORANGE, alpha=0.25, lw=0,
+                       label=f"middle 90% of {model['markets']} simulations")
+    right.plot(lags, middle, color=G.ORANGE, label="median")
+    right.plot(lags, real["clustering"], "o", ms=4, color=G.CHARCOAL, label="U.S. market")
+    right.set_xscale("log")
+    right.set_xlabel("days between two moves")
+    right.set_ylabel("correlation of their sizes")
+    right.set_ylim(-0.05, 0.6)
+    right.legend(frameon=False, fontsize=8)
+    _label(right, "b", "The test: how the moves cluster")
+    _save(fig, "market_facts.svg", out)
+
+
+def market_sizes(plt, record, out):
+    sizes, script = record["sizes"], _script("market_moods")
+    fig, (left, right) = _figure(plt)
+    grid = np.geomspace(100, 1_000_000, 60)
+    for colour, marker, rule, label in (
+            (G.ORANGE, "o", "share", "copies more in larger markets"),
+            (G.BLUE, "s", "fixed", "copies a fixed number")):
+        rows = [row for row in sizes["rows"] if row["rule"] == rule]
+        n = [row["traders"] for row in rows]
+        fine = grid[grid <= 1.01 * max(n)]
+        pulls = [(script.TO_NERVOUS * k, script.TO_CALM * k)
+                 for k in (fine / 1_000 if rule == "fixed" else np.ones(fine.size))]
+        left.plot(fine, [script.beta_sd(*pull) for pull in pulls], color=colour, lw=1.0)
+        left.plot(n, [row["share_sd"] for row in rows], marker, color=colour, label=label)
+        # For fewer traders with fixed copying, the law has a huge or no sd.
+        kept = [(size, pull) for size, pull in zip(fine, pulls)
+                if rule == "share" or size >= 950]
+        right.plot([size for size, _ in kept], [script.beyond(4, *pull) for _, pull in kept],
+                   color=colour, lw=1.0)
+        right.plot(n, [row["beyond"][1] for row in rows], marker, color=colour)
+    right.axhline(record["real"]["beyond"][1], ls=":", lw=1.5, color=G.CHARCOAL, label="U.S. market")
+    right.axhline(sizes["bell"][1], ls="--", lw=1.2, color=G.INK_2, label="bell curve")
+    for axis in (left, right):
+        axis.set_xscale("log")
+        axis.set_yscale("log")
+        axis.set_xlabel("traders in the market")
+    left.legend(frameon=False, fontsize=8, loc="lower left")
+    right.legend(frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0, 0.08))
+    left.set_ylabel("sd of the nervous share")
+    _label(left, "a", "How far the mood swings")
+    right.set_ylabel("share of days beyond 4 sd")
+    _label(right, "b", "How many days are wild")
+    _save(fig, "market_sizes.svg", out)
+
+
+# -- Measles ------------------------------------------------------------------------
+
+
+def measles_counties(plt, record, out):
+    rows = record["counties"]["rows"]
+    fig, (left, right) = _figure(plt)
+    size = [12 + row["pupils"] / 2_500 for row in rows]
+    r = [row["r"] for row in rows]
+    for axis, even, real in ((left, "even_mean", "real_mean"), (right, "even_20", "real_20")):
+        axis.scatter(r, [row[even] for row in rows], s=size, color=G.BLUE, alpha=0.6, lw=0,
+                     label="dealt out evenly")
+        axis.scatter(r, [row[real] for row in rows], s=size, color=G.ORANGE, alpha=0.75, lw=0,
+                     label="in their real schools")
+        axis.axvline(1, ls=":", lw=1.2, color=G.INK_2)
+        axis.set_xlabel("infections per case if spread evenly, $R$")
+    for name, shift in (("King", (-12, 0)), ("Snohomish", (-9, 6)), ("Clark", (8, 4))):
+        here = next(row for row in rows if row["county"] == name)
+        left.annotate(name, (here["r"], here["real_mean"]), xytext=shift, textcoords="offset points",
+                      fontsize=8, color=G.INK, ha="right" if shift[0] < 0 else "left")
+    grid = np.linspace(0.5, 0.985, 100)
+    left.plot(grid, 1 / (1 - grid), color=G.CHARCOAL, lw=1.0, label="$1/(1 - R)$")
+    left.set_yscale("log")
+    left.set_ylim(1, 3_000)
+    left.set_ylabel("mean number of cases")
+    left.legend(frameon=False, fontsize=8, loc="lower right")
+    _label(left, "a", "One case in each county")
+    right.set_ylim(0, 1)
+    right.set_ylabel("chance of 20 cases or more")
+    _label(right, "b", "How often an outbreak follows")
+    _save(fig, "measles_counties.svg", out)
+
+
+def measles_clark(plt, record, out):
+    clark = record["clark"]
+    fig, (left, right) = _figure(plt)
+    # Two bins of the record make one, so that every bin holds a whole number.
+    edges = np.asarray(clark["edges"])[::2]
+    counts = np.asarray(clark["sizes"]).reshape(-1, 2).sum(axis=1)
+    left.stairs(counts, edges, fill=True, color=G.ORANGE, alpha=0.6)
+    left.set_xscale("log")
+    left.set_yscale("log")
+    left.set_xlabel("cases")
+    left.set_ylabel(f"of {clark['copies']:,} outbreaks")
+    _label(left, "a", "One case in Clark County")
+    doses = [row for row in record["doses"]["rows"] if row["within"] == 0.5]
+    for colour, marker, how, label in ((G.BLUE, "s", "random", "any exempt pupils"),
+                                       (G.ORANGE, "o", "lowest", "schools with most exempt first")):
+        mine = [row for row in doses if row["how"] == how]
+        right.errorbar([row["doses"] for row in mine], [row["mean"] for row in mine],
+                       yerr=[2 * row["mean_se"] for row in mine], fmt=marker + "-", ms=5,
+                       capsize=3, color=colour, label=label)
+    right.set_xlabel("exempt pupils vaccinated in Clark County")
+    right.set_ylabel("mean number of cases")
+    right.set_ylim(bottom=0)
+    right.legend(frameon=False, fontsize=8)
+    _label(right, "b", "Whom the same vaccinations reach")
+    _save(fig, "measles_clark.svg", out)
+
+
+# -- Long ties ----------------------------------------------------------------------
+
+
+def ties_constant(record):
+    """The constant in ``q * time = slope * log(n) + constant``, from the large
+    towns of the simulation, weighted by their standard errors."""
+    rows = [row for row in record["scaling"]["rows"]
+            if row["single"] == "any" and 10_000 <= row["n"] <= 1_000_000]
+    gap = [row["q"] * row["time"] - record["theory"]["slope"] * np.log(row["n"]) for row in rows]
+    return float(np.average(gap, weights=[1 / (row["q"] * row["time_se"]) ** 2 for row in rows]))
+
+
+def ties_curves(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    example = record["example"]
+    for colour, curve in zip((G.CHARCOAL, G.ORANGE, G.BLUE), example["curves"]):
+        label = "short ties" if curve["network"] == "short" else f"long ties, $q$ = {curve['q']:g}"
+        left.plot(np.asarray(curve["when"]) / 1_000, curve["share"], color=colour, label=label)
+    left.set_xlabel("steps (thousands)")
+    left.set_ylabel("share who adopted")
+    left.legend(frameon=False, fontsize=8, loc="lower right")
+    _label(left, "a", f"Towns of {example['n']:,} people")
+    rows = [row for row in record["scaling"]["rows"] if row["single"] == "any"]
+    n = np.array([row["n"] for row in rows], dtype=float)
+    scaled = np.array([row["q"] * row["time"] for row in rows])
+    slope = record["theory"]["slope"]
+    right.plot(n, slope * np.log(n) + ties_constant(record), color=G.CHARCOAL,
+               label=f"slope {slope:.2f} from theory")
+    right.plot(n, scaled, "o", color=G.ORANGE, label="simulation")
+    right.set_xscale("log")
+    right.set_xlabel("people $n$")
+    right.set_ylabel(r"$q\ \times$ steps until all adopted")
+    right.legend(frameon=False, fontsize=8)
+    _label(right, "b", "Long ties: time grows like $\\log n$")
+    _save(fig, "ties_curves.svg", out)
+
+
+def ties_crossing(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    rows = record["crossing"]["rows"]
+    n = np.geomspace(300, 100_000, 50)
+    large = n >= 1_000
+    law = 2 * (record["theory"]["slope"] * np.log(n) + ties_constant(record)) / n
+    left.plot(n[large], law[large], color=G.CHARCOAL, lw=1.2,
+              label=rf"$(1.94\,\log n - {-2 * ties_constant(record):.1f})/n$")
+    right.plot(n, 1.23 / np.sqrt(n), color=G.CHARCOAL, lw=1.2, label=r"$1.23/\sqrt{n}$")
+    for axis, single, colour, height in ((left, "any", G.ORANGE, 0.62), (right, "ring", G.BLUE, 0.7)):
+        mine = [row for row in rows if row["single"] == single]
+        axis.plot([row["n"] for row in mine], [row["q_star"] for row in mine], "o", color=colour,
+                  label="simulation: equally fast")
+        axis.set_xscale("log")
+        axis.set_yscale("log")
+        axis.set_ylim(5e-5, 0.3)
+        axis.set_xlabel("people $n$")
+        axis.set_ylabel("$q$")
+        axis.text(0.95, height, "long ties faster", transform=axis.transAxes, fontsize=8,
+                  color=G.INK_2, ha="right")
+        axis.text(0.05, 0.08, "short ties faster", transform=axis.transAxes, fontsize=8,
+                  color=G.INK_2)
+        axis.legend(frameon=False, fontsize=8, loc="upper right")
+    _label(left, "a", "Any single contact can persuade")
+    _label(right, "b", "Only a neighbour can persuade alone")
+    _save(fig, "ties_crossing.svg", out)
+
+
+def _script(name):
+    """A case-study script, for the data it holds."""
+    path = HERE.parents[1] / "examples" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"figures_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# -- Pictures for the overview page -------------------------------------------------
+
+
+def picture(plt, name, record, out):
+    """A small picture of one study, without numbers on its axes."""
+    fig, axis = plt.subplots(figsize=(2.9, 2.2))
+    axis.set_xticks([])
+    axis.set_yticks([])
+    if name == "wealth_tails":
+        for colour, snap in zip(SERIES, record["tail"]["snapshots"].values()):
+            above = np.asarray(snap["above"])
+            axis.loglog(np.asarray(snap["levels"])[above > 0], above[above > 0], color=colour)
+        axis.set_xlabel("wealth")
+        axis.set_ylabel("share of agents with more")
+    elif name == "epidemic_size":
+        row = next(r for r in record["odds"]["rows"] if r["r0"] == 2.0)
+        sizes = np.asarray(row["sizes"]) / record["odds"]["town_size"]
+        axis.hist(sizes, bins=np.linspace(0, 1, 31), color=G.BLUE, alpha=0.7, log=True)
+        axis.set_xlabel("share of the town infected")
+        axis.set_ylabel("towns")
+    elif name == "lynx_cycles":
+        years = np.arange(1821, 1935)
+        axis.plot(years, _script(name).LYNX, color=G.CHARCOAL, lw=1.4)
+        axis.set_yscale("log")
+        axis.set_xlabel("1821 to 1934")
+        axis.set_ylabel("lynx trapped")
+    elif name == "market_moods":
+        axis.plot(record["real"]["monthly"], color=G.CHARCOAL, lw=0.6)
+        axis.set_xlabel("1926 to 2026")
+        axis.set_ylabel("size of daily moves")
+    elif name == "measles_schools":
+        rows = record["counties"]["rows"]
+        for key, colour in (("even_mean", G.BLUE), ("real_mean", G.ORANGE)):
+            axis.scatter([row["r"] for row in rows], [row[key] for row in rows], lw=0, alpha=0.7,
+                         s=[12 + row["pupils"] / 2_500 for row in rows], color=colour)
+        axis.set_yscale("log")
+        axis.set_xlabel("infections per case")
+        axis.set_ylabel("cases in all")
+    elif name == "long_ties":
+        for colour, curve in zip((G.CHARCOAL, G.ORANGE, G.BLUE), record["example"]["curves"]):
+            axis.plot(curve["when"], curve["share"], color=colour)
+        axis.set_xlabel("time")
+        axis.set_ylabel("share who adopted")
+    axis.minorticks_off()
+    axis.tick_params(labelbottom=False, labelleft=False, length=0)
+    _save(fig, f"picture_{name}.svg", out)
+
+
+FIGURES = (
+    ("wealth_tails", wealth_laws), ("wealth_tails", wealth_tail),
+    ("wealth_tails", wealth_settling), ("epidemic_size", epidemic_odds),
+    ("epidemic_size", epidemic_towns), ("epidemic_size", epidemic_activity),
+    ("lynx_cycles", lynx_patch), ("lynx_cycles", lynx_sizes), ("lynx_cycles", lynx_record),
+    ("market_moods", market_century), ("market_moods", market_facts),
+    ("market_moods", market_sizes), ("measles_schools", measles_counties),
+    ("measles_schools", measles_clark), ("long_ties", ties_curves), ("long_ties", ties_crossing),
+)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--out", type=Path, default=IMAGES)
+    parser.add_argument("--only", help="draw the figures of this study only")
     args = parser.parse_args(argv)
     import matplotlib
 
@@ -267,13 +629,15 @@ def main(argv=None):
     plt.rcParams.update(G.STYLE)
     plt.rcParams["svg.hashsalt"] = "ambr-case-studies"
     args.out.mkdir(parents=True, exist_ok=True)
-    wealth = json.loads((args.data / "wealth_tails.json").read_text())
-    epidemic = json.loads((args.data / "epidemic_size.json").read_text())
-    for draw, record in ((wealth_laws, wealth), (wealth_tail, wealth), (wealth_settling, wealth),
-                         (epidemic_odds, epidemic), (epidemic_towns, epidemic),
-                         (epidemic_activity, epidemic)):
-        draw(plt, record, args.out)
+    for name, draw in FIGURES:
+        if args.only not in (None, name):
+            continue
+        draw(plt, json.loads((args.data / f"{name}.json").read_text()), args.out)
         plt.close("all")
+    for name in dict(FIGURES):
+        if args.only in (None, name):
+            picture(plt, name, json.loads((args.data / f"{name}.json").read_text()), args.out)
+            plt.close("all")
 
 
 if __name__ == "__main__":
