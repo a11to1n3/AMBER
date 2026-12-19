@@ -9,14 +9,9 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
-* Four case studies of classic models (:doc:`science/index`): :doc:`science/school_flu` fits
-  a model of every boy to the daily counts of an outbreak in 1978 and shows why they cannot
-  tell immune boys from silent infections; :doc:`science/cooperation` runs Nowak and May's
-  grid with and without a common clock and checks a formula for cooperation on networks;
-  :doc:`science/opinion_groups` finds the tiny groups that theory predicts among 10,000,000
-  people; and :doc:`science/flocking` follows up to 131,072 birds. Each has a script, a
-  notebook, a record of its full run and tests that tie the page to the record
-  (``tests/test_case_studies_3.py``).
+[0.10.0] - 2026-12-19
+---------------------
+
 * A model can end its run early. ``self.stop()``, called in ``setup()``, ``step()``,
   ``update()`` or an agent method, lets the current step finish and be recorded,
   and ``run()`` then calls ``end()`` and returns. ``results.info["steps"]`` gives the
@@ -30,11 +25,36 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   ``standard_t`` and ``negative_binomial``. ``choice`` takes weights (``p``) and a
   tuple as ``size``. CuPy's generator has none of these, so a model that used
   them raised ``AttributeError`` on the GPU. For the methods that are still
-  missing, such as ``zipf``, the error names a way around.
+  missing, such as ``zipf``, the error names a way around. ``shuffle`` refuses the
+  array of an agent column, as NumPy does in a CPU run.
+* In a GPU run, ``self.rng.choice(..., replace=False)`` and
+  ``self.rng.permutation(...)`` work. Both raised ``AttributeError``, because
+  CuPy's generator has no ``permutation``. ``self.rng.choice(n, size=k)`` with
+  an integer ``n`` now draws from ``range(n)``, as NumPy does, instead of
+  raising ``IndexError``, and a matrix is sampled by rows. The keyed generator
+  (:func:`~ambr.gpu.make_keyed_device_rng`) gets the same two ``choice``
+  fixes. Draws from a one-dimensional array with replacement do not change.
 * In a GPU run, ``self.agents.array(name)`` returns a device array also for a
-  Boolean column, a column with nulls and a column added during the run. It
-  returned a NumPy array, which CuPy refuses to combine with the arrays of the
-  other columns.
+  Boolean column without nulls, a numeric column with nulls and a column added
+  during the run. It returned a NumPy array, which CuPy refuses to combine with
+  the arrays of the other columns.
+* In a GPU run of a model without agent objects, agents added during a step and
+  a table assigned to ``self.agents_df`` reach the columns on the device. Up to
+  0.9.2 they did not, and some results were wrong without an error: after
+  ``self.add_agents(...)``, ``self.agents.x.sum()`` left out the new agents,
+  and after ``self.agents_df = self.agents_df.sort("x")`` the columns kept the
+  old order. Other models stopped with ``ShapeError`` or ``ValueError``. Models
+  with agent objects (``agent_class=...``) were not affected.
+* In a GPU run, a Boolean attribute that a batched agent method has set is read
+  with its new value. Up to 0.9.2, ``self.agents.infected`` and
+  ``self.agents.array("infected")`` gave the values from before the method,
+  while single agents and ``agents_df`` gave the new ones.
+* In a GPU run, ``scatter_max`` is exact for Float64 columns and keeps NaN, as
+  in a CPU run. Up to 0.9.2 it used ``cupy.maximum.at``, which rounds the
+  values to single precision and skips NaN.
+* In a GPU run, ``scatter_add`` and ``scatter_max`` also work on Int8, Int16,
+  UInt8 and UInt16 columns, and on Int64 columns with CuPy before 14.1, the
+  version on Google Colab in December 2026 (14.0.1).
 * A model with millions of agents runs faster. Reading or writing a whole
   column compared the ids of all agents each time, and ``add_agents`` turned
   NumPy arrays into Python lists. On an RTX 3090, an epidemic model with 7.6
@@ -42,16 +62,6 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 * A parameter named like a dictionary method (``copy``, ``items``, ``values``, ...)
   raises a ``UserWarning``, because ``self.p.copy`` is then the method and not the
   parameter. ``self.p["copy"]`` reads the parameter.
-* Four more case studies, three of them with real data (:doc:`science/index`):
-  :doc:`science/measles_schools` puts the 1,129,795 pupils in the school records of
-  Washington State in their real schools; :doc:`science/lynx_cycles` compares predators and prey
-  that are born and die at random with 114 years of lynx trapped in Canada;
-  :doc:`science/market_moods` fits traders who copy each other's mood to 100
-  years of daily returns; and :doc:`science/long_ties` measures when
-  long-distance ties help a new habit spread in towns of up to 10,000,000
-  people. Each has a script, a notebook, a record of its full run and tests that
-  tie the page to the record (``tests/test_case_studies_2.py``). The overview
-  page shows all studies with a picture each, sorted by field.
 * Two case studies use AMBER to answer research questions
   (:doc:`science/index`). :doc:`science/wealth_tails` checks a kinetic
   exchange model against the exponential, gamma and Pareto laws and shows
@@ -67,6 +77,24 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   records of runs on an RTX 3090 (``docs/science/data/``) by
   ``docs/science/make_figures.py``; ``tests/test_case_studies.py`` ties the
   pages to the records, and the CI notebook job runs both notebooks.
+* Four more case studies, three of them with real data (:doc:`science/index`):
+  :doc:`science/measles_schools` puts the 1,129,795 pupils in the school records of
+  Washington State in their real schools; :doc:`science/lynx_cycles` compares predators and prey
+  that are born and die at random with 114 years of lynx trapped in Canada;
+  :doc:`science/market_moods` fits traders who copy each other's mood to 100
+  years of daily returns; and :doc:`science/long_ties` measures when
+  long-distance ties help a new habit spread in towns of up to 10,000,000
+  people. Each has a script, a notebook, a record of its full run and tests that
+  tie the page to the record (``tests/test_case_studies_2.py``). The overview
+  page shows all studies with a picture each, sorted by field.
+* Four case studies of classic models (:doc:`science/index`): :doc:`science/school_flu` fits
+  a model of every boy to the daily counts of an outbreak in 1978 and shows why they cannot
+  tell immune boys from silent infections; :doc:`science/cooperation` runs Nowak and May's
+  grid with and without a common clock and checks a formula for cooperation on networks;
+  :doc:`science/opinion_groups` finds the tiny groups that theory predicts among 10,000,000
+  people; and :doc:`science/flocking` follows up to 131,072 birds. Each has a script, a
+  notebook, a record of its full run and tests that tie the page to the record
+  (``tests/test_case_studies_3.py``).
 * The Mesa-style benchmark (``benchmarks/run_mesa_style.py``) is re-timed on
   AMBER 0.9.2 against Mesa 3.5.4 (Apple M2 Pro, 50 steps). With the
   sequential pass from 0.9.1, the random-partner exchange runs 1.1–1.7 times
@@ -94,13 +122,6 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   takes ``--data`` to replot the earlier 0.5.2 record.
 * Package metadata (``pyproject.toml``, ``ambr.__email__``) and
   ``CITATION.cff`` give the author's address at Universität Osnabrück.
-* In a GPU run, ``self.rng.choice(..., replace=False)`` and
-  ``self.rng.permutation(...)`` work. Both raised ``AttributeError``, because
-  CuPy's generator has no ``permutation``. ``self.rng.choice(n, size=k)`` with
-  an integer ``n`` now draws from ``range(n)``, as NumPy does, instead of
-  raising ``IndexError``, and a matrix is sampled by rows. The keyed generator
-  (:func:`~ambr.gpu.make_keyed_device_rng`) gets the same two ``choice``
-  fixes. Draws from a one-dimensional array with replacement do not change.
 
 [0.9.2] - 2026-12-13
 --------------------
