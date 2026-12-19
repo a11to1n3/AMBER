@@ -5,12 +5,57 @@ Coming from Mesa
    :description: Move an agent-based model from Mesa 3 to AMBER ABM: one model in both frameworks, the AMBER call for each Mesa call, and measured run times of both.
 
 This page is for readers who have written a model with
-`Mesa <https://mesa.readthedocs.io/>`_ 3. It shows one model in both
-frameworks, lists the AMBER call for each Mesa call, and reports where AMBER
-is faster than Mesa and where it is slower. The Mesa code on this page was
-run with Mesa 3.5.4. To run an unchanged Mesa 3 class directly on AMBER
-via ``import ambr.mesa as mesa``, see :doc:`mesa_adapter` or
-`open the Mesa notebook in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_.
+`Mesa <https://mesa.readthedocs.io/>`_ 3. It says when AMBER is faster than
+Mesa, shows one model in both frameworks, and lists the AMBER call for each
+Mesa call. The Mesa code on this page was run with Mesa 3.5.4. The code also
+runs `in a notebook on Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_.
+
+When AMBER is faster
+--------------------
+
+AMBER is faster than Mesa when a rule is applied to all agents at once, as an
+operation on whole columns or on a GPU. It is slower than Mesa when a rule
+runs as one Python call per agent: an agent's field is a cell of a table, and
+reading or writing it costs more than a plain Python attribute. In the
+smallest cases measured, with about 100 agents, Mesa is faster than AMBER.
+
+.. list-table:: Time for the same work, compared with Mesa 3.5.4
+   :header-rows: 1
+   :widths: 58 42
+   :class: wrap-cells
+
+   * - How the model is written
+     - Compared with Mesa
+   * - A Mesa model without changes
+     - The same time: Mesa runs it
+   * - A Mesa model with one step in columns (:doc:`mesa_adapter`)
+     - 14 to 20 times faster for the Game of Life, 1.7 to 2.1 times for
+       Schelling's model, from about 8,000 agents
+   * - An AMBER model with the same agent methods, if AMBER batches the rule
+     - 1.1 to 4.4 times faster from 10,000 agents
+   * - An AMBER model whose rule runs as one Python call per agent
+     - 2.7 to 5.3 times slower from 720 agents
+   * - An AMBER model with its step written as column operations
+     - 4 to 38 times faster for Schelling's model from 720 households
+   * - An AMBER model with its step on an NVIDIA GPU
+     - 110 to 761 times faster for four models with 100,000 agents
+
+The GPU times are from a workstation with an RTX 3090 (:doc:`benchmarks`) and
+the other times from an Apple M2 Pro. `Speed`_ has the details.
+
+There are three ways to start:
+
+* **Keep the Mesa model** and move its slowest step into columns. The grid,
+  the data collector and the dashboard stay Mesa's. :doc:`mesa_adapter` shows
+  this on two of Mesa's own examples.
+* **Write the model in AMBER with the same agent methods**, as in the next
+  section.
+* **Write the step as column operations**, which the section
+  `A step as column operations`_ shows for the same model.
+
+Questions about moving a particular model are welcome in the
+`discussions on GitHub <https://github.com/a11to1n3/AMBER/discussions>`_. The
+code of the slow step is enough to start with.
 
 The same model in both frameworks
 ---------------------------------
@@ -184,10 +229,10 @@ added while they run acts from the next step.
    * - ``mesa.experimental.continuous_space.ContinuousSpace``
      - ``am.SpaceEnvironment``
    * - ``mesa.visualization.SolaraViz``
-     - ``am.animate(model, steps=100)``, which records a run and plays it in
-       a browser (:doc:`viewer`), or ``am.plot_timeseries(results)`` and
-       ``am.plot_grid(results.agents)``, which draw matplotlib figures, the
-       second from columns ``x`` and ``y``
+     - ``am.animate(model, steps=100)``, which records a run of an AMBER or a
+       Mesa model and plays it in a browser (:doc:`viewer`), or
+       ``am.plot_timeseries(results)`` and ``am.plot_grid(results.agents)``,
+       which draw matplotlib figures, the second from columns ``x`` and ``y``
 
 .. _from-mesa-differences:
 
@@ -272,9 +317,9 @@ A step as column operations
 
 A model can also state its step for all agents at once. The ``mesa`` package
 has no counterpart for this; mesa-frames, the Mesa project's column-based
-companion, does (:doc:`comparison`). This version of the exchange takes a
-coin from every agent that has one and adds the coins to recipients drawn in
-one call:
+companion, does (:doc:`comparison`), and :doc:`mesa_adapter` shows how a Mesa
+model uses AMBER's columns. This version of the exchange takes a coin from
+every agent that has one and adds the coins to recipients drawn in one call:
 
 .. code-block:: python
 
@@ -294,8 +339,10 @@ style step by step.
 Speed
 -----
 
-Which framework is faster depends on how the rule is written. All times
-below are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4, with AMBER
+This section describes the measurements behind the table at the top of the
+page. The times of Mesa models with one step in columns are on
+:doc:`mesa_adapter`, and the GPU times on :doc:`benchmarks`. All times below
+are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4, with AMBER
 0.9.2 at commit ``9e5f99e`` for the same agent code and AMBER 0.9.0 at commit
 ``9242652`` for Schelling's model.
 
@@ -362,20 +409,6 @@ once. Mesa's example counts a household without neighbours as unhappy, and
 the AMBER examples count it as happy. AMBER's times include its reporters;
 Mesa's leave out the example's ``DataCollector``.
 
-In short:
-
-* A rule that is not batched, such as most rules that read or write other
-  agents, runs as Python calls, and such a call costs more in AMBER than in
-  Mesa: an agent's field is a cell of the table, and reading or writing it
-  costs more than a plain attribute.
-* A batched rule, such as one on the agent's own numbers and Booleans or the
-  exchange above, needs no rewriting to run faster than in Mesa from about
-  10,000 agents.
-* A step written as column operations costs a fixed number of array
-  operations, whatever the number of agents.
-* In the smallest cases measured, 80 households and 1,000 agents, AMBER is
-  not faster than Mesa in any of these forms.
-
 What each framework has that the other lacks
 --------------------------------------------
 
@@ -390,8 +423,9 @@ Mesa has, and AMBER lacks:
 
 AMBER has, and the ``mesa`` package lacks:
 
-* steps as column operations (:doc:`going_faster`), which mesa-frames adds to
-  Mesa (:doc:`comparison`);
+* steps as column operations (:doc:`going_faster`), which a Mesa model can
+  also use through AMBER (:doc:`mesa_adapter`) or mesa-frames
+  (:doc:`comparison`);
 * runs on an NVIDIA GPU with ``model.gpu().run()``;
 * automatic batching of rules on an agent's own numbers and Booleans;
 * a check of whether a step depends on the order in which agents act:

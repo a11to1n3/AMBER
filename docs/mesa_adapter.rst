@@ -1,160 +1,176 @@
-Mesa adapter
-============
+Speeding up a Mesa model
+========================
 
 .. meta::
-   :description: Run an unchanged Mesa 3 model on AMBER with ambr.mesa, including the wealth exchange and Schelling.
+   :description: Run one step of a Mesa model on AMBER columns with ambr.mesa.columns, keep the rest of the model, and watch a Mesa model in the browser player.
 
-``ambr.mesa`` is an experimental Mesa 3 compatibility adapter for trying
-existing Mesa models (including the wealth exchange and Schelling) on AMBER
-before rewriting them into native vectorized AMBER. It is not a full Mesa
-backend: grid operations run in Python on CPU rather than AMBER's columnar or
-GPU engine. The model class body stays as written; change the import to
-``import ambr.mesa as mesa``.
+AMBER can run one step of a Mesa model on whole columns while the rest of the
+model stays as it is. This helps a model that spends its time on a rule that
+every agent applies to the same state of the world, such as counting
+neighbours. Mesa's Game of Life with 10,000 cells then takes 0.77 ms per step
+instead of 11 ms.
 
-You can try both the wealth exchange and Schelling in the browser without
-installing anything:
-`open the Mesa adapter notebook in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_.
+.. code-block:: bash
 
-What runs
----------
+   pip install 'ambr[mesa]'
 
-``Agent`` is an :class:`~ambr.Agent`. A new agent takes the next id from the
-agent table. ``unique_id`` is that id. The first agent is 0. Mesa's own
-counter starts at 1. This adapter does not keep a second counter.
+This installs Mesa 3.2 or later, which needs Python 3.11 or later. To write a
+whole model in AMBER, see :doc:`from_mesa`.
 
-``Model.random`` is the ``random.Random`` AMBER seeds from an integer
-``rng`` or ``seed``. ``agents.do("step")`` calls the agent list. The wealth
-exchange on the :doc:`from_mesa` page is batched automatically.
-``shuffle_do`` shuffles that same random stream and then calls each agent,
-so a shuffled exchange is not batched.
+One step in columns
+-------------------
 
-``run_for(n)`` runs ``n`` more steps. It does not read ``running``. A second
-call runs ``n`` steps past the current one. Mesa 3.5.4 ``run_for`` does the
-same. ``run_model()`` steps the model while ``running`` is true.
+Conway's Game of Life is one of the examples that ship with Mesa. In each
+step every cell counts its living neighbours, and then all cells change
+together. ``ColumnLife`` is the same Mesa model with another ``step()``:
 
-``from ambr.mesa.discrete_space import Cell, CellAgent, OrthogonalMooreGrid``
-and ``from ambr.mesa.experimental.scenarios import Scenario`` load the same
-classes as the attributes on ``ambr.mesa``.
+.. code-block:: python
 
-Recorded tables
----------------
+   import numpy as np
+   from ambr.mesa import columns
+   from mesa.examples.basic.conways_game_of_life.model import ConwaysGameOfLife
 
-``DataCollector`` records model reporters (also exposed on ``model_vars``) and
-agent reporters. When pandas imports, both methods return a pandas DataFrame.
-Model reporters are columns, with a default index. Agent reporters are
-indexed by ``Step`` and ``AgentID``. ``Step`` is ``model.time``. ``AgentID``
-is ``unique_id``. On those pandas frames, ``.tolist()``, ``.tail()``,
-``.plot()``, and ``.to_csv()`` work as in Mesa.
+   AROUND = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
 
-When pandas is not installed, both methods return a Polars DataFrame where
-``Step`` and ``AgentID`` stay columns of the agent frame, and Polars methods
-such as ``.to_list()`` apply instead of ``.tolist()``.
+   class ColumnLife(ConwaysGameOfLife):
+       def step(self):
+           with columns(self.agents, "state") as a:
+               alive = a.numpy("state").reshape(self.grid.dimensions)
+               near = sum(np.roll(alive, shift, axis=(0, 1)) for shift in AROUND)
+               a.state = ((near == 3) | (alive & (near == 2))).astype(int).ravel()
 
-Agent-type reporters and tables raise ``NotImplementedError``.
+   for model_class in (ConwaysGameOfLife, ColumnLife):
+       model = model_class(width=100, height=100, rng=1)
+       for _ in range(20):
+           model.step()
+       print(model_class.__name__, sum(cell.state for cell in model.agents), "cells alive")
 
-The grid and the viewer
------------------------
+.. code-block:: text
 
-``OrthogonalMooreGrid`` is a 2D grid of 8 neighbors. ``CellAgent`` moves
-when ``cell`` is assigned. The new cell accepts the agent before the old
-cell removes it. The move writes ``grid_position``. It does not write ``x``
-or ``y``, so a model that already uses those names keeps them. The first
-placement also attaches a :class:`~ambr.GridEnvironment` so
-:func:`ambr.animate` can read the grid size. The Mesa grid object stays the
-one the model stored.
+   ConwaysGameOfLife 1521 cells alive
+   ColumnLife 1521 cells alive
 
-``select_random_empty_cell`` tries 50 uniform cells with the grid's
-``random.Random``, then takes one flat index of the empty mask.
+``columns(self.agents, "state")`` reads ``state`` from every agent into a
+column. Inside the block, ``a`` is an :class:`~ambr.AgentList`: ``a.state`` is
+the whole column and ``a.numpy("state")`` the same values as a NumPy array.
+When the block ends, each changed value is assigned to its agent. The grid,
+the data collector and the dashboard see ordinary Mesa agents.
 
-``am.animate(model, steps=4)`` records the setup frame and one frame per
-step. For an 8 by 6 Schelling grid the recording's grid is ``[8, 6]``.
+* An attribute named in quotes is read, and its changes are written back.
+* A function gives a column that is only read, such as the place of an agent:
+  ``x=lambda agent: agent.cell.coordinate[0]``.
+* A column that the block adds, such as ``a.happy = share >= 0.5``, becomes an
+  attribute of the agents.
+* Row ``i`` is the ``i``-th agent of the collection, and ``a.ids`` are the row
+  numbers. The collection can be a part of the agents, such as
+  ``self.agents_by_type[Sheep]``.
+* A column holds numbers, Booleans or strings.
+* Agents are moved, added and removed outside the block.
+* If the block raises an exception, no agent is changed.
 
-An unchanged Mesa 3 Schelling run (18 × 18 grid, 15 steps) recorded with
-``am.animate``:
+When the results stay the same
+------------------------------
+
+A block applies a rule to all agents at once. The results equal those of
+Mesa's loop if no agent in the loop sees a change made by another agent in the
+same loop. The Game of Life is such a model, and so is the check in
+Schelling's model of whether a household is content.
+
+In other loops an agent sees what earlier agents did, as in the wealth
+exchange on :doc:`from_mesa`, where a coin can be passed on several times in
+one step. In columns all agents give at the same time, and the model is a
+different one.
+
+How much time it saves
+----------------------
+
+Reading the attributes and assigning the changes takes time for every agent.
+A block saves time when the rule itself costs more than that. The table
+compares two of Mesa's examples with the same models after one step was moved
+into columns. In the Game of Life the block replaces the whole step. In
+Schelling's model it replaces the check of the neighbours, and the households
+still move one after another.
+
+.. list-table:: Milliseconds per step over the 20 steps of a run (median of five runs)
+   :header-rows: 1
+   :widths: 28 18 18 24
+   :class: wrap-cells
+
+   * - Model
+     - Agents
+     - Mesa
+     - Mesa with ``columns``
+   * - Game of Life
+     - 100
+     - 0.11
+     - 0.27
+   * - Game of Life
+     - 900
+     - 0.92
+     - 0.34
+   * - Game of Life
+     - 10,000
+     - 11
+     - 0.77
+   * - Game of Life
+     - 90,000
+     - 110
+     - 5.2
+   * - Schelling
+     - 78
+     - 0.11
+     - 0.48
+   * - Schelling
+     - 717
+     - 1.1
+     - 1.1
+   * - Schelling
+     - 7,974
+     - 14
+     - 8.1
+   * - Schelling
+     - 72,012
+     - 200
+     - 98
+
+With 10,000 cells or more the Game of Life runs 14 to 20 times faster, and
+with about 8,000 households or more Schelling's model runs 1.7 to 2.1 times
+faster. With about 100 agents Mesa alone is faster. In every run both versions
+of a model ended in the same state.
+
+The times are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4.
+`examples/mesa_with_columns.py <https://github.com/a11to1n3/AMBER/blob/main/examples/mesa_with_columns.py>`_
+has both models, and ``benchmarks/run_mesa_columns.py`` times them.
+
+Watching a Mesa model
+---------------------
+
+:func:`ambr.animate` runs a Mesa model and records it for the browser player
+described on :doc:`viewer`. The model needs no changes:
+
+.. literalinclude:: viewer_schelling.py
+   :language: python
+   :start-at: from mesa.examples
 
 .. raw:: html
 
    <iframe src="viewer/schelling.html" title="Schelling player"
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
-What does not run
------------------
+The player takes the places of the agents from Mesa's cell grids, networks and
+continuous spaces, and the lines of the chart from the model's
+``DataCollector``. The recording ends early when the model sets ``running`` to
+false, as this one does once every household is content.
 
-The installed Schelling file imports ``mesa.discrete_space`` and
-``mesa.experimental.scenarios``. Point those imports at ``ambr.mesa``.
-Von Neumann grids, hex grids, and property layers other than the empty mask
-are outside this module.
+Importing Mesa through AMBER
+----------------------------
 
-The wealth tutorial on :doc:`from_mesa` uses ``do``, not ``shuffle_do``.
-With ``n=100``, ``rng=42`` and 50 steps, both frameworks end on the same
-wealth and the same richest-agent series. With ``rng=42``, a 12 by 12 grid,
-and 4 steps, Schelling ends on the same homes and the same happy-agent series.
+``ambr.mesa`` is Mesa itself with ``columns`` added: ``ambr.mesa.Model`` is
+``mesa.Model``, and ``ambr.mesa.discrete_space`` is ``mesa.discrete_space``. A
+model gives the same results in the same time with ``import mesa`` and with
+``import ambr.mesa as mesa``, so its imports need no change.
 
-Measured run times
-------------------
+API
+---
 
-Each time is the median of five runs, after one warmup of each side. A run
-builds the model and calls ``run_for``. The runs alternated which side went
-first. Python 3.13.14, Mesa 3.5.4, Apple M2 Pro, 10 cores. The one-minute
-load average was 2.74 at the start and 2.43 at the end.
-
-The models are the wealth exchange and Schelling from the adapter tests,
-including their reporters. ``ambr.mesa`` was faster on the wealth model and
-slower on Schelling.
-
-.. list-table:: Seconds for construction and ``run_for``
-   :header-rows: 1
-   :widths: 42 18 18 22
-
-   * - Run
-     - Mesa 3.5.4
-     - ``ambr.mesa``
-     - Ratio
-   * - Wealth, 10,000 agents, 50 steps
-     - 0.269
-     - 0.241
-     - 0.893
-   * - Wealth, 100,000 agents, 50 steps
-     - 3.03
-     - 2.41
-     - 0.796
-   * - Schelling, 30 by 30, 20 steps
-     - 0.0264
-     - 0.0576
-     - 2.18
-   * - Schelling, 100 by 100, 20 steps
-     - 0.383
-     - 0.659
-     - 1.72
-
-Mesa's ranges were 0.267 to 0.326, 3.01 to 3.05, 0.0256 to 0.0267, and
-0.368 to 0.389 seconds. The ``ambr.mesa`` ranges were 0.239 to 0.264, 2.40
-to 2.44, 0.0572 to 0.0583, and 0.645 to 0.719 seconds, in the same order.
-One Mesa sample of the 10,000-agent wealth run was 0.326 seconds. The other
-four samples of that run were 0.267 to 0.274 seconds.
-
-On one run of 100,000 agents and 50 steps, outside those five, the
-one-minute load average was 2.49. ``run_for`` took 2.62 seconds in
-``ambr.mesa``. The exchange took 1.24 seconds as 50 batches.
-``DataCollector.collect`` took 1.38 seconds. On the Mesa run, ``do`` took
-1.90 seconds and ``collect`` took 1.73 seconds.
-``get_agent_vars_dataframe`` then took 0.084 seconds in ``ambr.mesa`` and
-1.50 seconds in Mesa, for 5,000,000 rows.
-
-A 10-step run of that model, also outside those five, spent 0.310 seconds
-in ``collect`` and 0.028 seconds in ``get_agent_vars_dataframe`` for
-1,000,000 rows. The Mesa run spent 0.334 seconds in ``collect`` and 0.277
-seconds building that frame.
-
-Without a collector, five alternating runs of the exchange at 100,000 agents
-took 1.34 seconds in ``ambr.mesa``, from 1.32 to 1.37, and 1.53 seconds in
-Mesa, from 1.46 to 1.58. At 10,000 agents the same exchange took 0.138
-seconds, from 0.136 to 0.140, against Mesa's 0.136, from 0.133 to 0.140.
-The medians differ by 0.0020 seconds, which is smaller than Mesa's range.
-
-Schelling's happiness check reads neighbours in Python. On one 100 by 100
-run of 20 steps, outside those five, the one-minute load average was 5.61.
-``assign_state`` took 0.441 seconds of the 0.664 seconds in ``run_for``.
-The move took 0.111 seconds. ``collect`` took 0.085 seconds. Mesa's check
-took 0.211 seconds, its move 0.066 seconds, and its ``collect`` 0.087
-seconds.
+.. autofunction:: ambr.mesa.columns

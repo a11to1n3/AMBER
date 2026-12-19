@@ -96,6 +96,9 @@ AMBER extras (install what you need):
    # Results as pandas DataFrames (pandas + pyarrow)
    pip install 'ambr[pandas]'
 
+   # Columns and the browser player for Mesa models (Python 3.11 or later)
+   pip install 'ambr[mesa]'
+
    # Interactive example notebooks
    pip install 'ambr[examples]'
 

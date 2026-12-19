@@ -94,6 +94,11 @@ pandas = [
     "pandas>=1.3.5",
     "pyarrow>=7.0.0",
 ]
+# Columns and the browser player for models written with Mesa (ambr.mesa).
+# Mesa 3.2 is the oldest release on which the tests pass; it needs Python 3.11.
+mesa = [
+    "mesa>=3.2.0; python_version >= '3.11'",
+]
 docs = [
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",

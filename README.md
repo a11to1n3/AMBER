@@ -15,7 +15,7 @@ NVIDIA GPU.**
 [Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
 [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html) ·
 [Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html) ·
-[Mesa adapter](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
+[Speeding up a Mesa model](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
 [Coming from AgentPy](https://ambr.readthedocs.io/en/latest/from_agentpy.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
@@ -71,6 +71,11 @@ A rule that AMBER does not batch, such as a household that inspects its
 neighbours one at a time, runs as one Python call per agent, as in the last
 row ([protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html#mesa-style-agent-code)).
 
+**A Mesa model** can stay a Mesa model and run one step in AMBER's columns.
+With that step replaced, Mesa's Game of Life runs 14 to 20 times faster from
+10,000 cells, with the same results
+([how to](https://ambr.readthedocs.io/en/latest/mesa_adapter.html)).
+
 ## Install
 
 ```bash
@@ -80,7 +85,8 @@ pip install ambr
 Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
 (pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba),
-`ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames), and
+`ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames),
+`ambr[mesa]` (columns and the player for Mesa models), and
 `ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 To watch agents that have positions, `am.animate(model, steps=50)` runs the
@@ -99,7 +105,7 @@ A second notebook runs the model on one of Colab's GPUs:
 
 More interactive notebooks:
 
-- Mesa 3 adapter & migration: [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
+- [From Mesa to AMBER](https://ambr.readthedocs.io/en/latest/from_mesa.html), one step at a time: [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
 - [Spatial SEIR showcase](https://ambr.readthedocs.io/en/latest/examples/spatial_seir.html) (100k agents & sweep): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb)
 - [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html), each with a notebook for Colab:
   [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html),

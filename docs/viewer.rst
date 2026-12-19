@@ -18,8 +18,8 @@ Python packages beyond those AMBER installs.
    <iframe src="viewer/forest_fire.html" title="Forest fire player"
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
-See also the live interactive players embedded on :doc:`mesa_adapter`
-(unchanged Mesa 3 Schelling) and :doc:`examples/spatial_seir` (Spatial SEIR
+``animate`` also records models written with Mesa. Two more players are on
+:doc:`mesa_adapter` (the Schelling example that ships with Mesa) and :doc:`examples/spatial_seir` (Spatial SEIR
 epidemic).
 
 Display it in a notebook cell or save it:
