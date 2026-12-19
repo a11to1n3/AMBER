@@ -459,7 +459,7 @@ These scripts print their results and have no picture here.
    - Host verification: ``python scripts/run_gpu_claims.py --quick``
 
 **Ensemble / SMAC smoke**
-   GPU/CPU ensemble always; SMAC path skipped honestly without
+   GPU/CPU ensemble always; SMAC path skipped without
    ``ambr[advanced]``.
 
    - Script: ``examples/smac_batch_sir_smoke.py``

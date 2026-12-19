@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",
+  "Release gates", "Versioning policy" and "Public API surface". The release
+  steps are in the contributing guide. The benchmarks page leaves out the
+  measurements of releases before 0.9, which stay in `benchmarks/README.md`.
+- The warning of an older name, such as `model.record`, names the replacement
+  and no longer announces a removal in 1.0. All older names still work. The
+  module `ambr.deprecation_inventory`, a list for that removal, is gone.
+
 ## v0.10.0 - 2026-12-19
 
 - A model can end its run early. `self.stop()`, called in `setup()`, `step()`,

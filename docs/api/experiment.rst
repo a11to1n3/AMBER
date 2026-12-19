@@ -17,7 +17,7 @@ Experiment class
    :members:
    :undoc-members:
 
-Canonical usage::
+Usage::
 
    import ambr as am
    from ambr import Experiment, Sample, IntRange
@@ -52,8 +52,8 @@ Canonical usage::
    print(results["info"])
    print(results["model"].head().to_dicts())
 
-Legacy kwargs ``model_class=`` / ``parameters=`` still work with a
-``DeprecationWarning`` (removed in **1.0**).
+``model_class=`` and ``parameters=`` are older names of ``model_type=`` and
+``sample=``. They still work, with a ``DeprecationWarning``.
 
 Repeated runs
 ~~~~~~~~~~~~~

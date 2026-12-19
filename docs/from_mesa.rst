@@ -297,8 +297,7 @@ Speed
 Which framework is faster depends on how the rule is written. All times
 below are from an Apple M2 Pro with Python 3.13 and Mesa 3.5.4, with AMBER
 0.9.2 at commit ``9e5f99e`` for the same agent code and AMBER 0.9.0 at commit
-``9242652`` for Schelling's model. On AMBER 0.8.0, rules in the Python loop
-are much slower, and the own-field rule below is one of them.
+``9242652`` for Schelling's model.
 
 **The same agent code.** ``benchmarks/run_mesa_style.py`` runs one agent
 class in both frameworks, activated in creation order, and checks that both

@@ -27,6 +27,16 @@ def test_model_record_deprecated():
     assert m._current_step_data.get("x") == 5            # still records
 
 
+def test_the_warning_names_the_replacement():
+    m = am.Model({"show_progress": False})
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        m.record("x", 5)
+    assert [str(x.message) for x in w] == [
+        "Model.record(key, value) is deprecated since AMBER 0.4; "
+        "use record_model(key, value) or model_reporters instead."]
+
+
 def test_agentlist_select_deprecated_matches_where():
     m = am.Model({"show_progress": False})
     m.add_agents(5, x=np.arange(5, dtype=float))

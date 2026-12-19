@@ -1,5 +1,5 @@
-Reproducibility policy
-======================
+Reproducibility
+===============
 
 What AMBER guarantees
 ---------------------
@@ -58,7 +58,7 @@ Seed semantics (summary)
    * - ``self.random``
      - stdlib Random (AgentPy-shaped)
    * - ``nprandom``
-     - Legacy alias of ``rng`` (deprecated → 1.0)
+     - Older name of ``rng``, for models that come from AgentPy
    * - ``Experiment(..., iterations=k)``
      - Iteration 0 runs with the given ``seed``; iteration ``i >= 1`` with
        ``iteration_seeds(seed, k)[i]``. The ``run_seed`` column holds the

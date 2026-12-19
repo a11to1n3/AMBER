@@ -136,7 +136,7 @@ SMACOptimizer (advanced)
 
 Requires ``pip install 'ambr[advanced]'`` (SMAC + ConfigSpace).
 
-**Supported options (0.5.x):**
+**Supported options:**
 
 * ``strategy``: ``bayesian`` (default), ``random`` (RandomFacade),
   ``algorithm_configuration``
