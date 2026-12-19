@@ -9,6 +9,14 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",
+  "Release gates", "Versioning policy" and "Public API surface". The release
+  steps are in :doc:`contributing`. :doc:`benchmarks` leaves out the
+  measurements of releases before 0.9, which stay in ``benchmarks/README.md``.
+* The warning of an older name, such as ``model.record``, names the replacement
+  and no longer announces a removal in 1.0. All older names still work. The
+  module ``ambr.deprecation_inventory``, a list for that removal, is gone.
+
 [0.10.0] - 2026-12-19
 ---------------------
 

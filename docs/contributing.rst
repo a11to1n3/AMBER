@@ -67,7 +67,7 @@ Development Workflow
 
    .. code-block:: bash
 
-      git checkout -b feature/your-feature-name
+      git checkout -b feature/your-feature-name origin/dev
 
 2. **Make Changes**
 
@@ -130,7 +130,7 @@ Pull Request Guidelines
    - Ensure all tests pass
    - Update documentation
    - Add entry to changelog (if applicable)
-   - Rebase on latest main branch
+   - Branch from ``dev`` and open the pull request against ``dev``
 
 **Pull Request Description**
    - Clear title summarizing the change
@@ -144,98 +144,46 @@ Pull Request Guidelines
    - Keep PRs focused and reasonably sized
    - Be patient - reviews take time
 
-Release Process
----------------
+Releases
+--------
 
-AMBER follows semantic versioning with an explicit **pre-1.0** policy.
-Full details: :doc:`versioning` and :doc:`roadmap_1_0`.
+These steps are for maintainers.
 
-**Before 1.0 (0.x):**
+1. Set the version in ``pyproject.toml``, ``src/ambr/__init__.py``,
+   ``docs/conf.py`` and ``CITATION.cff``, and date the new section of
+   ``CHANGELOG.md`` and ``docs/changelog.rst``.
+2. Run the checks on a clean checkout:
 
-- Breaking changes may appear in minor bumps when required for honesty/API cleanup.
-- Deprecated names keep working until **1.0** (see :doc:`deprecations`).
+   .. code-block:: bash
 
-**After 1.0:**
+      pytest -q
+      ruff check src/ambr
+      mypy
+      sphinx-build -W --keep-going -b html docs docs/_build/html
+      python -m build
+      twine check dist/*
 
-- **Major** (x.0.0): Breaking public API (``ambr.__all__`` / documented behaviour)
-- **Minor** (x.y.0): Backward-compatible features
-- **Patch** (x.y.z): Backward-compatible fixes
+3. On a machine with an NVIDIA GPU and CuPy, install the wheel and run
+   ``pytest -q`` and ``python scripts/run_gpu_claims.py``. GitHub runs no GPU
+   tests unless the repository variable ``GPU_RUNNER`` names a self-hosted
+   runner with CUDA.
+4. Merge the release into ``main`` and push an annotated tag ``vX.Y.Z``. The
+   workflow ``.github/workflows/release.yml`` builds the wheel once, tests it
+   on Linux, Windows and macOS, and waits until a maintainer approves the
+   ``pypi`` environment. It then creates the GitHub release and uploads the
+   same files to PyPI through Trusted Publishing, without a token.
+5. Merge ``main`` back into ``dev``.
+6. Update ``version`` and ``sha256`` in ``packaging/conda-forge/recipe.yaml``
+   to the source file on PyPI, then build, test and check the recipe:
 
-Before tagging a release (definition of done)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   .. code-block:: bash
 
-Require **all** of the following on a clean checkout (see also
-:doc:`release_gates`):
+      rattler-build build --recipe packaging/conda-forge/recipe.yaml \
+          -c conda-forge --variant python_min=3.11
+      conda-smithy recipe-lint --conda-forge packaging
 
-.. code-block:: bash
-
-   pytest -q
-   ruff check src/ambr
-   mypy
-   sphinx-build -W --keep-going -b html docs docs/_build/html
-   python -m build
-   twine check dist/*
-
-Additionally:
-
-* Fresh wheel installation passes CPU quick starts.
-* Real CUDA verification passes (``scripts/run_gpu_claims.py`` on NVIDIA+CuPy).
-* Persistence traversal/staleness tests pass.
-* Importing AMBER does not alter Matplotlib configuration.
-* Intentional model/optimizer failures remain visible and diagnosable.
-
-Release checklist
-~~~~~~~~~~~~~~~~~
-
-1. Make sure ``dev`` is up to date with ``origin/dev`` and merged or
-   fast-forwarded into ``main`` for release.
-2. Bump the package version in ``pyproject.toml`` and update
-   ``CHANGELOG.md`` plus ``docs/changelog.rst`` (also keep
-   ``src/ambr/__init__.py`` and ``docs/conf.py`` fallbacks in sync).
-3. Run the definition-of-done commands above (or ``make release-check``).
-4. Inspect the source distribution: only package metadata and ``src/ambr``
-   should ship (benchmarks, docs sources, examples stay out of the sdist via
-   ``MANIFEST.in``; local paper drafts stay untracked via ``.gitignore`` —
-   cite the public paper, do not commit drafts).
-5. Create and push an annotated ``vX.Y.Z`` tag from the release commit on
-   ``main``. The ``Release`` workflow (``.github/workflows/release.yml``):
-
-   * validates tag vs ``project.version`` and proves the version is absent
-     from PyPI
-   * builds the wheel once and runs the CPU matrix against that wheel
-     (GitHub CUDA is optional and does not block publish)
-   * attaches artifacts to a GitHub Release after maintainer approval
-   * publishes to **PyPI** via Trusted Publishing (OIDC)
-
-PyPI Trusted Publishing (one-time, preferred)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Do **not** paste API tokens into chat or commit them. Configure OIDC once:
-
-1. On PyPI: `Publishing settings for ambr
-   <https://pypi.org/manage/project/ambr/settings/publishing/>`_
-2. Add a **GitHub** trusted publisher with:
-
-   * Owner: ``a11to1n3``
-   * Repository: ``AMBER``
-   * Workflow name: ``release.yml``
-   * Environment name: ``pypi``
-
-3. On GitHub: Environment ``pypi`` already exists on this repo
-   (Settings → Environments). Optional: require reviewers before deploys.
-
-**Status (repo side):** GitHub Environment ``pypi`` is configured; the
-``Release`` workflow requests OIDC (``id-token: write``). **You must still
-add the matching Trusted Publisher row on PyPI** (step 1–2) if the next tag
-should upload automatically — that step requires project-owner login on
-pypi.org and cannot be done from CI alone.
-
-If Trusted Publishing is not configured yet, you can still upload manually
-with a *project-scoped* token (``twine upload``) and then switch to OIDC.
-Revoke any token that has been exposed.
-
-Lint & type checks
-~~~~~~~~~~~~~~~~~~
+Lint and type checks
+--------------------
 
 CI runs a dedicated **Ruff + mypy** job on every PR:
 
@@ -246,24 +194,8 @@ CI runs a dedicated **Ruff + mypy** job on every PR:
 
 ``make lint`` / ``make type-check`` wrap the same tools for local use.
 
-
-History rewrite (2026-07)
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The repository history was rewritten once to drop large notebook outputs,
-paper drafts, and other local-only blobs (``.git`` ~160 MB → ~3 MB on a
-fresh clone). If your local clone predates that rewrite::
-
-   git fetch origin
-   git checkout dev
-   git reset --hard origin/dev
-   # or re-clone: git clone https://github.com/a11to1n3/AMBER.git
-
-Do **not** merge old local branches that still contain the pre-rewrite
-history without rebasing onto the new ``origin/dev``.
-
-Repo hygiene
-~~~~~~~~~~~~
+Files in the repository
+-----------------------
 
 * Install git hooks once: ``pip install -e ".[dev]" && pre-commit install``
   (or ``make pre-commit-install``). Commits then run **nbstripout** (strip

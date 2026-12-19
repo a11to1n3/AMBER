@@ -187,11 +187,11 @@ class Sample:
 class Experiment:
     """Run many parameter combinations of one model class.
 
-    Canonical constructor::
+    Usage::
 
         Experiment(model_type=MyModel, sample=Sample({...}, n=10), iterations=1)
 
-    Legacy aliases (deprecated → 1.0)::
+    ``model_class=`` and ``parameters=`` are older names of the two arguments::
 
         Experiment(model_class=MyModel, parameters=sample, iterations=1)
 

@@ -1,7 +1,9 @@
 API Reference
 =============
 
-This section provides detailed documentation for all AMBER classes, functions, and modules.
+These pages describe the classes and functions of AMBER. The supported names
+are those in ``ambr.__all__`` and the ones described here. Modules and methods
+whose names start with an underscore can change without notice.
 
 Core Components
 ---------------
@@ -44,8 +46,6 @@ Advanced
    lanes
    gpu
    gpu_ensemble
-   scheduling
-   viz
 
 Quick Reference
 ---------------
@@ -121,7 +121,7 @@ Quick Reference
 * :func:`ambr.smac_batch_calibrate` - SMAC over a batched ensemble
   (``ambr[advanced]``)
 
-**Activation & viz (0.5):**
+**Activation and plots:**
 
 * :func:`ambr.activate` / :meth:`ambr.Model.activate_agents` - OOP activation
   helpers (not a schedule proof); see :doc:`scheduling`

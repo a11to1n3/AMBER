@@ -3,7 +3,7 @@ GPU backend
 
 AMBER's GPU support has two layers:
 
-1. **Native placement (0.4.4, preferred for a single large run)** —
+1. **Native placement (preferred for a single large run)** —
    ``model.gpu().run()`` on a ``Model`` with ordinary agent rules or explicit
    vectorized operations. AMBER batches eligible agent calls and keeps their
    numeric columns on the device until host code needs them.

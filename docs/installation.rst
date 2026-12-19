@@ -4,9 +4,8 @@ Installation
 Requirements
 ------------
 
-AMBER is officially tested and supported on Python 3.10–3.14
-(``requires-python = ">=3.10"``). Later versions may install but are not
-declared support targets until the release wheel matrix covers them.
+AMBER needs Python 3.10 or newer. Every release is tested on Python 3.10 to
+3.14.
 
 Core dependencies:
 
@@ -31,6 +30,10 @@ Install or upgrade the published package with pip.
    python -m pip install --upgrade ambr
 
 This will install AMBER and all required dependencies.
+
+A new release can change how a model behaves. The :doc:`changelog` lists the
+changes of each release, and :doc:`reproducibility` says how to keep results
+that can be repeated.
 
 Install from Source
 -------------------
@@ -169,7 +172,6 @@ Getting Help
 
 If you encounter issues:
 
-1. Check the `GitHub Issues <https://github.com/a11to1n3/AMBER/issues>`_
-2. Read the documentation thoroughly
-3. Open a new issue with a minimal reproducible example
-   (there is no separate community forum)
+1. Search the `GitHub issues <https://github.com/a11to1n3/AMBER/issues>`_
+2. Ask in the `GitHub discussions <https://github.com/a11to1n3/AMBER/discussions>`_
+3. Report an error in a new issue, with a short example that shows it

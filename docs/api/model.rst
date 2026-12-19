@@ -61,11 +61,10 @@ Key Methods
 * ``add_agents(n, agent_class=None, **columns)`` - Add ``n`` agents and
   return a view of them; ``model.agents`` lists every agent of the model
 * ``add_agent(agent)`` - Add a new agent to the model
-* ``update_agent_data(agent_id, data)`` - Update data for a specific agent
 * ``get_agent_data(agent_id)`` - Retrieve data for a specific agent
 * ``record_model(name, value)`` - Record a model-level metric
 
-**Execution / placement (0.4.4):**
+**Execution and placement:**
 
 * ``cpu(mode=None)`` - Place the next ``run`` on CPU (optional
   ``mode='vectorized'|'oop'``); returns ``self`` for chaining
@@ -76,8 +75,7 @@ Key Methods
   AMBER does not verify that label (requires ``contract="off"``)
 * ``revoke_fast_path_approval()`` - Return the instance to the general runner
 * ``run(...)`` - Execute the full simulation and return results.
-  Accepts ``device=``, ``mode=``, ``contract=``; legacy ``backend=`` still
-  works but is deprecated
+  Accepts ``device=``, ``mode=`` and ``contract=``
 * ``run_step()`` - Execute a single time step
 * ``compare_modes(against=("vectorized",), **options)`` - Run fresh models
   built from this model's class and parameters in the Python loop and in

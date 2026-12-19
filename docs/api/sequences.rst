@@ -10,13 +10,13 @@ the same attribute/assignment protocol — column reads return Polars Series
 sourced from ``model.agents_df`` on CPU, and column writes go through
 ``Model._set_frame`` (contract-observed when enabled).
 
-Under ``model.gpu().run()`` (0.4.4), numeric columns are **device-resident**
+Under ``model.gpu().run()``, numeric columns are **device-resident**
 for the vectorized step body; the same ``where`` / column assign /
 ``scatter_add`` idiom applies. Host Polars is synced at step boundaries when
 the contract or reporters need a CPU snapshot. ``agents.array(...)`` is
 flagged as ``uncertified_mutable_borrow`` when the contract is on.
 
-Canonical operations on a view:
+The main operations on a view:
 
 * **Read** — ``view.col``, ``view.numpy('x', 'y')``, ``view.frame`` / ``view.ids``
 * **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (several columns)
@@ -24,7 +24,7 @@ Canonical operations on a view:
 * **Tensor** — ``view.borrow(col)`` / ``view.commit(**cols)``
 
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
-``Population.set_agent_value`` / ``batch_update*`` (deprecated aliases).
+``Population.set_agent_value`` / ``batch_update*``, which are older names.
 
 ``view.set(x=…, y=…)`` writes all its columns in one table update when no
 value is a Polars expression. A Polars expression as a value, as in
@@ -121,7 +121,7 @@ AgentList
    :show-inheritance:
 
 The full population view. Lives at ``model.agents`` and acts as both the
-entry point for vectorized queries and a legacy list of ``Agent`` objects.
+entry point for vectorized queries and a list of ``Agent`` objects.
 
 **Vectorized usage (preferred):**
 
@@ -135,7 +135,7 @@ entry point for vectorized queries and a legacy list of ``Agent`` objects.
    recipients = model.rng.choice(model.agents.ids.to_numpy(), size=50)
    model.agents.at[recipients].scatter_add(wealth=1)
 
-**Legacy list usage (still supported):**
+**As a list of agents:**
 
 .. code-block:: python
 
