@@ -433,11 +433,12 @@ Large-scale & Colab notebooks
    - Notebook: `examples/spatial_seir_sweep.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`_
      (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`__)
 
-**Mesa 3 compatibility & migration**
-   Run unchanged Mesa 3 Wealth and Schelling models via ``import ambr.mesa as mesa``,
-   watch Schelling with ``am.animate()``, and rewrite the exchange into native
-   vectorized columns. See :doc:`../mesa_adapter`.
+**From Mesa to AMBER**
+   Mesa's Game of Life with its step in columns, Mesa's Schelling example in
+   the browser player, and the wealth exchange written in AMBER. See
+   :doc:`../mesa_adapter` and :doc:`../from_mesa`.
 
+   - Script: `examples/mesa_with_columns.py <https://github.com/a11to1n3/AMBER/blob/main/examples/mesa_with_columns.py>`_
    - Notebook: `examples/from_mesa.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`_
      (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb>`__)
 

@@ -9,6 +9,25 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* ``ambr.mesa`` is rebuilt. It was a second implementation of a part of Mesa, on
+  which one of the 32 example models of Mesa 3.5.4 and mesa-examples ran. It is
+  now Mesa itself, so every Mesa model runs under ``import ambr.mesa as mesa``,
+  with Mesa's results and in Mesa's time. Two things make it useful:
+
+  * ``ambr.mesa.columns(self.agents, "wealth")`` gives the agents of a Mesa model
+    as AMBER columns for a ``with`` block and assigns the changes to the agents.
+    With its step in such a block, Mesa's Game of Life runs 14 to 20 times
+    faster from 10,000 cells, and Mesa's Schelling example 1.7 to 2.1 times
+    faster from about 8,000 households, with the same states.
+  * ``am.animate(model)`` records any Mesa model whose agents have a place on a
+    cell grid, a network or a continuous space. See
+    :doc:`mesa_adapter`.
+
+* The extra ``ambr[mesa]`` installs Mesa 3.2 or later. ``ambr.mesa`` now needs
+  Mesa, and an AMBER method on a model from ``ambr.mesa``, such as
+  ``model.run()``, is gone: such a model is a Mesa model.
+* :doc:`from_mesa` starts with a table of when AMBER is faster than Mesa and
+  when it is slower.
 * The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",
   "Release gates", "Versioning policy" and "Public API surface". The release
   steps are in :doc:`contributing`. :doc:`benchmarks` leaves out the

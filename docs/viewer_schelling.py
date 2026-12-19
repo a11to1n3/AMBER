@@ -11,6 +11,6 @@ recording = am.animate(
     palette={0: "#0072B2", 1: "#D55E00"},
     labels={0: "group 0", 1: "group 1"},
     chart=["pct_happy"],
-    title="Mesa's Schelling example",
+    title="Schelling in Mesa",
     fps=6,
 )

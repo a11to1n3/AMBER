@@ -234,8 +234,13 @@ def animate(
     plus the last step. ``animate`` runs the model itself, so it takes a model
     that has not run yet; one that has run part of the way goes on from there.
 
+    ``model`` can also be a model written with Mesa 3. ``animate`` then calls
+    its ``step()`` until ``steps`` is reached or ``running`` is false, and
+    takes the agents' places from the model's grid, network or continuous
+    space and the chart from its ``DataCollector``. ``run_kwargs`` are refused.
+
     Args:
-        model: The model to run.
+        model: The model to run, written with AMBER or with Mesa.
         steps: Number of steps, as in :meth:`~ambr.Model.run`.
         x, y, z: Agent columns holding coordinates. ``z`` gives a 3D view.
             Without ``x``/``y`` columns, agents are placed by the model's

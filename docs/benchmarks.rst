@@ -58,6 +58,15 @@ The three models differ in detail, so the runner compares what a step costs
 and not the states. :doc:`from_mesa` has the table, and
 ``benchmarks/README.md`` the protocol and the command.
 
+Mesa models with one step in columns
+------------------------------------
+
+``benchmarks/run_mesa_columns.py`` times two examples that ship with Mesa, the
+Game of Life and Schelling's model, next to the same Mesa models with one step
+in an ``ambr.mesa.columns`` block. Both versions of a model must end in the
+same state. :doc:`mesa_adapter` has the table, and ``benchmarks/README.md``
+the protocol and the command.
+
 Column and GPU modes next to Mesa
 ---------------------------------
 
