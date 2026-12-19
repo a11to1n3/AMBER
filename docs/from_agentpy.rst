@@ -26,7 +26,7 @@ How the names map
 * ``agents.random()`` returns an agent id. ``agents.random_agent()`` returns the agent.
 * ``record_model(key, value)`` stores a model value for the current step. ``record(key, value)`` is the deprecated spelling and still requires the value. AgentPy's ``record(key)`` reads the attribute of that name.
 * AgentPy runs ``update`` at step 0 and after every step. AMBER runs ``update`` only after a step. A value from before the first step is computed at the end of ``setup``.
-* AgentPy's ``stop`` ends the run early. AMBER finishes the requested steps. In the models below, a step with nothing left to do changes nothing, so the reported result matches a run that stopped early.
+* ``self.stop()`` ends the run after the current step in both. ``results.info["steps"]`` gives the number of steps taken.
 * ``results.model`` is a Polars table of the recorded model values. ``results.agents`` is the agents at the end of the run.
 * A coordinate or an array stored on an agent comes back as a list. Use ``tuple`` before a coordinate is a dictionary key, and ``numpy.asarray`` before arithmetic on an array. A float stays a float.
 * The grid programs below keep a dictionary from coordinate to agent, as the :doc:`examples/index` gallery does. The flocking program uses ``SpaceEnvironment``. The virus program uses ``NetworkEnvironment``.
@@ -317,6 +317,8 @@ The same rules in AMBER:
 
        def update(self):
            self._tally()
+           if self.shares[1] == 0:
+               self.stop()
 
        def end(self):
            self.final = self.shares[1] + self.shares[2]
@@ -477,11 +479,11 @@ Polarization is the length of the mean unit velocity. It is 0 when the headings 
 
    if __name__ == "__main__":
        start, end = main()
-       print(f"{start:.3f} {end:.3f}")
+       print(f"{start:.3f} {end:.1f}")
 
 .. code-block:: text
 
-   0.068 0.937
+   0.068 0.9
 
 The same rules in AMBER:
 
@@ -622,11 +624,13 @@ Reading a neighbor's position or velocity looks the value up in the agent table.
 Each step copies the lists once and passes the copied position to ``get_neighbors``.
 AgentPy's ``move_by`` clamps a boid to the space. The AMBER rule clamps in ``update_position``.
 The starting polarization is stored at the end of ``setup``, before any step. AgentPy's ``update`` at step 0 is empty, so the boids are still on their starting headings.
-The AMBER line prints the end to one decimal. The third decimal of that value is not the same on every machine.
+Both programs print the end to one decimal, because the value depends on the processor and the NumPy version.
+Both can change how the last digit of a sum is rounded, and in this model such a difference grows from step to step.
 
-Across seeds 1 to 5 the ending polarization is 0.876 to 0.937 in AgentPy and 0.623 to 0.927 in AMBER.
-On every seed the flock is more aligned at the end than at the start, and every ending value is above one half.
-The wider range contains the gap between the means.
+Across seeds 1 to 5 the ending polarization is 0.876 to 0.937 in AgentPy and 0.623 to 0.927 in AMBER on a computer with an Apple processor.
+On a second computer, with an x86 processor, it is 0.223 to 0.945 in AgentPy and 0.717 to 0.925 in AMBER.
+On every seed the flock is more aligned at the end than at the start.
+On both computers the wider range contains the gap between the means.
 
 The gallery :ref:`flocking model <example-flocking>` is a Reynolds flock on a square, written as one method broadcast to every boid.
 
@@ -781,6 +785,8 @@ The same rules in AMBER:
 
        def update(self):
            self.agents.update_happiness()
+           if all(agent.happy for agent in self.agents):
+               self.stop()
 
        def segregation(self):
            return round(sum(agent.share_similar for agent in self.agents) / self.n, 2)
@@ -812,7 +818,7 @@ The same rules in AMBER:
 The grid is a dictionary of cells. A coordinate stored on the agent comes back as a list, so the move converts it with ``tuple`` before using it as a key.
 The eight surrounding cells are the neighbors AgentPy's grid uses by default.
 Happiness is set at the end of ``setup``. AgentPy's ``update`` also runs before the first step, on the same placement, and sets the same happiness.
-AgentPy stops when everyone is happy. Later AMBER steps find nobody to move.
+Both programs stop when everyone is happy.
 
 Across seeds 1 to 5 the ending mean is 0.73 to 0.78 in AgentPy and 0.74 to 0.82 in AMBER.
 On every seed the ending mean is at least the starting mean.
@@ -912,7 +918,7 @@ The same rules in AMBER:
        def step(self):
            burning = [tree for tree in self.agents if tree.condition == 1]
            if not burning:
-               return
+               self.stop()
            for tree in burning:
                x, y = tree.pos
                for dx in (-1, 0, 1):
@@ -942,7 +948,7 @@ The same rules in AMBER:
 ``AgentList`` needs an agent class when it creates agents, so the trees are a ``Tree`` subclass.
 The parameter is named ``density`` so it can be read as ``self.p.density``. The notebook's key is ``Tree density``.
 The fire starts on the cells with second coordinate 0 or 1, the cells in the notebook's slice.
-AgentPy stops when no tree is burning. The AMBER step returns in that case, and the remaining steps do the same.
+Both programs stop when no tree is burning.
 
 At density 0.6 both programs burn 0.981 to 1.000 of the trees.
 The fire reaches almost every tree, so the figure sits above the density where the fire dies out.

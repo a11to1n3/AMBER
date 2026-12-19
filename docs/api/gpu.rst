@@ -62,11 +62,39 @@ are given).
 
 For many short replicate runs (calibration), see :doc:`gpu_ensemble`.
 
-With CuPy 14.0 or older, ``scatter_add`` and ``scatter_max`` on an Int64
-column raise ``TypeError`` in a GPU run: these versions cannot reduce into
-signed 64-bit integers at given positions. On a Float64 column both work, and
-CuPy 14.1 accepts both column types.
-The 0.9.0 CUDA release checks passed with Python 3.11.4 and CuPy 14.1.1 on an RTX 3090.
+In a GPU run ``self.rng`` draws on the device. It has the methods of CuPy's
+``Generator`` and these methods of NumPy's, which CuPy lacks:
+
+* ``choice`` (also with weights ``p``), ``permutation``, ``permuted`` and
+  ``shuffle``;
+* ``normal``, ``lognormal``, ``laplace``, ``logistic``, ``gumbel``,
+  ``rayleigh``, ``weibull``, ``pareto``, ``triangular``, ``standard_cauchy``,
+  ``standard_t`` and ``negative_binomial``.
+
+They follow the same distributions as in NumPy and take the same arguments,
+except that ``choice`` has no ``axis`` and no ``shuffle``. The draws differ from those of a CPU run with the same seed. ``multinomial``,
+``multivariate_normal``, ``vonmises``, ``wald``, ``zipf`` and a few rarer
+methods are missing. ``setup()`` runs on the CPU before the columns move to
+the GPU, so it can use them.
+
+``self.agents.array(name)`` returns a device array for every numeric column
+and for Boolean columns without nulls. The array of a numeric column that
+``setup()`` creates is the column itself, so a change in place changes the
+agents. Boolean columns, columns with nulls and columns that a step adds are
+kept on the host and copied at each call, so a change to such an array does
+not reach the column: write it back with ``self.agents.name = array``. To
+keep a column on the device, create it in ``setup()``, and store a flag as a
+0/1 integer. A Boolean column with nulls has no device type and stays a NumPy
+array; ``setup()`` can give every agent a value.
+
+``add_agents`` and ``self.agents_df = table`` work during a GPU run. Both
+copy the columns to the host and back, which takes time in a model that uses
+them in every step.
+
+``scatter_add`` and ``scatter_max`` accept every integer and float column.
+Integer sums and all maxima are equal to those of a CPU run. Sums of floats
+can differ in the last digits, because the GPU adds them in another order.
+The 0.10.0 CUDA release checks passed with Python 3.11.4 and CuPy 14.1.1 on an RTX 3090.
 
 Keyed random draws
 ------------------

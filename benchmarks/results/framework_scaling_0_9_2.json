@@ -1,0 +1,5387 @@
+{
+ "title": "AMBER 0.9.2 and seven agent-based modelling frameworks on the matched-rule workloads (RTX 5090)",
+ "package": "ambr==0.9.2",
+ "wheel_sha256": "731eb6db2a027ea352471eb156788bebbc3e18eefbb9164b857552f612d8c3da",
+ "amber_git_revision": "95333950fe8b06de2f1d7e2b844231780c24b95c",
+ "peer_versions": {
+  "Mesa": [
+   "3.5.1"
+  ],
+  "AgentPy": [
+   "0.1.5"
+  ],
+  "Melodie": [
+   "1.1.1"
+  ],
+  "SimPy": [
+   "4.1.2"
+  ],
+  "mesa-frames": [
+   "0.1.0a0"
+  ],
+  "Agents.jl": [
+   "7.0.3"
+  ],
+  "FLAME GPU 2": [
+   "2.0.0rc4+cuda130"
+  ]
+ },
+ "agents_jl_port": "agents_port_tuned.jl (types and containers tuned; same rules and draw order)",
+ "seed": 42,
+ "steps": 50,
+ "warmups": 2,
+ "retained_runs": 5,
+ "guard_seconds": 600,
+ "timing_scope": "construction, setup, 50 steps, per-step statistics, End, host state export; imports and post-timer checks excluded",
+ "machine": {
+  "cpu": "AMD EPYC 7K62 48-Core Processor",
+  "gpu": "NVIDIA GeForce RTX 5090, 595.112.07, 32607 MiB, 400.00 W, 600.00 W, 3135 MHz",
+  "affinity": [
+   0,
+   1,
+   2,
+   3
+  ],
+  "pinning": "CPUs 0-3 (four physical cores of one core complex), POLARS_MAX_THREADS=4, BLAS/OpenMP threads 1, JULIA_NUM_THREADS=4, one job at a time",
+  "kernel": "Linux 5.15.0-176-generic x86_64 GNU/Linux",
+  "thp": "always [madvise] never",
+  "cgroup": {
+   "cpu_max_v2": null,
+   "memory_max_v2": null,
+   "cfs_quota_us": "4608000",
+   "cfs_period_us": "100000",
+   "memory_limit_bytes": "91573190656",
+   "cpuset": "0-95"
+  },
+  "python": {
+   "framework": "Python 3.12.3",
+   "amber": "Python 3.12.3"
+  },
+  "nvcc": "Build cuda_13.4.r13.4/compiler.38855100_0"
+ },
+ "gates": {
+  "AMBER modes": "ALL_MODE_AGREEMENT_CHECKS_PASSED 1007",
+  "Mesa": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "AgentPy": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "Melodie": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "SimPy": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "mesa-frames": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "Agents.jl": {
+   "cases": 1007,
+   "passed": 1007
+  },
+  "FLAME GPU 2": {
+   "cases": 1007,
+   "passed": 1007
+  }
+ },
+ "sources_sha256": {
+  "drivers/DESIGN.md": "f3dcdb25d059a65aa9709277f764e05d369d626eae9be58b2dddefcba51e9350",
+  "drivers/agents_port_tuned.jl": "0b27751514446ea2dd34020014abd8b72bb8016c1a1a3230baa9dce31abee877",
+  "drivers/run092.py": "b06afedac31e8e302848e5e899c1408786b3506eed1674ead8f5376c1c4cd53b",
+  "drivers/tuned_driver.py": "06bc883db2231d47acff55450613679a1dee9e5433dd0153ad24ffcbc708199e",
+  "peers/source/frameworks/time_framework.py": "9e583b60ab94b1a885f8b36886c5ee84ecb149e441705b569ea610e040594940",
+  "peers/source/frameworks/gate.py": "a99ff9c98377ebc2e4f7b393e8253ea97986bac1783f2e318678fe4d04b87d02",
+  "peers/source/frameworks/common.py": "ffa323cc057b46f3c94575ba142a7afad3e5ff4e42cfafaad1b6342e7b9881c0",
+  "peers/source/frameworks/python_ports.py": "c3ab91d60cbd9575ed38449e98c6d51ec4edd82e746a6274843bf8b626feced9",
+  "peers/source/frameworks/flame_port.py": "c349300d42e27f3ff471d480028a09d6f37e94e954da5e196eb1d6aff126c816",
+  "peers/source/frameworks/agents_port.jl": "d44daf18a36799fdd07e333e6235270b9569dcb67f293a81841a9b4f8e1f9e6c",
+  "amber/cpu-modes/modes/time_cpu_modes.py": "5e6e14f5dea22b199f1ed817dc0a1d83100e0a99f77798ddef05a47db13607e2",
+  "amber/cpu-modes/modes/check_mode_agreement.py": "939006f9ff3f4c7de4841bf19f741fd46e562f81e3c95cc42c70e6ffd03dd24b",
+  "amber/cpu-modes/modes/matched_cpu_models.py": "24c030e944904a956f759d43b3280bc5acb26a10b6fb671db919d43afd40c311",
+  "amber/site/sitecustomize.py": "a4563eaf7f7e33e52f616765c367222c220179bf66f7aae2d5052b35d248d152",
+  "amber/gpu-repo-min/experiments/time_public_gpu.py": "66ec46a67fe289dc5f982af59e7df8fbf93edaa84efca848d340561ad71f4821",
+  "amber/gpu-repo-min/benchmarks/models/_schelling_core.py": "3859c2d77db0bcd4d046e9b605130025e1f99f0402e7d83e018094f2a387860e",
+  "amber/gpu-repo-min/benchmarks/models/amber_gpu_scale_models.py": "589a5766cd9a0194f50ad6d4202293017484912257ae8ba4ba9180176e1415c0",
+  "amber/gpu-repo-min/benchmarks/models/amber_models.py": "27536cfdfa1ec2fc4d6d1d6e4296cf8df91408241bcbf71762d97a51007fe656",
+  "inputs/ambr-0.9.2-py3-none-any.whl": "731eb6db2a027ea352471eb156788bebbc3e18eefbb9164b857552f612d8c3da",
+  "inputs/archived-amber-pip-freeze.txt": "a0b8c90c92bfe278cd5d12f8bc8a8e5a91856fd6b1bba26fcbaa197a62d3fd61",
+  "inputs/archived-peers-pip-freeze.txt": "7192f5792235d7ed77282819da6e23cf555f41fa5a8b6c0061bf4f09b00a1f52",
+  "inputs/fresh-framework-comparison.bundle": "b192da12c4db8bef929634804eefe0d00b8feaadd1c6f1d18f3efd30c7bb41f7",
+  "inputs/matched-cpu-modes.bundle": "54bb9bebe5c1cff86546dafe094e176f50434557bac0ccedfff83cd695dfbb18",
+  "inputs/sitecustomize.py": "a4563eaf7f7e33e52f616765c367222c220179bf66f7aae2d5052b35d248d152"
+ },
+ "git_heads": {
+  "peers": "bd294dabc98faa16bd60afa0a3f52534b5b4ee0c",
+  "cpu-modes": "a2c545651f99f212d99dc09b72c3376f1071fd74"
+ },
+ "pip_framework": [
+  "agentpy==0.1.5",
+  "astunparse==1.6.3",
+  "blinker==1.9.0",
+  "chardet==7.6.0",
+  "click==8.5.0",
+  "cloudpickle==3.1.2",
+  "contourpy==1.3.3",
+  "cupy-cuda13x==13.6.0",
+  "cycler==0.12.1",
+  "dill==0.4.1",
+  "et_xmlfile==2.0.0",
+  "fastrlock==0.8.3",
+  "Flask==3.1.3",
+  "flask-cors==6.0.5",
+  "flask-sock==0.7.0",
+  "fonttools==4.66.1",
+  "greenlet==3.5.6",
+  "h11==0.16.0",
+  "iniconfig==2.3.0",
+  "itsdangerous==2.2.0",
+  "Jinja2==3.1.6",
+  "joblib==1.6.0",
+  "kiwisolver==1.5.1",
+  "llvmlite==0.44.0",
+  "MarkupSafe==3.0.3",
+  "matplotlib==3.11.2",
+  "Melodie==1.1.1",
+  "Mesa==3.5.1",
+  "mesa_frames==0.1.0a0",
+  "multiprocess==0.70.19",
+  "networkx==3.7",
+  "numba==0.61.2",
+  "numpy==1.26.4",
+  "openpyxl==3.1.5",
+  "packaging==26.3",
+  "pandas==3.0.6",
+  "pillow==12.3.0",
+  "pluggy==1.6.0",
+  "plumbum==2.0.2",
+  "polars==1.44.2",
+  "polars-runtime-32==1.44.2",
+  "pprintast==1.2.1",
+  "pyarrow==25.0.1",
+  "pyflamegpu==2.0.0rc4+cuda130",
+  "Pygments==2.21.0",
+  "pyparsing==3.3.3",
+  "pytest==8.4.2",
+  "python-dateutil==2.9.0.post0",
+  "rpyc==6.0.2",
+  "SALib==1.4.8",
+  "scikit-opt==0.6.6",
+  "scipy==1.17.1",
+  "seaborn==0.13.2",
+  "simple-websocket==1.1.0",
+  "simpy==4.1.2",
+  "six==1.17.0",
+  "SQLAlchemy==2.0.43",
+  "SQLAlchemy-Utils==0.42.1",
+  "tqdm==4.70.1",
+  "typing_extensions==4.16.0",
+  "Werkzeug==3.1.9",
+  "wheel==0.48.0",
+  "wsproto==1.3.2"
+ ],
+ "pip_amber": [
+  "ambr @ file:///root/b092/inputs/ambr-0.9.2-py3-none-any.whl#sha256=731eb6db2a027ea352471eb156788bebbc3e18eefbb9164b857552f612d8c3da",
+  "cuda-pathfinder==1.9.1",
+  "cupy-cuda12x==14.2.0",
+  "iniconfig==2.3.1",
+  "llvmlite==0.46.0",
+  "networkx==3.6.1",
+  "numba==0.64.0",
+  "numpy==2.1.0",
+  "packaging==26.4",
+  "pluggy==1.7.0",
+  "polars==1.44.2",
+  "polars-runtime-32==1.44.2",
+  "Pygments==2.21.0",
+  "pytest==9.1.1",
+  "scipy==1.18.0"
+ ],
+ "julia_project_sha256": {
+  "Project.toml": "224d48e2cbf84ae214e4f6f53543bddb1ee0701ea33ffb56de8fa05195b1d4f5",
+  "Manifest.toml": "14ad68e29fcff78a1a088aea104f52702ff6901075b6d9b2396279345e5be3dd"
+ },
+ "setup_freeze_diffs_bytes": {
+  "amber-pip-freeze.diff": 0,
+  "peers-pip-freeze.diff": 0
+ },
+ "started_utc": "2026-12-16T23:31:25.375673+00:00",
+ "finished_utc": "2026-12-17T17:43:14.346214+00:00",
+ "jobs": [
+  {
+   "name": "import_check_gpu",
+   "exit_code": 0,
+   "wall_seconds": 3.1
+  },
+  {
+   "name": "import_check_cpu_mode",
+   "exit_code": 0,
+   "wall_seconds": 3.2
+  },
+  {
+   "name": "gate_amber_modes",
+   "exit_code": 0,
+   "wall_seconds": 78.1
+  },
+  {
+   "name": "gate_mesa",
+   "exit_code": 0,
+   "wall_seconds": 60.0
+  },
+  {
+   "name": "gate_agentpy",
+   "exit_code": 0,
+   "wall_seconds": 61.1
+  },
+  {
+   "name": "gate_melodie",
+   "exit_code": 0,
+   "wall_seconds": 61.3
+  },
+  {
+   "name": "gate_simpy",
+   "exit_code": 0,
+   "wall_seconds": 60.1
+  },
+  {
+   "name": "gate_mesa_frames",
+   "exit_code": 0,
+   "wall_seconds": 56.2
+  },
+  {
+   "name": "gate_agents_jl",
+   "exit_code": 0,
+   "wall_seconds": 50.2
+  },
+  {
+   "name": "gate_flame_gpu_2",
+   "exit_code": 0,
+   "wall_seconds": 706.0
+  },
+  {
+   "name": "amber_gpu",
+   "exit_code": 0,
+   "wall_seconds": 76.6
+  },
+  {
+   "name": "amber_vectorized_cpu_wealth",
+   "exit_code": 0,
+   "wall_seconds": 406.0
+  },
+  {
+   "name": "amber_vectorized_cpu_walk",
+   "exit_code": 0,
+   "wall_seconds": 132.6
+  },
+  {
+   "name": "amber_vectorized_cpu_sir",
+   "exit_code": 0,
+   "wall_seconds": 4139.5
+  },
+  {
+   "name": "amber_vectorized_cpu_schelling",
+   "exit_code": 0,
+   "wall_seconds": 718.5
+  },
+  {
+   "name": "amber_oop_cpu_wealth",
+   "exit_code": 0,
+   "wall_seconds": 1587.4
+  },
+  {
+   "name": "amber_oop_cpu_walk",
+   "exit_code": 0,
+   "wall_seconds": 3414.1
+  },
+  {
+   "name": "amber_oop_cpu_sir",
+   "exit_code": 0,
+   "wall_seconds": 1462.8
+  },
+  {
+   "name": "amber_oop_cpu_schelling",
+   "exit_code": 0,
+   "wall_seconds": 4055.0
+  },
+  {
+   "name": "mesa_wealth",
+   "exit_code": 0,
+   "wall_seconds": 1215.4
+  },
+  {
+   "name": "mesa_walk",
+   "exit_code": 0,
+   "wall_seconds": 3612.6
+  },
+  {
+   "name": "mesa_sir",
+   "exit_code": 0,
+   "wall_seconds": 1324.2
+  },
+  {
+   "name": "mesa_schelling",
+   "exit_code": 0,
+   "wall_seconds": 4115.6
+  },
+  {
+   "name": "agentpy_wealth",
+   "exit_code": 0,
+   "wall_seconds": 1201.2
+  },
+  {
+   "name": "agentpy_walk",
+   "exit_code": 0,
+   "wall_seconds": 3635.6
+  },
+  {
+   "name": "agentpy_sir",
+   "exit_code": 0,
+   "wall_seconds": 1328.4
+  },
+  {
+   "name": "agentpy_schelling",
+   "exit_code": 0,
+   "wall_seconds": 4068.5
+  },
+  {
+   "name": "melodie_wealth",
+   "exit_code": 0,
+   "wall_seconds": 4097.3
+  },
+  {
+   "name": "melodie_walk",
+   "exit_code": 0,
+   "wall_seconds": 3439.1
+  },
+  {
+   "name": "melodie_sir",
+   "exit_code": 0,
+   "wall_seconds": 1304.4
+  },
+  {
+   "name": "melodie_schelling",
+   "exit_code": 0,
+   "wall_seconds": 3902.0
+  },
+  {
+   "name": "simpy_wealth",
+   "exit_code": 0,
+   "wall_seconds": 1895.6
+  },
+  {
+   "name": "simpy_walk",
+   "exit_code": 0,
+   "wall_seconds": 4019.0
+  },
+  {
+   "name": "simpy_sir",
+   "exit_code": 0,
+   "wall_seconds": 1466.6
+  },
+  {
+   "name": "simpy_schelling",
+   "exit_code": 0,
+   "wall_seconds": 1005.3
+  },
+  {
+   "name": "mesa_frames_wealth",
+   "exit_code": 0,
+   "wall_seconds": 458.8
+  },
+  {
+   "name": "mesa_frames_walk",
+   "exit_code": 0,
+   "wall_seconds": 429.3
+  },
+  {
+   "name": "mesa_frames_sir",
+   "exit_code": 0,
+   "wall_seconds": 1185.7
+  },
+  {
+   "name": "mesa_frames_schelling",
+   "exit_code": 0,
+   "wall_seconds": 866.4
+  },
+  {
+   "name": "agents_jl_wealth",
+   "exit_code": 0,
+   "wall_seconds": 334.0
+  },
+  {
+   "name": "agents_jl_walk",
+   "exit_code": 0,
+   "wall_seconds": 166.6
+  },
+  {
+   "name": "agents_jl_sir",
+   "exit_code": 0,
+   "wall_seconds": 652.6
+  },
+  {
+   "name": "agents_jl_schelling",
+   "exit_code": 0,
+   "wall_seconds": 1006.2
+  },
+  {
+   "name": "flame_gpu_2_wealth",
+   "exit_code": 0,
+   "wall_seconds": 287.6
+  },
+  {
+   "name": "flame_gpu_2_walk",
+   "exit_code": 0,
+   "wall_seconds": 363.5
+  },
+  {
+   "name": "flame_gpu_2_sir",
+   "exit_code": 0,
+   "wall_seconds": 584.6
+  },
+  {
+   "name": "flame_gpu_2_schelling",
+   "exit_code": 0,
+   "wall_seconds": 395.0
+  }
+ ],
+ "outputs_sha256": {
+  "agentpy_schelling.jsonl": "d75405b141ffd3eb203d5d3f0499fc04ef157eca06da7d3603f67e12604e3591",
+  "agentpy_schelling.log": "d8f337013837a4b69965c9dbca0e69e316523b8026901c786b4e4dc6e2eef817",
+  "agentpy_schelling.progress.json": "4ef127a5d2edd702d085bb31164e3bb2ea49e8695eb371a4f31616038f3c9051",
+  "agentpy_sir.jsonl": "9734783ef71a724c67ea998aceb9498730d53ae225a504df9a40b8da53815659",
+  "agentpy_sir.log": "711b3905a5b7917468d57a88dd7e2def1812cc5935a16a0a25e69d5e998d60a5",
+  "agentpy_sir.progress.json": "976df26ad90fba0838b4a597424119b89ef08136b9cef801456ea7b72dae78eb",
+  "agentpy_walk.jsonl": "69a4dafe6ba412ae4a63f699cbe651ec0aae56d5ee7272f84dbf8f27af461b58",
+  "agentpy_walk.log": "1a57ac7558a50be189d6e21a75ae8e3aeea391096609d0b2143ce8e09862a221",
+  "agentpy_walk.progress.json": "77cb68a91f7bed1c8dc205a83620227784a3f9db3e65b303b692d25f54c46105",
+  "agentpy_wealth.jsonl": "f579b1a052d0dc10b5df383954e353225cb5699b47bed7c6348b143873e15681",
+  "agentpy_wealth.log": "ccde8621eee0e63ca7941c0ec6fc7d3c1c9f911ff088f3227ffcf8f21e320004",
+  "agentpy_wealth.progress.json": "9395bc2a125362c6151d010c04a8c78dd47082e353a2a3048b181c3cc0162b38",
+  "agents_jl_schelling.jsonl": "5d8aa0df35b1db1335d279fec49407a72cf12b96dfb5739fb30b5b28cc0e6e27",
+  "agents_jl_schelling.log": "ce83285106ce5f7bfa2bf46be80af09f353b496d4053d13297b8816812b78ac2",
+  "agents_jl_schelling.progress.json": "c3ffb0456da6110044f77f490745b03361f6acb2b932dd7b3f99508bce36889b",
+  "agents_jl_sir.jsonl": "2f699bc943eed0b0ef6b41607daddb76f0ed2733d3f2b619f71643e2861678aa",
+  "agents_jl_sir.log": "1cb4430ca27877434dda173643127bfdbcccabde873edb12608d7413861b1aa4",
+  "agents_jl_sir.progress.json": "68bbe64a8d1b4254a8594c83b873ecd6fdca8ebf07cca407a614368d00c06005",
+  "agents_jl_walk.jsonl": "f9854336a3d5c88a7ab10f8e3374b458728f97b230a6bed6f5f9a77a90c3635e",
+  "agents_jl_walk.log": "266074508bcc262f2eb75ab44b09df0181a4d87f4421e469ef13e72065b666e0",
+  "agents_jl_walk.progress.json": "1d54b2be59c6b83d3c75ee00fd6daf09a0c55704e78bb93557d1a44d5493f849",
+  "agents_jl_wealth.jsonl": "bdd7a459354592985ebe81d9ac4fd680505bcfd09324ff5c1535f1f2d7bea142",
+  "agents_jl_wealth.log": "bc291f26a24cd1629eaf149c870810e8775a465981fc079888330745a9bf9c3b",
+  "agents_jl_wealth.progress.json": "23db593e45d22287198110af825e57c9afd8cac8cf8124742bddb16f3adb8c13",
+  "amber_gpu/public_gpu_timings.jsonl": "59686e2d6c25ba0fee3eea9ae598213e32e953fcc6a650efe59ed60fe13d6762",
+  "amber_gpu.log": "41e530bfcdccf0892fb8cb82a3bf760c0efe348afb6b191e994e0712d5975263",
+  "amber_oop_cpu_schelling.jsonl": "97ee1958a76b9a76482e9f0f413f30e7e4bd98bfa8a7be1882a617ea0c2afee1",
+  "amber_oop_cpu_schelling.log": "f40ab4e71c1051dd9eb41497b0541ad138bd2455d740c5339ad65fc79ac451a7",
+  "amber_oop_cpu_schelling.progress.json": "e17ccb92e4ab6e865a36ce4aae1dfe17aa83342fcb65f228316dc74ec13f582b",
+  "amber_oop_cpu_sir.jsonl": "f9f39162fdc2be22e2e9bdcaa290041b6f1399459707803dc5fc61419c98ee29",
+  "amber_oop_cpu_sir.log": "2ff36e38d7744f9a04310585b3fb93eed5c17fc4a4b8b98ca91ece0ea28ede4c",
+  "amber_oop_cpu_sir.progress.json": "a5e917693465cb416afa07e357dd9a021316d705937a48c966f4e771675950a3",
+  "amber_oop_cpu_walk.jsonl": "3fd7d2793db95dae1a0b4678d83ce1ee8cc6eea65ae72ce0c672eb1d5bb0ae70",
+  "amber_oop_cpu_walk.log": "198a0ccd662079839d89b164a1f925ab84eb1a96c04462bb27fa9c72b9269d2c",
+  "amber_oop_cpu_walk.progress.json": "ddec53316fc172809d09fe65dca66fb6df5d81b055410fc0fcbe94fd382d5204",
+  "amber_oop_cpu_wealth.jsonl": "43df45022931483b64de77c2875f566e0ad058bb38ced42cf130e3710cade03c",
+  "amber_oop_cpu_wealth.log": "b6c90da7aa412f2b0f32e920fa785368adff047713c6daa090f664e08ff3b4a8",
+  "amber_oop_cpu_wealth.progress.json": "799d3fbeac136bb7e05b789e1cb96a3bf0d8297ba54e75e017f10a426cddf46f",
+  "amber_vectorized_cpu_schelling.jsonl": "6e41cc7a311eb250dde3158f84bcd368ae7aa3d50696737b3f419d82ab16b7a7",
+  "amber_vectorized_cpu_schelling.log": "f13cb753dc991f82d2d583626a7e3329b3b2ec113c07b42e541f086fa4a851f7",
+  "amber_vectorized_cpu_schelling.progress.json": "615b72d9383af98fbfc37ab4df589dd78c4ddc00231aa62e0e6692b8dfe3bea6",
+  "amber_vectorized_cpu_sir.jsonl": "47fc3b02ef08b01a7667b7e7909cc715b00d503c3f3daf08019133b32ce9bb61",
+  "amber_vectorized_cpu_sir.log": "348d419a3dc6b0c8f23d6aa53c72363e7633529047e49c94357272dc145af5ba",
+  "amber_vectorized_cpu_sir.progress.json": "22ce94d99a8b42f864f507dd3e42416c6bf85a970874789d9e1f4a4127155581",
+  "amber_vectorized_cpu_walk.jsonl": "bc37d4f882d2f58ce2453e5570e47735717393dcccf7551f2adb99859f935a89",
+  "amber_vectorized_cpu_walk.log": "0e7a9e9a37a156765c8f661c012b4f81b1cf7aeaa1e0caef354c2a46180bb398",
+  "amber_vectorized_cpu_walk.progress.json": "6fb1096e6a2b5d64391c0503e8c612f2565e5912b7a2297ce1d5b23c85c75071",
+  "amber_vectorized_cpu_wealth.jsonl": "5d9197f5087d83c8453a2dfffc86412e65dca3e76219b0ae245fecfa65f7d635",
+  "amber_vectorized_cpu_wealth.log": "f6b2975003ac54f981ca6d2fe415a6357de33f6a18d3260565b4676a542e22a9",
+  "amber_vectorized_cpu_wealth.progress.json": "eca8cf7b14d46ec8f02ce364dadd02c7713f38df4d6db34f6faf690a920e74cb",
+  "flame_gpu_2_schelling.jsonl": "d3d3951b94f84b315fedd94e68f635b52429b1e2fe8ba1b6aebfca99901fc334",
+  "flame_gpu_2_schelling.log": "9537c3a4bb2b799a6c9144cc46d58393947bbcab82d7c54d3cbcf8b608da81f6",
+  "flame_gpu_2_schelling.progress.json": "9f2d2b3784e5a8ab84eeb245531471ffb894cd184323540800e57f4b86c5be9a",
+  "flame_gpu_2_sir.jsonl": "960a525b31bab41dc9c21183fed4933f3c9fc35cd91c1f79970d27dfc337734b",
+  "flame_gpu_2_sir.log": "df10fa36fcbcb3c4493dd14a955d9e7102324999e995bab4f83a883af7fad0c8",
+  "flame_gpu_2_sir.progress.json": "f2ba78d19122cb5458d4f1cd6ee588fecb3299256920425456084df12e894550",
+  "flame_gpu_2_walk.jsonl": "a29541748e5e119d215952eff890b4dfaa185219f66295f527afed09815e0dcb",
+  "flame_gpu_2_walk.log": "06e493f893ac4d29759c2273a27b189ff0966f66c4d17a2794a2e8b591b563ee",
+  "flame_gpu_2_walk.progress.json": "f12eafefb2b1ae80c70b3cac4adbcbe8f87e7cf2a3ae40f754b133e9696cd7e6",
+  "flame_gpu_2_wealth.jsonl": "4ad8c956c9909c6a2396d836e2f339507bece5f18fbeef3c3d3523721b4451b8",
+  "flame_gpu_2_wealth.log": "c7c816ba456204b00d764e67e7e915d43c5a2144449ed98c22ff87e78afae5e6",
+  "flame_gpu_2_wealth.progress.json": "95b550840c2ec47c48654a9bc48cb1c88d8548b3739841fda14449aa7bf8000e",
+  "gate_agentpy.jsonl": "ab4e009f132600979b568660413de6251f596590162bde34c602ba09c75646cb",
+  "gate_agentpy.log": "3e61f9cbeeb387a8463fdd0723b5e5e563a3cbf745798be47b380b127cf1b465",
+  "gate_agents_jl.jsonl": "84c67f6aa3455e0fe37a86034ec9a1b8773b30955e07e94be64880969ace4759",
+  "gate_agents_jl.log": "21d30a4ba87060c4dbff8f25d4984fd53b3a60e4305ba902bca198286fc1c727",
+  "gate_amber_modes.jsonl": "6107d7f99c1b036c76189b95cad46a027b7ea0f5552b6a4342b8078af73c6b17",
+  "gate_amber_modes.log": "b738b970dc82bff335be52096ecad9a3087ad16484e521e292126f7fe02f88b2",
+  "gate_flame_gpu_2.jsonl": "6e3c7fe27e4436e4c3f2bc6d6243617c26a41b79f5db7c757b665a2a92f46b2c",
+  "gate_flame_gpu_2.log": "c8022b3db6471a76b8014aee0e67da05d54331f0e18d345debd3ce625ae1abdd",
+  "gate_melodie.jsonl": "d7c138e8a3a01dce7bd341a74c0790b61f30abb6c48b2b355a8aa73348c3bf32",
+  "gate_melodie.log": "2a551987aae310c6057723c7d7e825af2127f269baed22b257332b67238729ef",
+  "gate_mesa.jsonl": "4dfc6fe0971b02631008d070c809fb680188bac15797bec81ce7b7a9117adfc5",
+  "gate_mesa.log": "ec35095c47ce12d31d0df55ce2a4212a96fa4615d7efed1cf06539d190934945",
+  "gate_mesa_frames.jsonl": "694533025b38b69b0b263cd061cfe506f6d1b38509cf1fcb8d3d452a0c6c78f3",
+  "gate_mesa_frames.log": "8366a101ba971500bc6587c2a83f2200380abcf0e7bc7b41dc5362050fb1f082",
+  "gate_simpy.jsonl": "5ecb0778f9f8b5eca3dfed8b3e3b8511f1006e9b0df84aef8cfb40671cb1c00b",
+  "gate_simpy.log": "62e24ad75ab912a8ff8195464922fd920a18e493e4973dbe258fa5b84f4269b5",
+  "import_check_cpu_mode.log": "fd1a6c4899cc10b0e544a7bf3ac8457315fc75d72be14d9056f3f37711692d42",
+  "import_check_gpu.log": "8568dd55cfc259baecbd48c1ee60cf64005c32f0c1debda05e91ac4ead00944b",
+  "load.jsonl": "7b56540c1f9ee17fb557bfc2451ff742e38fbc7f5958c21ed080183ab55cd519",
+  "melodie_schelling.jsonl": "387711f4bddb92f0b42ef2186bb354635aa20504a6206dcd912104a091d50bbf",
+  "melodie_schelling.log": "a52a7719eda7621f08a32961c4e69fdfd0a9a3d3ec45957c8315d33e2a6fa3e9",
+  "melodie_schelling.progress.json": "ca488d4679def79416bcd88b4534786051cf21e617995ec0714fb16f0b8255e8",
+  "melodie_sir.jsonl": "64aef4801d8cd2d3cf90bd479d01880d09fa1f42da16f31570d65565a02d5a1e",
+  "melodie_sir.log": "2ad58592d1ca5f1591e0258f5af4fb818049dc80b6ec67aac592f7519cbc7fa0",
+  "melodie_sir.progress.json": "a28b4bc69196842203c7b6b49cd794d16c6c8972bf3583187750006022731c70",
+  "melodie_walk.jsonl": "bf010e37a1bb1704251b5b51d003b2aaa5c884fbac575b171a7281491985fead",
+  "melodie_walk.log": "a4449bc9e137de52de6f49090237dee67487d021dbdfac3c700e930111694a5d",
+  "melodie_walk.progress.json": "79e7b81d486ee995b88a5d10c028c7194fbd4f11bd1277b89cfc62b2914170d7",
+  "melodie_wealth.jsonl": "88dd264957496e32e96e2ef60f1e25253368bf02de14eea571fdeb72bd8fc7e4",
+  "melodie_wealth.log": "9d3e67a77f561bd616b184513370d00d2c984fca47f6c1037c145535cd6af6d8",
+  "melodie_wealth.progress.json": "90e33aec4635c4f4f48a4cb3127b3ad2ae5052d9405c60f9a93f2206a4e48b0b",
+  "mesa_frames_schelling.jsonl": "07e3b1ae1346a2743e360021a75105c6c9360ff27f5a360941620f28688b2ab1",
+  "mesa_frames_schelling.log": "777c45feda337e06816c4ed2c17c1a905b50b9e39e70d8546e6d9a4bbffb4346",
+  "mesa_frames_schelling.progress.json": "7d6ab08aa01110664e9cf7a142e38ab47876c866630dbdcd9ffca8a5d887bca4",
+  "mesa_frames_sir.jsonl": "2b3220bb08a7435e58c970dbd309b57317b6ea6004a264f83cc1ab209edc4e4c",
+  "mesa_frames_sir.log": "d6091ba259c866ea112bafebd67dc55540ccc26c17cc5ec0e460f1427cadf87f",
+  "mesa_frames_sir.progress.json": "c1b0d25d49b7f263d0d21060f93c95d64cc9b9ec97b9830113df61441ab7ff54",
+  "mesa_frames_walk.jsonl": "68d6d076cc5a61dc401925583b66913fb17b2dc52eef404ef52d47467949f55f",
+  "mesa_frames_walk.log": "68bd5f46bb7d8386c2650c2caee2dfe4805fcc6eda8c1ac76b3618bbbc34e251",
+  "mesa_frames_walk.progress.json": "42844be25a1ca5799b6a55124d1f00e0712fdb48696832d21ca82d5686ec8719",
+  "mesa_frames_wealth.jsonl": "7c3b7b853af9cdf23d7e284ee4973cebfe5a72ec2c81b5fd73ea47dda6f740ad",
+  "mesa_frames_wealth.log": "705d79dea272d84495e1c22aa43004a46f4e050b4d9c752b02e09c3155e92a7b",
+  "mesa_frames_wealth.progress.json": "01b403211cc5b374e99f0429a838ae7d72319f330809f90f7b598125b5dd319d",
+  "mesa_schelling.jsonl": "21c42a233ead4d7e9ff97f8967cae01bb0090806d990c7c82373b677f7a59c8b",
+  "mesa_schelling.log": "82887de4d43bfd959b39204792e3ebbb560a0146ef606913e909afb53a364e2b",
+  "mesa_schelling.progress.json": "6e8a22d96abfe8e30436c2f067a005f737d5b37ad09433093aaa052489fd6dce",
+  "mesa_sir.jsonl": "782b2a455d7e5e5dbf1bedac7f70e8bc9a70637b35aac9071cf4ceca5d78bc4d",
+  "mesa_sir.log": "d843b51616adfd0b5e9cbf3bc68145eaec2b251011e637c6a63ba42f169ecf7c",
+  "mesa_sir.progress.json": "b45abe196dcb7d0531a03ab06c15b20c67fd9803465ca47d36fb7643e5c25a14",
+  "mesa_walk.jsonl": "62df636dcbedf8102a4b68e51e96bd3fbc5486d8b86a5031175874d43f597251",
+  "mesa_walk.log": "f6affa8d054feb2dbf47c32945f26bdb9737f9a9c56075f1fe78b6e0084c6f04",
+  "mesa_walk.progress.json": "2f0b2ba0e9906c1cb63511c223147670bb0acf41e3a4889d43c9a8c59e5d5132",
+  "mesa_wealth.jsonl": "9cb4b84cf5f3bebd4dad428af5daef3c515339320eeefe3e154d6e91f8ce1a69",
+  "mesa_wealth.log": "23f5f411bacb7b21d7bbf906333b5e1f23e134aa0a8b7e1cf7d57b0c2b803b74",
+  "mesa_wealth.progress.json": "21d43ac009d40b05ef9482e66508046103cee80d6fb8f355bbf129b7a4297703",
+  "simpy_schelling.jsonl": "07b07c6a02e163cce55de8722bddf6110b835b64392a129b292878038d5e3415",
+  "simpy_schelling.log": "bfe687dd81385b8d64a5aa012a096a09a3b0d0722c4d5c3cd8b1e22e59db184b",
+  "simpy_schelling.progress.json": "82d9f92b1524e7078cbfbf5bb6aad214ad53c9a3879adaa02c08ac3cbcda2b56",
+  "simpy_sir.jsonl": "46cf302137f67f48317fcfc08e6a6cba1c3c4452e6e9381b5a29aaa73906860d",
+  "simpy_sir.log": "f9acd269ca3c5c3d255c635ce41c854a58a3232015d3af46c5527f63552afc75",
+  "simpy_sir.progress.json": "9e574cc6dae8f34c71b917d97ac25f44409c8201de43fd3c6b5879fff16e4c30",
+  "simpy_walk.jsonl": "b61cf1e11e9e86f3bfd13ef70e28184c7fa11b788ec31041c9ed3f5c7348ec3d",
+  "simpy_walk.log": "7a044f2d389fd2d6db18b819519e4d1dacdf6bd8235a07f22816c9f1fe3d046f",
+  "simpy_walk.progress.json": "ea066d3b1ed485aedabb2f466f9da23fd7c06167d0e19a7bfc4cfb2ab5342c94",
+  "simpy_wealth.jsonl": "9452b8bdb644e8556820d0e5281368904c6aaff565b80e09d566904e60a488ad",
+  "simpy_wealth.log": "1bfe59045ac8ac8245d55c0abb06bffcfee23624063e162d78fca046d44f0d94",
+  "simpy_wealth.progress.json": "e9187ade9a7ecdccb6d2c57446a5e7d9fe7b6730d5f2b22151d89df389a654b0"
+ },
+ "completed_timing_cells": 172,
+ "timing_cells": [
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.04266507500142325,
+   "minimum_s": 0.04251885499979835,
+   "maximum_s": 0.043007569009205326,
+   "samples": [
+    0.043007569009205326,
+    0.042522119998466223,
+    0.04251885499979835,
+    0.04281911101134028,
+    0.04266507500142325
+   ],
+   "warmups": [
+    6.688811687999987,
+    0.042664413995225914
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "wealth": "8af73724e9ea6031965ae40600b4df61a22aed219dfd7a257c136b9a1eccba4e"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.04403381000156514,
+   "minimum_s": 0.04395192800438963,
+   "maximum_s": 0.044193905996507965,
+   "samples": [
+    0.04395192800438963,
+    0.04403381000156514,
+    0.044193905996507965,
+    0.04403504199581221,
+    0.044018081011017784
+   ],
+   "warmups": [
+    4.552600132999942,
+    0.04421455500414595
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "wealth": "c75bd0011811837b4a82781487aa042e4092e557b7675d26aebe93966cfec118"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.04466961699654348,
+   "minimum_s": 0.04449316101090517,
+   "maximum_s": 0.04477103399403859,
+   "samples": [
+    0.04472767500556074,
+    0.04466961699654348,
+    0.04477103399403859,
+    0.04461668900330551,
+    0.04449316101090517
+   ],
+   "warmups": [
+    0.04455288998724427,
+    0.045595269999466836
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "wealth": "6ccf7d93aa8bba6818b8fe9a77fdc707717631a0d47abc01a1486993c4af7d54"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.0493075830017915,
+   "minimum_s": 0.04839327000081539,
+   "maximum_s": 0.04990578000433743,
+   "samples": [
+    0.04955817600421142,
+    0.048884239004109986,
+    0.04839327000081539,
+    0.0493075830017915,
+    0.04990578000433743
+   ],
+   "warmups": [
+    0.16091184099786915,
+    0.04900160600664094
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "wealth": "5bb20adf296163465d556bf8c7ca93a32ee54524a7447779208c11f7e9efe96d"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.2288783129915828,
+   "minimum_s": 0.2282163549971301,
+   "maximum_s": 0.22955094400094822,
+   "samples": [
+    0.22860433100140654,
+    0.22955094400094822,
+    0.2282163549971301,
+    0.2288783129915828,
+    0.22905728498881217
+   ],
+   "warmups": [
+    0.28897663998941425,
+    0.22907543199835345
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "wealth": "00cf88efe53e01d0a62f5576d421526c128e522ab921f1afa23820eed2d0cd62"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.028320643003098667,
+   "minimum_s": 0.028194077996886335,
+   "maximum_s": 0.028690336999716237,
+   "samples": [
+    0.028690336999716237,
+    0.028229014002135955,
+    0.028320643003098667,
+    0.028194077996886335,
+    0.028527896996820346
+   ],
+   "warmups": [
+    0.9386955429945374,
+    0.028467986005125567
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "66537e01252c991dce9a94284e3be1df9f488e780c07c927c0a6eda282c4eeb3",
+    "y": "ef332524437308c961dc6f8883a2503d458a434d9a98a9f3a893f252c0cd6ec4"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.0290610740048578,
+   "minimum_s": 0.028982538991840556,
+   "maximum_s": 0.029348026000661775,
+   "samples": [
+    0.029348026000661775,
+    0.0290610740048578,
+    0.02916257199831307,
+    0.029002857001614757,
+    0.028982538991840556
+   ],
+   "warmups": [
+    0.029174303999752738,
+    0.029119682003511116
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "5ddc9d976f16dfa5e13224f4b203eda540af29fdffb8264d8dc7f8169aa50009",
+    "y": "e49ee535d125f403ce11a26da9c364de956e2eb9f6ee7f330e08b7000406f34f"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.02968320599757135,
+   "minimum_s": 0.029533940003602766,
+   "maximum_s": 0.031002517993329093,
+   "samples": [
+    0.031002517993329093,
+    0.02954203399713151,
+    0.029533940003602766,
+    0.02968320599757135,
+    0.030738720000954345
+   ],
+   "warmups": [
+    0.029581898998003453,
+    0.030866886998410337
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "080abb17ce4ae1e5d8315718d099081b39c621d7c2208f3095febc02037202de",
+    "y": "3a10775d12f2f7f144572946a270f8aea86edd20d0c5118b3890aeea3dc17fa1"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.03342774799966719,
+   "minimum_s": 0.03320984399761073,
+   "maximum_s": 0.03436426199914422,
+   "samples": [
+    0.03359310299856588,
+    0.03436426199914422,
+    0.03342774799966719,
+    0.03342275800241623,
+    0.03320984399761073
+   ],
+   "warmups": [
+    0.033974268997553736,
+    0.03317273499851581
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "fc3a9e13511761f661ed054b007fa3281cd01132ad86e70c1a8014446ebe44c6",
+    "y": "280350775f28996c326c4641a22a0a5ce3438d4e5f462ebc0f3bef95404ae237"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.17094087999430485,
+   "minimum_s": 0.17087611100578215,
+   "maximum_s": 0.1716923210042296,
+   "samples": [
+    0.1716923210042296,
+    0.17094087999430485,
+    0.17087611100578215,
+    0.1709104759938782,
+    0.17111835299874656
+   ],
+   "warmups": [
+    0.1707762720034225,
+    0.18059850500139873
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "d4f1015332f3fa0a21b0c61b4595d7cc9746e142827aa1a8e3fa33ba377639db",
+    "y": "06c4afd71a5681d685618b5908ab3e6ef70ecdaed64d21d589e1da9181dafc13"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.06534574899706058,
+   "minimum_s": 0.06518773599236738,
+   "maximum_s": 0.06549387300037779,
+   "samples": [
+    0.06549387300037779,
+    0.06547968700760975,
+    0.06518773599236738,
+    0.06534574899706058,
+    0.0652869199984707
+   ],
+   "warmups": [
+    6.259278429002734,
+    0.06607815399183892
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "2b1ee00fd27730d0ba2038ea168c3c1880b6fb32d4aa729296eb5ab8d7f53fdb",
+    "status": "ce94315cfca7ed82476b1e4f90213e837d2cd09d27b7517559acb009fa55c6bc",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "cbb686faf333bf67682db4c1496a6047bf0a3333b240ab643b20cc1af424c1d3",
+    "y": "de07d4ccc5292074de0be857cbd9249a09b7001395418bfe592b5752166c4530"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.0632980289956322,
+   "minimum_s": 0.06308793000061996,
+   "maximum_s": 0.06349695799872279,
+   "samples": [
+    0.06331225601024926,
+    0.06308793000061996,
+    0.06318721399293281,
+    0.06349695799872279,
+    0.0632980289956322
+   ],
+   "warmups": [
+    4.628127721007331,
+    0.06342094700084999
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "61a06ecbaaa4d6e19943e70a0fb3e61956461dfd08c5fc8cb8142409df9b91fa",
+    "status": "77d19643a1cf13e6027e53283399f41c7d9bb4a1ee49ec4f716819cba3a38319",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "05eea0aa28378f590edf43c0653e49169370ceb3bd5b65e4b65c805bb007acbe",
+    "y": "9e4d09ac3cde02f01e9bec2cc0dd355ff858cbce65f6a9817306c1cbadd57735"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.06452147399249952,
+   "minimum_s": 0.06403754799976014,
+   "maximum_s": 0.07075343999895267,
+   "samples": [
+    0.06403754799976014,
+    0.06452147399249952,
+    0.06408042799739633,
+    0.07075343999895267,
+    0.06466105300933123
+   ],
+   "warmups": [
+    0.06433689300320111,
+    0.07282793999183923
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "b9dbbbbaaacac30137e036680ef2707d1d6cfc4a3b8cb3c9cc9c55e1f00a430d",
+    "status": "6d480505cf66cc002a7ac867d163e114e3c6f9a4a01f568177f8c9a5ae04bf23",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "c309b1a995c24aa2090aff79b07502758813e9dda2bf0205347719ebc94de6b3",
+    "y": "84e7d007f0d19ebc00b179d003b798b5f8aa6e5e17ffb4eddce58df721f9e1fe"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.1044960209983401,
+   "minimum_s": 0.10434204500052147,
+   "maximum_s": 0.10652320399822202,
+   "samples": [
+    0.10451542701048311,
+    0.1044960209983401,
+    0.10652320399822202,
+    0.10434204500052147,
+    0.10447163600474596
+   ],
+   "warmups": [
+    0.10428910799964797,
+    0.1047950439970009
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "f0467e5639cf396497141bcf6894e726cb08e640dccd8d317b60bd752bfb8cc0",
+    "status": "d95df32a84545f3693b5a4dd66c84931c2ca577ffce450bc6089a8fe9c2bdab8",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "36b85a0f0febc13688283049c25a8c42bcc931815fafbd85b631264901cb8267",
+    "y": "b813bd695276412c5d371e7b5385f34cc09b6dfa5828e9e4ece3890ee2579b4f"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 2.47564866799803,
+   "minimum_s": 2.4649728489894187,
+   "maximum_s": 2.480175828008214,
+   "samples": [
+    2.4649728489894187,
+    2.4732904090051306,
+    2.47564866799803,
+    2.4772863750113174,
+    2.480175828008214
+   ],
+   "warmups": [
+    2.468244744988624,
+    2.4690095160040073
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "infection_time": "0fb90ec56080c5c5e0e10a7b3c2ae85a55ded27b942d4d740d40f3b8d6f8b494",
+    "status": "43fb16e2024959a93a3002372756e0c618e68920616babb9496ddfd0c62a1024",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "741b3c9b551c4c3629136d072ab8c49d6a9a383a6eb7db67aade8d95b05c5d46",
+    "y": "094280cbef21a3e1abf775e7cb2a80b6b4eb01581f7a0aace2083e86d64dc507"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.1633753979986068,
+   "minimum_s": 0.16249559799325652,
+   "maximum_s": 0.16379085600783583,
+   "samples": [
+    0.1637227699975483,
+    0.16310052799235564,
+    0.16379085600783583,
+    0.16249559799325652,
+    0.1633753979986068
+   ],
+   "warmups": [
+    2.3862100499973167,
+    0.16320275799080264
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "type": "4c59712e252ba5bac7bd0ae3ad8c84cfbbf12ffa264273119ccb492e1e1ee491",
+    "x": "b2166e44491a3999964a82bea46ea68052a0b3751f532ace8812b64851eacd71",
+    "y": "f9d2803afb4bb4c75e8724b384d383f30d0c1eda48eca659a68b846747ae3f6d"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.16789514700940344,
+   "minimum_s": 0.16758452101203147,
+   "maximum_s": 0.1685099239984993,
+   "samples": [
+    0.16758452101203147,
+    0.1680434810114093,
+    0.1685099239984993,
+    0.16778040400822647,
+    0.16789514700940344
+   ],
+   "warmups": [
+    0.16809942400141153,
+    0.1676259280066006
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "type": "8619b10d9a79fc3592acfb5b83c52d87fae8cd556a902e8d06d882a9b27ae2cb",
+    "x": "f46e6b9b5ba972fa74f889ed5b53d653eb21de0ec0f9a6e3ceb6ad3a62b5af99",
+    "y": "d7615156332b4c08df5ec9fdf45d1eecb2b6ae96d01983f58899f16b9f2f356f"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.17836749299021903,
+   "minimum_s": 0.17020008400140796,
+   "maximum_s": 0.18212987699371297,
+   "samples": [
+    0.18212987699371297,
+    0.17934353899909183,
+    0.17836749299021903,
+    0.17020008400140796,
+    0.1711035170010291
+   ],
+   "warmups": [
+    0.1707668520102743,
+    0.18592264800099656
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "type": "19127a9714a3e2ee0375120c9a5253d8d4efd39760e310881313a9076ca961f2",
+    "x": "3efc212d64635ce4a316db6c65498e32b00b8c44dcb242e6945641515f97c79b",
+    "y": "32e6e38fd17969ab758d9aac600f3167e4ae22597ac28a41a1cbef19829e2c06"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 0.18328958400525153,
+   "minimum_s": 0.18272745500144083,
+   "maximum_s": 0.18751365299976896,
+   "samples": [
+    0.18328958400525153,
+    0.18272745500144083,
+    0.18751365299976896,
+    0.18338897899957374,
+    0.18301149000762962
+   ],
+   "warmups": [
+    0.18290345900459215,
+    0.18352327599131968
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "type": "89c1e74a90f8a6c5728bde8ca7978327fb76579b19f9c09f833825091c5d2ec7",
+    "x": "01b00efb8bb8de6e9f89915b28bcac594c8486fdfb7cd5978658d02e9f6166b8",
+    "y": "934e83dee9cf3ca18e0b18fbd57b9eb6fcd32f8fc29a8ce15b960a0d54cb9591"
+   }
+  },
+  {
+   "implementation": "AMBER GPU",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 0.3899530600028811,
+   "minimum_s": 0.38697593299730215,
+   "maximum_s": 0.3932606679882156,
+   "samples": [
+    0.38697593299730215,
+    0.3932606679882156,
+    0.3899530600028811,
+    0.3922445839998545,
+    0.3875637720047962
+   ],
+   "warmups": [
+    0.3889590899925679,
+    0.38925590200233273
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "type": "17f335881df58fee592ceb54fe7661a651c6c3c7aed273b2efc6be654e4e48ce",
+    "x": "b15b25a108345ec320878e24d4c4a9d994bf2925458ae8280b8bb984ccc5115e",
+    "y": "e6c77e14084a32603f6cf0829a3cc65969eb7748669d4bb25846712919e30e81"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.021623328007990494,
+   "minimum_s": 0.021590976990410127,
+   "maximum_s": 0.021702354002627544,
+   "samples": [
+    0.021702354002627544,
+    0.021623328007990494,
+    0.02163478899456095,
+    0.021590976990410127,
+    0.021610443989629857
+   ],
+   "warmups": [
+    0.15203827500226907,
+    0.02252746099838987
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.04219291600747965,
+   "minimum_s": 0.04216787799668964,
+   "maximum_s": 0.04227969600469805,
+   "samples": [
+    0.04219291600747965,
+    0.04221037800016347,
+    0.04216787799668964,
+    0.04219141301291529,
+    0.04227969600469805
+   ],
+   "warmups": [
+    0.043359474002500065,
+    0.04235628699825611
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.40150502299366053,
+   "minimum_s": 0.3958970529929502,
+   "maximum_s": 0.40298937099578325,
+   "samples": [
+    0.40150502299366053,
+    0.40242714100168087,
+    0.40298937099578325,
+    0.3985757009941153,
+    0.3958970529929502
+   ],
+   "warmups": [
+    0.40450198999315035,
+    0.39736745398840867
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 4.287299823990907,
+   "minimum_s": 4.130017646995839,
+   "maximum_s": 4.54119381000055,
+   "samples": [
+    4.54119381000055,
+    4.287299823990907,
+    4.163380451995181,
+    4.500702404999174,
+    4.130017646995839
+   ],
+   "warmups": [
+    4.399014479000471,
+    4.490022283993312
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 52.117786371993134,
+   "minimum_s": 52.010592078993795,
+   "maximum_s": 52.413036584010115,
+   "samples": [
+    52.010592078993795,
+    52.31876732398814,
+    52.117786371993134,
+    52.06897324799502,
+    52.413036584010115
+   ],
+   "warmups": [
+    51.97218169599364,
+    51.699357507997775
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "wealth": "5de772e8f4a3fcc3dc61145bc4c6eea8657706fc9821c0b5954ed69ce65f56f3"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.021855244995094836,
+   "minimum_s": 0.021834457002114505,
+   "maximum_s": 0.02187037300609518,
+   "samples": [
+    0.02186946099391207,
+    0.021834457002114505,
+    0.021855244995094836,
+    0.02184877400577534,
+    0.02187037300609518
+   ],
+   "warmups": [
+    0.03075158700812608,
+    0.022542697988683358
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.03041535400552675,
+   "minimum_s": 0.030381611999473535,
+   "maximum_s": 0.03046148999419529,
+   "samples": [
+    0.030393553010071628,
+    0.03041535400552675,
+    0.030428017998929136,
+    0.030381611999473535,
+    0.03046148999419529
+   ],
+   "warmups": [
+    0.031284202996175736,
+    0.03042866899340879
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.14842639400740154,
+   "minimum_s": 0.14675301499664783,
+   "maximum_s": 0.15148515699547715,
+   "samples": [
+    0.14675301499664783,
+    0.14680077398952562,
+    0.15148515699547715,
+    0.1488358810020145,
+    0.14842639400740154
+   ],
+   "warmups": [
+    0.155168055993272,
+    0.14786435400310438
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 1.4386000449885614,
+   "minimum_s": 1.4313216070004273,
+   "maximum_s": 1.4569925179966958,
+   "samples": [
+    1.4313216070004273,
+    1.4569925179966958,
+    1.4386000449885614,
+    1.431719907996012,
+    1.4407301520113833
+   ],
+   "warmups": [
+    1.446776499011321,
+    1.4419702919985866
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 16.30816839900217,
+   "minimum_s": 16.02078644600988,
+   "maximum_s": 16.413659871002892,
+   "samples": [
+    16.06162393699924,
+    16.30816839900217,
+    16.354462506002164,
+    16.02078644600988,
+    16.413659871002892
+   ],
+   "warmups": [
+    16.666248073001043,
+    16.31875489700178
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "3ba4d500f1bce003e6855682359a3d5357c440cde7049186430db0aafc515102",
+    "y": "93363cc619684cd632ce764a7fa863142f761d86940a2bf48d343f53097758b1"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.9275239499984309,
+   "minimum_s": 0.921513130000676,
+   "maximum_s": 0.9291708509990713,
+   "samples": [
+    0.921513130000676,
+    0.9275239499984309,
+    0.9224067150062183,
+    0.9285709489922738,
+    0.9291708509990713
+   ],
+   "warmups": [
+    0.9348288449982647,
+    0.9266689869982656
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "aad25a6f3ac93956287796d1ac9c5b0d6ad24102968c1426dfa9214bd0810b4f",
+    "status": "5dad08916d84db463850cdb66c5d51823f3a79a21707d1fa17f48ba9ad1c9cb0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.1505741349974414,
+   "minimum_s": 3.1495489700027974,
+   "maximum_s": 3.1889082929992583,
+   "samples": [
+    3.1505741349974414,
+    3.1495489700027974,
+    3.1889082929992583,
+    3.149957956993603,
+    3.1539237850083737
+   ],
+   "warmups": [
+    3.1480838939896785,
+    3.131527603996801
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "61a06ecbaaa4d6e19943e70a0fb3e61956461dfd08c5fc8cb8142409df9b91fa",
+    "status": "77d19643a1cf13e6027e53283399f41c7d9bb4a1ee49ec4f716819cba3a38319",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 10.08374330100196,
+   "minimum_s": 10.012629479009775,
+   "maximum_s": 10.106034129988984,
+   "samples": [
+    10.08374330100196,
+    10.012629479009775,
+    10.087685253995005,
+    10.068547989998478,
+    10.106034129988984
+   ],
+   "warmups": [
+    10.070782876995509,
+    10.093933306998224
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "b9dbbbbaaacac30137e036680ef2707d1d6cfc4a3b8cb3c9cc9c55e1f00a430d",
+    "status": "6d480505cf66cc002a7ac867d163e114e3c6f9a4a01f568177f8c9a5ae04bf23",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 48.323700305001694,
+   "minimum_s": 47.875726843005395,
+   "maximum_s": 48.55940024199663,
+   "samples": [
+    48.54052597099508,
+    48.55940024199663,
+    47.875726843005395,
+    48.323700305001694,
+    48.319937278996804
+   ],
+   "warmups": [
+    48.475172033999115,
+    48.267871263000416
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "f0467e5639cf396497141bcf6894e726cb08e640dccd8d317b60bd752bfb8cc0",
+    "status": "d95df32a84545f3693b5a4dd66c84931c2ca577ffce450bc6089a8fe9c2bdab8",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "4a3706d1e0a4480638a97379462edeb547db1efb4b827a198c090ac994f1363d",
+    "y": "f2aacb35d3ca6e2a2d6c703b17fa6b754981ec0081a730df1f3dd71cd882f4f8"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 527.3803571750032,
+   "minimum_s": 525.447990102999,
+   "maximum_s": 529.1931960119982,
+   "samples": [
+    529.1931960119982,
+    526.7139237439987,
+    525.447990102999,
+    527.3803571750032,
+    527.6520313290093
+   ],
+   "warmups": [
+    530.996724659999,
+    527.0332649009943
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "infection_time": "0fb90ec56080c5c5e0e10a7b3c2ae85a55ded27b942d4d740d40f3b8d6f8b494",
+    "status": "43fb16e2024959a93a3002372756e0c618e68920616babb9496ddfd0c62a1024",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "x": "1a7a3cec1ec4a9e95d25917c4ddc59294a5d3aa1fd6b74cd623b2e6f67e2cfdf",
+    "y": "10bd4600db56d8fa4a0d16748c7bad6f5067f5a230e616a4cd908611ce4fe1a7"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.03717112600861583,
+   "minimum_s": 0.03706062299897894,
+   "maximum_s": 0.03902799199568108,
+   "samples": [
+    0.03717112600861583,
+    0.03902799199568108,
+    0.03706062299897894,
+    0.0371774480008753,
+    0.03712239599553868
+   ],
+   "warmups": [
+    0.0491675349912839,
+    0.0374477800069144
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "type": "9257e6a40ae3b3e3ac88863388e740be14033c7720df59283504e7c0311d7535",
+    "x": "9eca04a38dd3c604694689495c5034a9c7633b187175f611a0a59b8d50c534f9",
+    "y": "218929768933f78f7378e6d62428141b5278de64b0886ff1240f3c44de754b53"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.06132161500863731,
+   "minimum_s": 0.061268496996490285,
+   "maximum_s": 0.06187331900582649,
+   "samples": [
+    0.06187331900582649,
+    0.06132161500863731,
+    0.061270229998626746,
+    0.061268496996490285,
+    0.061810742001398467
+   ],
+   "warmups": [
+    0.06222442000580486,
+    0.06132007300038822
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "type": "87fa3ec6e8abb2dcb9364c7349a5dd7e6f3620034deedcb196b889b5dc448a19",
+    "x": "90f4ab904717f612bdcc61a2a622819a0afd3d66eb5fada456f0ab12740dc1af",
+    "y": "de665e971893e71a9b108e0f5c87b6c0c31a35d6881f7b151c4ff7b90f70e660"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.402247443998931,
+   "minimum_s": 0.3972658400016371,
+   "maximum_s": 0.4071159259910928,
+   "samples": [
+    0.4060319160053041,
+    0.402247443998931,
+    0.4071159259910928,
+    0.3972658400016371,
+    0.39737751700158697
+   ],
+   "warmups": [
+    0.4031708370021079,
+    0.39664054999593645
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "type": "7e06566d343e966e1e90b71db83ae0d9a8d7c52a175da6511ba0e56491b839e1",
+    "x": "06399bdd4bf0b9c7adcc201f9400b92aa88333ec3a6ee38ac2927322a8e5a94d",
+    "y": "5bb68e83eafce1244741d9f82444cc84a75aa81349aa17261e42dd3b9ffa252c"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 4.597839088004548,
+   "minimum_s": 4.562853461000486,
+   "maximum_s": 4.681423100002576,
+   "samples": [
+    4.681423100002576,
+    4.602260696992744,
+    4.588989245996345,
+    4.597839088004548,
+    4.562853461000486
+   ],
+   "warmups": [
+    4.60723869598587,
+    4.658361238994985
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "type": "348c1c918301667390e09c8f9742e00b2f53c7d93b3ffff32638f2735bb775c6",
+    "x": "0bed1bad267940b1b26588796550deeab76eda673fd6f31eef57c6b507afac4f",
+    "y": "1b98598f9d28ed7e1079b3b11011a7189e2b9142f7f00041ba413d3790ef6d19"
+   }
+  },
+  {
+   "implementation": "AMBER vectorized CPU",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 96.45754419900186,
+   "minimum_s": 95.71000607899623,
+   "maximum_s": 97.25954356600414,
+   "samples": [
+    96.11955369300267,
+    97.25954356600414,
+    96.45754419900186,
+    95.71000607899623,
+    96.45934010500787
+   ],
+   "warmups": [
+    95.37917472599656,
+    96.19135031900078
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "6e59c9b4002c8ee5842dcbc7ed9af13d894e525f2832bc54d5fc997a8b81df96",
+    "type": "cd63fb2bc66006525e8de7ebe8afd5055b3900a8a58f984645154ad7f27ea25e",
+    "x": "805f6f34bd82321768f0ebf3bc4f84a638bc8f609e6e95b4128edc42e4917983",
+    "y": "6cdf130ab2952e03b414343eba8f1649a4775adeed6ee97aa1fad51fd7801912"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.14585445199918468,
+   "minimum_s": 0.1454264430067269,
+   "maximum_s": 0.15044174299691804,
+   "samples": [
+    0.14630154700716957,
+    0.14566777700383682,
+    0.15044174299691804,
+    0.14585445199918468,
+    0.1454264430067269
+   ],
+   "warmups": [
+    0.1549612770031672,
+    0.14754120199359022
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 1.2345255050022388,
+   "minimum_s": 1.223814968005172,
+   "maximum_s": 1.2505642119940603,
+   "samples": [
+    1.2362801790004596,
+    1.223814968005172,
+    1.2334270190040115,
+    1.2345255050022388,
+    1.2505642119940603
+   ],
+   "warmups": [
+    1.229340987993055,
+    1.236901473996113
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 12.352542036998784,
+   "minimum_s": 12.337324063002598,
+   "maximum_s": 12.367374852998182,
+   "samples": [
+    12.367374852998182,
+    12.343436025010305,
+    12.352542036998784,
+    12.358951668997179,
+    12.337324063002598
+   ],
+   "warmups": [
+    12.607232531008776,
+    12.29582785400271
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 125.51000090999878,
+   "minimum_s": 125.39927120998618,
+   "maximum_s": 126.00446535700758,
+   "samples": [
+    125.39927120998618,
+    125.51000090999878,
+    125.48162548000982,
+    126.00446535700758,
+    125.55811165600608
+   ],
+   "warmups": [
+    125.58783922999282,
+    125.4796258819988
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0833253650053,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 13,
+   "error": "BudgetExceeded('Predeclared 600-second public-run budget exceeded')"
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.37273893899691757,
+   "minimum_s": 0.37163594699813984,
+   "maximum_s": 0.37456845500855707,
+   "samples": [
+    0.37299881799845025,
+    0.37163594699813984,
+    0.3720134409959428,
+    0.37273893899691757,
+    0.37456845500855707
+   ],
+   "warmups": [
+    0.379102288003196,
+    0.37219541100785136
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.410027777994401,
+   "minimum_s": 3.3998826530005317,
+   "maximum_s": 3.4131593729980523,
+   "samples": [
+    3.4131593729980523,
+    3.3998826530005317,
+    3.410246832994744,
+    3.410027777994401,
+    3.401674834007281
+   ],
+   "warmups": [
+    3.4365113700041547,
+    3.4265200219961116
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 35.63884157901339,
+   "minimum_s": 35.576228345991694,
+   "maximum_s": 36.06009127100697,
+   "samples": [
+    35.78079128499667,
+    35.576228345991694,
+    35.63884157901339,
+    35.59438771200075,
+    36.06009127100697
+   ],
+   "warmups": [
+    36.0909664810024,
+    35.718406282001524
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 359.99060409900267,
+   "minimum_s": 356.45755121800175,
+   "maximum_s": 364.168872344002,
+   "samples": [
+    364.168872344002,
+    356.45755121800175,
+    362.25367467000615,
+    358.6856712759909,
+    359.99060409900267
+   ],
+   "warmups": [
+    361.6226899540052,
+    359.7118357659929
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.2152889260033,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 5,
+   "error": "BudgetExceeded('Predeclared 600-second public-run budget exceeded')"
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.9475155929976609,
+   "minimum_s": 0.9448637709865579,
+   "maximum_s": 0.9545023910031887,
+   "samples": [
+    0.9475155929976609,
+    0.9448637709865579,
+    0.9457489319902379,
+    0.9476795590016991,
+    0.9545023910031887
+   ],
+   "warmups": [
+    0.9547390340012498,
+    0.9446046000084607
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "aad25a6f3ac93956287796d1ac9c5b0d6ad24102968c1426dfa9214bd0810b4f",
+    "status": "5dad08916d84db463850cdb66c5d51823f3a79a21707d1fa17f48ba9ad1c9cb0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 8.678391045992612,
+   "minimum_s": 8.655172730999766,
+   "maximum_s": 8.693956584000262,
+   "samples": [
+    8.693956584000262,
+    8.655172730999766,
+    8.668634507004754,
+    8.678391045992612,
+    8.683394027990289
+   ],
+   "warmups": [
+    8.689119100003154,
+    8.670312401998672
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "61a06ecbaaa4d6e19943e70a0fb3e61956461dfd08c5fc8cb8142409df9b91fa",
+    "status": "77d19643a1cf13e6027e53283399f41c7d9bb4a1ee49ec4f716819cba3a38319",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 112.79625997599214,
+   "minimum_s": 112.13223881500016,
+   "maximum_s": 113.36493072299345,
+   "samples": [
+    113.27914999300265,
+    112.79625997599214,
+    112.13223881500016,
+    113.36493072299345,
+    112.78531469700101
+   ],
+   "warmups": [
+    113.02925713999139,
+    112.76598083900171
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "b9dbbbbaaacac30137e036680ef2707d1d6cfc4a3b8cb3c9cc9c55e1f00a430d",
+    "status": "6d480505cf66cc002a7ac867d163e114e3c6f9a4a01f568177f8c9a5ae04bf23",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.2166413530067,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 2,
+   "error": "BudgetExceeded('Predeclared 600-second public-run budget exceeded')"
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.32238693299586885,
+   "minimum_s": 0.3209553490014514,
+   "maximum_s": 0.3259177480067592,
+   "samples": [
+    0.3259177480067592,
+    0.32097807100217324,
+    0.3225236970029073,
+    0.3209553490014514,
+    0.32238693299586885
+   ],
+   "warmups": [
+    0.3277808020066004,
+    0.32126991300901864
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "668946bab9868b28489bb906205ee1026045c8bcd3ca62a1bdf733c65491351b",
+    "type": "9257e6a40ae3b3e3ac88863388e740be14033c7720df59283504e7c0311d7535",
+    "x": "9eca04a38dd3c604694689495c5034a9c7633b187175f611a0a59b8d50c534f9",
+    "y": "218929768933f78f7378e6d62428141b5278de64b0886ff1240f3c44de754b53"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.2286379799916176,
+   "minimum_s": 3.212165011995239,
+   "maximum_s": 3.2497234729962656,
+   "samples": [
+    3.2286379799916176,
+    3.2497234729962656,
+    3.2123779429966817,
+    3.212165011995239,
+    3.2489022499939892
+   ],
+   "warmups": [
+    3.2081557649944443,
+    3.229032018003636
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "f8c784aa6b57396e7c5e094c34d079d8252473e46e2f60593a921dbebf941fcc",
+    "type": "87fa3ec6e8abb2dcb9364c7349a5dd7e6f3620034deedcb196b889b5dc448a19",
+    "x": "90f4ab904717f612bdcc61a2a622819a0afd3d66eb5fada456f0ab12740dc1af",
+    "y": "de665e971893e71a9b108e0f5c87b6c0c31a35d6881f7b151c4ff7b90f70e660"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 36.12381449699751,
+   "minimum_s": 35.985193638000055,
+   "maximum_s": 36.983548311996856,
+   "samples": [
+    36.08393737000006,
+    36.15133462999074,
+    35.985193638000055,
+    36.12381449699751,
+    36.983548311996856
+   ],
+   "warmups": [
+    36.111845812003594,
+    36.226052181998966
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "8568d6b117678d53edec66018e6d52abe48837f64aebd6aee0153ddf2001ea51",
+    "type": "7e06566d343e966e1e90b71db83ae0d9a8d7c52a175da6511ba0e56491b839e1",
+    "x": "06399bdd4bf0b9c7adcc201f9400b92aa88333ec3a6ee38ac2927322a8e5a94d",
+    "y": "5bb68e83eafce1244741d9f82444cc84a75aa81349aa17261e42dd3b9ffa252c"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 451.28100140800234,
+   "minimum_s": 450.3672551639902,
+   "maximum_s": 454.0190229860018,
+   "samples": [
+    454.0190229860018,
+    451.6476198720047,
+    451.28100140800234,
+    450.3672551639902,
+    450.6824246199976
+   ],
+   "warmups": [
+    453.5357742260094,
+    452.3359899339994
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67",
+    "type": "348c1c918301667390e09c8f9742e00b2f53c7d93b3ffff32638f2735bb775c6",
+    "x": "0bed1bad267940b1b26588796550deeab76eda673fd6f31eef57c6b507afac4f",
+    "y": "1b98598f9d28ed7e1079b3b11011a7189e2b9142f7f00041ba413d3790ef6d19"
+   }
+  },
+  {
+   "implementation": "AMBER oop CPU",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.1161147230014,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 4,
+   "error": "BudgetExceeded('Predeclared 600-second public-run budget exceeded')"
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.07101832500484306,
+   "minimum_s": 0.07062847299675923,
+   "maximum_s": 0.07115180300024804,
+   "samples": [
+    0.07115180300024804,
+    0.07062847299675923,
+    0.07091115599905606,
+    0.07101832500484306,
+    0.07102388599014375
+   ],
+   "warmups": [
+    0.07164984400151297,
+    0.07145341100113001
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.6683927120029693,
+   "minimum_s": 0.6666148380027153,
+   "maximum_s": 0.6704847999935737,
+   "samples": [
+    0.6666148380027153,
+    0.6683927120029693,
+    0.6695852109987754,
+    0.6682431759982137,
+    0.6704847999935737
+   ],
+   "warmups": [
+    0.6684840800007805,
+    0.6814550400013104
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 7.2824122099991655,
+   "minimum_s": 7.180221246002475,
+   "maximum_s": 7.32696995799779,
+   "samples": [
+    7.180221246002475,
+    7.1965127759904135,
+    7.32696995799779,
+    7.32200265598658,
+    7.2824122099991655
+   ],
+   "warmups": [
+    6.953117443001247,
+    6.980233716007206
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 78.14144259000022,
+   "minimum_s": 76.93688011399354,
+   "maximum_s": 80.16225677500188,
+   "samples": [
+    76.93688011399354,
+    78.70958077099931,
+    78.14144259000022,
+    77.81157873600023,
+    80.16225677500188
+   ],
+   "warmups": [
+    76.25424023500818,
+    77.94493926399446
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0802255460003,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 35,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.3611482389969751,
+   "minimum_s": 0.3605901539995102,
+   "maximum_s": 0.3631500479968963,
+   "samples": [
+    0.3605901539995102,
+    0.36094783699081745,
+    0.3627032899967162,
+    0.3611482389969751,
+    0.3631500479968963
+   ],
+   "warmups": [
+    0.3616892709978856,
+    0.3634523680084385
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.602493216007133,
+   "minimum_s": 3.572373286995571,
+   "maximum_s": 3.646363261999795,
+   "samples": [
+    3.646363261999795,
+    3.600020362995565,
+    3.6304889090097276,
+    3.602493216007133,
+    3.572373286995571
+   ],
+   "warmups": [
+    3.6231772580067627,
+    3.5983894290111493
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 38.587439983995864,
+   "minimum_s": 38.210650244000135,
+   "maximum_s": 38.84802028699778,
+   "samples": [
+    38.84802028699778,
+    38.587439983995864,
+    38.210650244000135,
+    38.3778603009996,
+    38.774172140008886
+   ],
+   "warmups": [
+    37.925304182004766,
+    38.71273274200212
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 386.12899022200145,
+   "minimum_s": 384.59754184000485,
+   "maximum_s": 387.4217036009941,
+   "samples": [
+    384.59754184000485,
+    386.99909556300554,
+    385.8664972370025,
+    386.12899022200145,
+    387.4217036009941
+   ],
+   "warmups": [
+    383.9334524549922,
+    386.1334017640038
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000536730076,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 7,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.6904053839971311,
+   "minimum_s": 0.6887537529983092,
+   "maximum_s": 0.695322899002349,
+   "samples": [
+    0.692737978999503,
+    0.6887537529983092,
+    0.68944008499966,
+    0.695322899002349,
+    0.6904053839971311
+   ],
+   "warmups": [
+    0.6871023629937554,
+    0.6939648639963707
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 6.643693199992413,
+   "minimum_s": 6.62318760099879,
+   "maximum_s": 6.650880415996653,
+   "samples": [
+    6.643693199992413,
+    6.62318760099879,
+    6.64399859799596,
+    6.650880415996653,
+    6.625381992998882
+   ],
+   "warmups": [
+    6.644263213995146,
+    6.613627427010215
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 96.02610432899382,
+   "minimum_s": 94.58694181600004,
+   "maximum_s": 96.06332263900549,
+   "samples": [
+    94.58694181600004,
+    96.04039484600071,
+    96.02610432899382,
+    95.33942037499219,
+    96.06332263900549
+   ],
+   "warmups": [
+    95.11645416400279,
+    94.91461867500038
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000431450026,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 2,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.2862224730051821,
+   "minimum_s": 0.2836433939955896,
+   "maximum_s": 0.28697633600677364,
+   "samples": [
+    0.28697633600677364,
+    0.2842064229917014,
+    0.28693516000930686,
+    0.2836433939955896,
+    0.2862224730051821
+   ],
+   "warmups": [
+    0.2859831179957837,
+    0.28388056000403594
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 2.9756253459927393,
+   "minimum_s": 2.972940295992885,
+   "maximum_s": 2.9855180799931986,
+   "samples": [
+    2.9784289130038815,
+    2.972940295992885,
+    2.9855180799931986,
+    2.9756253459927393,
+    2.9755507619993296
+   ],
+   "warmups": [
+    2.956637163006235,
+    2.961743119987659
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 36.217846663013916,
+   "minimum_s": 35.86067582499527,
+   "maximum_s": 36.52969457999279,
+   "samples": [
+    35.86067582499527,
+    36.32816069999535,
+    36.217846663013916,
+    36.52969457999279,
+    35.960275752993766
+   ],
+   "warmups": [
+    35.597596246007015,
+    35.546943363995524
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 460.79752351400384,
+   "minimum_s": 459.62118820199976,
+   "maximum_s": 460.9627038530016,
+   "samples": [
+    459.7935547649977,
+    460.9627038530016,
+    460.92159185098717,
+    459.62118820199976,
+    460.79752351400384
+   ],
+   "warmups": [
+    460.3175110709999,
+    460.5622563959914
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c59b0d01d2bb8697c6b5489286c5e8121a5e7dc26c9bd7663617866f6bf141fd",
+    "y": "7ff4825010f3bdc77e21d8406d2837c7ea39ce44f10a9cfa62bef1be5f10086e"
+   }
+  },
+  {
+   "implementation": "Mesa",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000455760019,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 5,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.07285390498873312,
+   "minimum_s": 0.07278360199416056,
+   "maximum_s": 0.07418966399563942,
+   "samples": [
+    0.07285390498873312,
+    0.07393413799582049,
+    0.07418966399563942,
+    0.0728387059934903,
+    0.07278360199416056
+   ],
+   "warmups": [
+    0.07611656599328853,
+    0.07446828299725894
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.6895834109891439,
+   "minimum_s": 0.6829854879906634,
+   "maximum_s": 0.6958916050061816,
+   "samples": [
+    0.6860695840005064,
+    0.6958916050061816,
+    0.6907479490037076,
+    0.6895834109891439,
+    0.6829854879906634
+   ],
+   "warmups": [
+    0.6871735049935523,
+    0.6884209419949912
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 7.528833688003942,
+   "minimum_s": 7.44190670500393,
+   "maximum_s": 7.698794273994281,
+   "samples": [
+    7.698794273994281,
+    7.511465912000858,
+    7.528833688003942,
+    7.641914375999477,
+    7.44190670500393
+   ],
+   "warmups": [
+    7.675767559994711,
+    7.569004254997708
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 74.62842421300593,
+   "minimum_s": 74.50799482999719,
+   "maximum_s": 75.2496472139901,
+   "samples": [
+    75.2496472139901,
+    75.09499831199355,
+    74.53130056799273,
+    74.62842421300593,
+    74.50799482999719
+   ],
+   "warmups": [
+    75.24226566101424,
+    74.1296299109963
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.015169670005,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 39,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.3619108889979543,
+   "minimum_s": 0.3607172110059764,
+   "maximum_s": 0.3633991540118586,
+   "samples": [
+    0.3607172110059764,
+    0.3617525050067343,
+    0.3633991540118586,
+    0.36209720399347134,
+    0.3619108889979543
+   ],
+   "warmups": [
+    0.3679312340100296,
+    0.36281064100330696
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.566272725001909,
+   "minimum_s": 3.5610763449949445,
+   "maximum_s": 3.6021693069924368,
+   "samples": [
+    3.561358170991298,
+    3.566272725001909,
+    3.6021693069924368,
+    3.576260507994448,
+    3.5610763449949445
+   ],
+   "warmups": [
+    3.6016786200052593,
+    3.5569183390034596
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 39.088115928010666,
+   "minimum_s": 38.253463400003966,
+   "maximum_s": 39.28815583398682,
+   "samples": [
+    39.088115928010666,
+    38.253463400003966,
+    38.67918210699281,
+    39.28815583398682,
+    39.1357806790038
+   ],
+   "warmups": [
+    38.69331154799147,
+    39.027840087001096
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 389.4219743989961,
+   "minimum_s": 383.9527938609972,
+   "maximum_s": 390.6593519200105,
+   "samples": [
+    383.9527938609972,
+    390.6593519200105,
+    389.26859355501074,
+    389.4219743989961,
+    389.7701193129906
+   ],
+   "warmups": [
+    384.3835059970006,
+    388.2374130919925
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0069825829996,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 7,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.6948406110022916,
+   "minimum_s": 0.6943433130072663,
+   "maximum_s": 0.6970404739986407,
+   "samples": [
+    0.6948406110022916,
+    0.6943433130072663,
+    0.6954275600000983,
+    0.6970404739986407,
+    0.694776328993612
+   ],
+   "warmups": [
+    0.6975246410002001,
+    0.6965426259994274
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 6.685807361995103,
+   "minimum_s": 6.675902126997244,
+   "maximum_s": 6.737117637007032,
+   "samples": [
+    6.720891413991922,
+    6.685807361995103,
+    6.737117637007032,
+    6.684587750991341,
+    6.675902126997244
+   ],
+   "warmups": [
+    6.7149785599904135,
+    6.757501293992391
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 95.68712185299955,
+   "minimum_s": 95.05668599800265,
+   "maximum_s": 96.32903419699869,
+   "samples": [
+    96.20441214299353,
+    95.32051917599165,
+    96.32903419699869,
+    95.68712185299955,
+    95.05668599800265
+   ],
+   "warmups": [
+    95.6611798619997,
+    95.72179040899209
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.000673040995,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 2,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.28848758499952964,
+   "minimum_s": 0.2872262099990621,
+   "maximum_s": 0.29174522700486705,
+   "samples": [
+    0.28930636699078605,
+    0.29174522700486705,
+    0.28848758499952964,
+    0.288403518992709,
+    0.2872262099990621
+   ],
+   "warmups": [
+    0.29000602799351327,
+    0.28943164099473506
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 2.964979376993142,
+   "minimum_s": 2.956726910008001,
+   "maximum_s": 2.9728338179993443,
+   "samples": [
+    2.956726910008001,
+    2.9613264679937856,
+    2.9728338179993443,
+    2.9696514709939947,
+    2.964979376993142
+   ],
+   "warmups": [
+    2.9724970789975487,
+    2.9603890090074856
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 36.10657929300214,
+   "minimum_s": 36.00194850600383,
+   "maximum_s": 36.360735902999295,
+   "samples": [
+    36.00194850600383,
+    36.271021988999564,
+    36.02994937999756,
+    36.360735902999295,
+    36.10657929300214
+   ],
+   "warmups": [
+    36.316593746014405,
+    36.3968155499897
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 452.6883135649987,
+   "minimum_s": 452.3953509319981,
+   "maximum_s": 453.97581983600685,
+   "samples": [
+    453.5450832799979,
+    452.3984747049981,
+    452.6883135649987,
+    453.97581983600685,
+    452.3953509319981
+   ],
+   "warmups": [
+    452.2944655270112,
+    451.55897776600614
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c59b0d01d2bb8697c6b5489286c5e8121a5e7dc26c9bd7663617866f6bf141fd",
+    "y": "7ff4825010f3bdc77e21d8406d2837c7ea39ce44f10a9cfa62bef1be5f10086e"
+   }
+  },
+  {
+   "implementation": "AgentPy",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0096253329975,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 5,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.06045975700544659,
+   "minimum_s": 0.06019166999612935,
+   "maximum_s": 0.06089610600611195,
+   "samples": [
+    0.06019166999612935,
+    0.06045734199869912,
+    0.060671179002383724,
+    0.06089610600611195,
+    0.06045975700544659
+   ],
+   "warmups": [
+    0.1296109059912851,
+    0.061707089000265114
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.5685362210060703,
+   "minimum_s": 0.5664099590067053,
+   "maximum_s": 0.5825783740001498,
+   "samples": [
+    0.5825783740001498,
+    0.5685362210060703,
+    0.5785355689877179,
+    0.5664099590067053,
+    0.5678142420074437
+   ],
+   "warmups": [
+    0.5672738410066813,
+    0.5734465860005002
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 6.116901563989813,
+   "minimum_s": 5.999383376998594,
+   "maximum_s": 6.170688109996263,
+   "samples": [
+    6.170688109996263,
+    6.116901563989813,
+    6.122133652999764,
+    6.062207484996179,
+    5.999383376998594
+   ],
+   "warmups": [
+    5.945320603001164,
+    6.033683929999825
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 59.86825897500967,
+   "minimum_s": 59.156654485996114,
+   "maximum_s": 60.11094598499767,
+   "samples": [
+    60.014021871000296,
+    59.78780766601267,
+    59.156654485996114,
+    60.11094598499767,
+    59.86825897500967
+   ],
+   "warmups": [
+    58.870775585994124,
+    60.77355737899779
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0092070959945,
+   "stopped_phase": "retained",
+   "stopped_repeat": 5,
+   "steps_completed_before_stop": 50,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.3438307369942777,
+   "minimum_s": 0.3428485670010559,
+   "maximum_s": 0.3468827920005424,
+   "samples": [
+    0.34453707600187045,
+    0.3428485670010559,
+    0.3468827920005424,
+    0.3438307369942777,
+    0.34377633599797264
+   ],
+   "warmups": [
+    0.4074640049948357,
+    0.34102494799299166
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.4306288689986104,
+   "minimum_s": 3.4039164490095573,
+   "maximum_s": 3.465737676000572,
+   "samples": [
+    3.4039164490095573,
+    3.41347388199938,
+    3.460870954004349,
+    3.465737676000572,
+    3.4306288689986104
+   ],
+   "warmups": [
+    3.4035945660143625,
+    3.3987005300004967
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 36.463873223998235,
+   "minimum_s": 36.030776266998146,
+   "maximum_s": 36.602240318999975,
+   "samples": [
+    36.602240318999975,
+    36.463873223998235,
+    36.413779830996646,
+    36.602225593989715,
+    36.030776266998146
+   ],
+   "warmups": [
+    36.43689899799938,
+    35.85873663298844
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 363.43719989800593,
+   "minimum_s": 360.52099995099707,
+   "maximum_s": 364.61302718099614,
+   "samples": [
+    364.61302718099614,
+    363.84239158499986,
+    361.3358589109994,
+    360.52099995099707,
+    363.43719989800593
+   ],
+   "warmups": [
+    364.6408424120018,
+    364.732486731009
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000800830021,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 8,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.6755510579969268,
+   "minimum_s": 0.6726773409900488,
+   "maximum_s": 0.6853296680055792,
+   "samples": [
+    0.6853296680055792,
+    0.6726773409900488,
+    0.6852011139999377,
+    0.6730021810071776,
+    0.6755510579969268
+   ],
+   "warmups": [
+    0.7366029949916992,
+    0.6799277500103926
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 6.54818592700758,
+   "minimum_s": 6.529792600005749,
+   "maximum_s": 6.554412005993072,
+   "samples": [
+    6.529792600005749,
+    6.554412005993072,
+    6.548186972999247,
+    6.536793616003706,
+    6.54818592700758
+   ],
+   "warmups": [
+    6.537862531011342,
+    6.6848399759910535
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 92.41140803399321,
+   "minimum_s": 91.86407653900096,
+   "maximum_s": 93.61854871899413,
+   "samples": [
+    91.86407653900096,
+    92.10625119699398,
+    92.41140803399321,
+    93.61854871899413,
+    92.76530933800677
+   ],
+   "warmups": [
+    92.82954794200487,
+    91.96880125100142
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000591059943,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 2,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.27235495000786614,
+   "minimum_s": 0.2717766060086433,
+   "maximum_s": 0.27330067299772054,
+   "samples": [
+    0.2725732239923673,
+    0.27235495000786614,
+    0.2717924459866481,
+    0.27330067299772054,
+    0.2717766060086433
+   ],
+   "warmups": [
+    0.3363604589976603,
+    0.27207454899325967
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 2.8493908180098515,
+   "minimum_s": 2.814604255996528,
+   "maximum_s": 2.9046528879989637,
+   "samples": [
+    2.8493908180098515,
+    2.814604255996528,
+    2.8589244410104584,
+    2.9046528879989637,
+    2.840601345000323
+   ],
+   "warmups": [
+    2.8377122250094544,
+    2.829999659996247
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 33.60305805799726,
+   "minimum_s": 33.47233803199197,
+   "maximum_s": 34.085484801005805,
+   "samples": [
+    34.085484801005805,
+    33.59468398199533,
+    33.83327141100017,
+    33.60305805799726,
+    33.47233803199197
+   ],
+   "warmups": [
+    33.77959542500321,
+    33.48375492799096
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 432.84729083300044,
+   "minimum_s": 430.44734078701003,
+   "maximum_s": 434.14811032099533,
+   "samples": [
+    430.44734078701003,
+    433.2837204150128,
+    432.84729083300044,
+    434.14811032099533,
+    432.48800550500164
+   ],
+   "warmups": [
+    431.0610218399961,
+    431.26427704800153
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c59b0d01d2bb8697c6b5489286c5e8121a5e7dc26c9bd7663617866f6bf141fd",
+    "y": "7ff4825010f3bdc77e21d8406d2837c7ea39ce44f10a9cfa62bef1be5f10086e"
+   }
+  },
+  {
+   "implementation": "Melodie",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0000414709939,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 5,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.08507082899450324,
+   "minimum_s": 0.08449142500467133,
+   "maximum_s": 0.08754909499839414,
+   "samples": [
+    0.08449142500467133,
+    0.08483036200050265,
+    0.08507082899450324,
+    0.08624557800067123,
+    0.08754909499839414
+   ],
+   "warmups": [
+    0.08986064199416433,
+    0.08420097500493284
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.9388841390027665,
+   "minimum_s": 0.937479505999363,
+   "maximum_s": 0.9466891030024271,
+   "samples": [
+    0.9417947210022248,
+    0.937479505999363,
+    0.9385688449983718,
+    0.9388841390027665,
+    0.9466891030024271
+   ],
+   "warmups": [
+    0.9316554789984366,
+    0.9256386880006175
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 16.320958690004773,
+   "minimum_s": 16.086694636993343,
+   "maximum_s": 16.784486839009332,
+   "samples": [
+    16.086694636993343,
+    16.243596957996488,
+    16.36717287400097,
+    16.320958690004773,
+    16.784486839009332
+   ],
+   "warmups": [
+    16.212207258999115,
+    16.076214289001655
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 162.9632086250058,
+   "minimum_s": 157.5797280620027,
+   "maximum_s": 166.96446034499968,
+   "samples": [
+    160.2299606430024,
+    162.9632086250058,
+    157.5797280620027,
+    163.9141071500053,
+    166.96446034499968
+   ],
+   "warmups": [
+    162.88143766000576,
+    162.4723130860075
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 602.2988768299983,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 17,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.36328723799670115,
+   "minimum_s": 0.361196864003432,
+   "maximum_s": 0.3658711359894369,
+   "samples": [
+    0.3629803990043001,
+    0.361196864003432,
+    0.36328723799670115,
+    0.36430821000249125,
+    0.3658711359894369
+   ],
+   "warmups": [
+    0.3600422739982605,
+    0.3614853979961481
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.668973248000839,
+   "minimum_s": 3.6605014450033195,
+   "maximum_s": 3.6929957589891274,
+   "samples": [
+    3.668973248000839,
+    3.6689809749950655,
+    3.6605014450033195,
+    3.6929957589891274,
+    3.662299259987776
+   ],
+   "warmups": [
+    3.6748289840033976,
+    3.684387057001004
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 42.710601536993636,
+   "minimum_s": 42.29295933700632,
+   "maximum_s": 43.14804169200943,
+   "samples": [
+    42.29295933700632,
+    43.14804169200943,
+    42.710601536993636,
+    42.779191683992394,
+    42.354322876009974
+   ],
+   "warmups": [
+    43.027193636997254,
+    42.537007859005826
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 428.48108270599914,
+   "minimum_s": 425.2635176299955,
+   "maximum_s": 429.7175934939878,
+   "samples": [
+    429.02071640000213,
+    428.48108270599914,
+    425.2635176299955,
+    427.13335941001424,
+    429.7175934939878
+   ],
+   "warmups": [
+    425.06695656500233,
+    427.22338070799015
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 664.3855414430145,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 6,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.7012519020063337,
+   "minimum_s": 0.6993674949917477,
+   "maximum_s": 0.7064393680193461,
+   "samples": [
+    0.6998756399843842,
+    0.6993674949917477,
+    0.7012519020063337,
+    0.7064393680193461,
+    0.7013988420076203
+   ],
+   "warmups": [
+    0.6998099100019317,
+    0.6984050709870644
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 6.975129319005646,
+   "minimum_s": 6.950938819994917,
+   "maximum_s": 6.993072590994416,
+   "samples": [
+    6.982192574010696,
+    6.975129319005646,
+    6.950938819994917,
+    6.959190210996894,
+    6.993072590994416
+   ],
+   "warmups": [
+    6.936201632983284,
+    6.98075133599923
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 105.26931557999342,
+   "minimum_s": 104.67865140701178,
+   "maximum_s": 106.37621987599414,
+   "samples": [
+    104.67865140701178,
+    105.8590400670073,
+    106.37621987599414,
+    104.83604563202243,
+    105.26931557999342
+   ],
+   "warmups": [
+    104.22418413299602,
+    104.34461189698777
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 673.4201717980031,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 2,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.29897779697785154,
+   "minimum_s": 0.2985326019988861,
+   "maximum_s": 0.2992912270128727,
+   "samples": [
+    0.2985326019988861,
+    0.2985597120132297,
+    0.2992912270128727,
+    0.29927359501016326,
+    0.29897779697785154
+   ],
+   "warmups": [
+    0.3034437850001268,
+    0.29609843299840577
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.422762674978003,
+   "minimum_s": 3.37229901298997,
+   "maximum_s": 3.435241870000027,
+   "samples": [
+    3.435241870000027,
+    3.427276162983617,
+    3.422762674978003,
+    3.37229901298997,
+    3.382428692013491
+   ],
+   "warmups": [
+    3.3623330909758806,
+    3.468113010021625
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 52.69492760900175,
+   "minimum_s": 52.51025765700615,
+   "maximum_s": 52.898677312012296,
+   "samples": [
+    52.898677312012296,
+    52.820308907015715,
+    52.51025765700615,
+    52.6409989290114,
+    52.69492760900175
+   ],
+   "warmups": [
+    52.872681918001035,
+    52.70170123100979
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "budget_exceeded",
+   "stop_s": 604.1030401320022,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 45,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "SimPy",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "skipped_after_stop",
+   "stopped_at_agents": 1000000
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.03474158298922703,
+   "minimum_s": 0.03397722699446604,
+   "maximum_s": 0.03660632000537589,
+   "samples": [
+    0.03397722699446604,
+    0.03474158298922703,
+    0.03660632000537589,
+    0.0349152949929703,
+    0.03446215600706637
+   ],
+   "warmups": [
+    0.04082439898047596,
+    0.03724949399475008
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "9452ed4ad27da6db5b1c3ba29914c9453b75622bfcfaf71490ca5fa415b960b7"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.055801644979510456,
+   "minimum_s": 0.0536138879833743,
+   "maximum_s": 0.05638544599059969,
+   "samples": [
+    0.05506080001941882,
+    0.055801644979510456,
+    0.05638544599059969,
+    0.0536138879833743,
+    0.05583464598748833
+   ],
+   "warmups": [
+    0.057234349980717525,
+    0.0558020860189572
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "f9434f5697566fcdffc52feeb687e8721cf4ec02931189e6881db1588d41b7ee"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.3574681009922642,
+   "minimum_s": 0.3539146530092694,
+   "maximum_s": 0.35984920398914255,
+   "samples": [
+    0.3539146530092694,
+    0.35655446600867435,
+    0.35984920398914255,
+    0.3574681009922642,
+    0.35875619898433797
+   ],
+   "warmups": [
+    0.39672618597978726,
+    0.3619966139958706
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "624cb7f3a769f3624bfafc5b9f33eaf1919986266f701063edcf689f9d8c5a71"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 4.840939264016924,
+   "minimum_s": 4.7507705070020165,
+   "maximum_s": 4.924647106003249,
+   "samples": [
+    4.9067105059803,
+    4.840939264016924,
+    4.924647106003249,
+    4.7507705070020165,
+    4.766552307992242
+   ],
+   "warmups": [
+    5.452280386001803,
+    5.352284622989828
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "c4a83df10c6f48a847c55227c83912df98a7cf52ba8fa9c748ac5b3f3620926b"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 59.342225650994806,
+   "minimum_s": 58.970274566992885,
+   "maximum_s": 59.58368921701913,
+   "samples": [
+    59.55958456400549,
+    58.970274566992885,
+    59.11996235998231,
+    59.58368921701913,
+    59.342225650994806
+   ],
+   "warmups": [
+    60.03758957600803,
+    59.487831111007836
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "wealth": "5de772e8f4a3fcc3dc61145bc4c6eea8657706fc9821c0b5954ed69ce65f56f3"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.0367269920243416,
+   "minimum_s": 0.03621754702180624,
+   "maximum_s": 0.0380591310095042,
+   "samples": [
+    0.0367269920243416,
+    0.03754377498989925,
+    0.03621754702180624,
+    0.03628025299985893,
+    0.0380591310095042
+   ],
+   "warmups": [
+    0.03966127100284211,
+    0.03881788800936192
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "cc4eca77daa7e4328624a97c98586021957562f25f763e665e44f518f26cd35b",
+    "y": "ed9670d241707014d6040f0c8fd2bc73469c8e48113edd08dfaaf0b7af2bafd0"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.05575038000824861,
+   "minimum_s": 0.055693003989290446,
+   "maximum_s": 0.058624497993150726,
+   "samples": [
+    0.058624497993150726,
+    0.05572509299963713,
+    0.05575038000824861,
+    0.058155418024398386,
+    0.055693003989290446
+   ],
+   "warmups": [
+    0.05900067699258216,
+    0.05787385700386949
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7cda1c5f643dad79a0c6986b152617d1991c9cc830ad29a1e543d4ec410bf808",
+    "y": "e974ded4d4c55da2f256b54f692cbbefcfe4662288db330f311215196b308e31"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.35855648599681444,
+   "minimum_s": 0.35432863800087944,
+   "maximum_s": 0.36773442299454473,
+   "samples": [
+    0.35432863800087944,
+    0.35855648599681444,
+    0.3579816610144917,
+    0.3657437819929328,
+    0.36773442299454473
+   ],
+   "warmups": [
+    0.38599039800465107,
+    0.35907786202733405
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "2889852a6c1cf5c6de5c5121e1e1a65b06f1421255c3424ab562316f15bb1615",
+    "y": "d0064299ba3145ddd1fc0d80e2e6f317666234a12794e220d4debc0adb72ca65"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 5.16932830499718,
+   "minimum_s": 5.048525858001085,
+   "maximum_s": 5.316984861012315,
+   "samples": [
+    5.316984861012315,
+    5.16932830499718,
+    5.208828233007807,
+    5.136022157996194,
+    5.048525858001085
+   ],
+   "warmups": [
+    5.458671210013563,
+    5.416031533997739
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "ff29f3d2b7840af68937ecc9665cfe1e0d317255e12a52213ddd5dbd58e71ee2",
+    "y": "7899c0744a9874ece44f89e357adf0a3859ed728ef5be2b023523544cc5effb7"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 54.85880459100008,
+   "minimum_s": 54.177122276014416,
+   "maximum_s": 55.39201045400114,
+   "samples": [
+    54.64554400599445,
+    55.39201045400114,
+    54.177122276014416,
+    54.85880459100008,
+    55.16419239298557
+   ],
+   "warmups": [
+    55.71119934300077,
+    54.845909989991924
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "3ba4d500f1bce003e6855682359a3d5357c440cde7049186430db0aafc515102",
+    "y": "93363cc619684cd632ce764a7fa863142f761d86940a2bf48d343f53097758b1"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 1.1393874549830798,
+   "minimum_s": 1.1368004490213934,
+   "maximum_s": 1.142881773004774,
+   "samples": [
+    1.1388561600178946,
+    1.1414322329801507,
+    1.142881773004774,
+    1.1393874549830798,
+    1.1368004490213934
+   ],
+   "warmups": [
+    1.1449292140023317,
+    1.136974769004155
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "1fb49fc539eaf396530c3cfcce94a0df929357bdafb3ff2fadd0d0b704fef233",
+    "status": "0ae22c861528e0c29a1174eb1e888143959a2b6b48ebef44a679cdcb2099ed7c",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "519f7fc94936ecdf37bbf5a96ad87f63975892df4c7cd88751de7b103974bb87",
+    "y": "edc9866d8dac0affe480ffeae05f13e7d49aff17b391830940df8ef6f1f66683"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 3.930258389998926,
+   "minimum_s": 3.910926563985413,
+   "maximum_s": 3.9383999059791677,
+   "samples": [
+    3.9383999059791677,
+    3.9311889880045783,
+    3.930258389998926,
+    3.912587981001707,
+    3.910926563985413
+   ],
+   "warmups": [
+    3.9104069099994376,
+    3.9123371230089106
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "40b694ebb54d23c9303d222c7d6997893fda33dc27c1a9a879c40e17e65c3110",
+    "y": "eccb30d2abbe18c24aec2f23cf3063cc0560ffd5c00e52f79e2fee595c7aa099"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 12.478499117016327,
+   "minimum_s": 12.44016352298786,
+   "maximum_s": 12.519018660997972,
+   "samples": [
+    12.513784843991743,
+    12.44016352298786,
+    12.478499117016327,
+    12.519018660997972,
+    12.472238371003186
+   ],
+   "warmups": [
+    12.45055913599208,
+    12.452315820002696
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "41cd0cc72d004e9aa18e663b2844f82251a6263b2786df441bd189fc096babb6",
+    "y": "6e5c8375ff785ecaab5a46b648347079466db80bf76427967902c253169c059d"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 65.88566995901056,
+   "minimum_s": 65.45459691199358,
+   "maximum_s": 66.11070640702383,
+   "samples": [
+    65.89904928399483,
+    66.11070640702383,
+    65.45459691199358,
+    65.71407218501554,
+    65.88566995901056
+   ],
+   "warmups": [
+    65.87825455600978,
+    66.41887174599105
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "bc242da3c8db065133ea181c0251942d1451c9665921916fcfd4c296c671ca5b",
+    "status": "73861da41fad88ce0f724fa691edee6f8f923b329e3adb4c599421eb84863779",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "4a3706d1e0a4480638a97379462edeb547db1efb4b827a198c090ac994f1363d",
+    "y": "f2aacb35d3ca6e2a2d6c703b17fa6b754981ec0081a730df1f3dd71cd882f4f8"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0125324229884,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": 11,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.06687185799819417,
+   "minimum_s": 0.06539567300933413,
+   "maximum_s": 0.0671987590030767,
+   "samples": [
+    0.06539567300933413,
+    0.06662311998661608,
+    0.0671987590030767,
+    0.06687185799819417,
+    0.06714902800740674
+   ],
+   "warmups": [
+    0.06638062398997135,
+    0.06217684398870915
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "7f911b8bbfd475c15db998b5c0f80944fdf65488a27460c3748394938fc50b67",
+    "y": "3cb375c69c055c36107ed04448d1971b8e5fc160e61b2b7b5f09075577c97c66"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.10120126997935586,
+   "minimum_s": 0.10043173498706892,
+   "maximum_s": 0.10471536201657727,
+   "samples": [
+    0.10198892801417969,
+    0.10471536201657727,
+    0.10043173498706892,
+    0.10077887299121358,
+    0.10120126997935586
+   ],
+   "warmups": [
+    0.10322175500914454,
+    0.10176125800353475
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d76af10f1c2d4e4bf0bd118b1e14dc556940d01b81210930c62b01fa53c4f72",
+    "y": "dc8a3f995b37a1f5b9e31348cb492d8cb7c25c884cbe3e2535ac15e37ee66ebd"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.5720527080120519,
+   "minimum_s": 0.5641674539947417,
+   "maximum_s": 0.5752684050239623,
+   "samples": [
+    0.5705579060013406,
+    0.5720527080120519,
+    0.5752684050239623,
+    0.5745180250087287,
+    0.5641674539947417
+   ],
+   "warmups": [
+    0.6500457900110632,
+    0.5707561899907887
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "aec3619601c4753fa9fb8911be1542d46d2564e08bc4707284f84d888e077bde",
+    "y": "39babbc7ad22d3898ff188de0dfb06f05881c9067aa184c91315d4d18ce3b991"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 8.453245591983432,
+   "minimum_s": 8.355584089003969,
+   "maximum_s": 8.639037431014003,
+   "samples": [
+    8.355584089003969,
+    8.639037431014003,
+    8.39695284399204,
+    8.473417399975006,
+    8.453245591983432
+   ],
+   "warmups": [
+    8.34686596901156,
+    8.796441048005363
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "c59b0d01d2bb8697c6b5489286c5e8121a5e7dc26c9bd7663617866f6bf141fd",
+    "y": "7ff4825010f3bdc77e21d8406d2837c7ea39ce44f10a9cfa62bef1be5f10086e"
+   }
+  },
+  {
+   "implementation": "mesa-frames",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 112.83965123500093,
+   "minimum_s": 112.47029616800137,
+   "maximum_s": 113.26643669299665,
+   "samples": [
+    112.83965123500093,
+    113.26643669299665,
+    112.56429784701322,
+    112.47029616800137,
+    113.19785782700637
+   ],
+   "warmups": [
+    112.35382530000061,
+    113.23345590798999
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "1b6a1e8a499b57eaabe55351455e90cc6766357be038928c34a59d352ab22a5f",
+    "y": "67b6307ffa572faa39a51610eb1b92d0d5fb56e7a833dee82f0b8369baac9f48"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.001355025,
+   "minimum_s": 0.001054011,
+   "maximum_s": 0.001744373,
+   "samples": [
+    0.001121024,
+    0.001744373,
+    0.001054011,
+    0.001355025,
+    0.001622939
+   ],
+   "warmups": [
+    3.012081076,
+    0.001191274
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "64127641aee7ffd640370cfadf311222cb9fae7a645c6c2b016538334b6f08d3"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.010215245,
+   "minimum_s": 0.009440157,
+   "maximum_s": 0.013469779,
+   "samples": [
+    0.013469779,
+    0.009440157,
+    0.011917319,
+    0.009652809,
+    0.010215245
+   ],
+   "warmups": [
+    0.022545474,
+    0.010393042
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "edfab925111d6bbedc14b84b95d996539d51b7f4b080ce2f4b3d40db5c688c99"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.130547415,
+   "minimum_s": 0.10667144,
+   "maximum_s": 0.268272129,
+   "samples": [
+    0.268272129,
+    0.10667144,
+    0.242987249,
+    0.130547415,
+    0.10977179
+   ],
+   "warmups": [
+    0.256752582,
+    0.105366817
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "2b5817d9668f5e6b9b37a522047f30bddb1f5f3feac425636431d8d8b194e745"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 2.306652275,
+   "minimum_s": 2.225330641,
+   "maximum_s": 2.715075163,
+   "samples": [
+    2.715075163,
+    2.306652275,
+    2.225330641,
+    2.229450355,
+    2.479419265
+   ],
+   "warmups": [
+    2.496397409,
+    2.308418612
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "5f258dc4ad6895bd02fa667d14c22cf244877fc18a805abb4d5b23626f020e24"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 40.745613036,
+   "minimum_s": 40.56299494,
+   "maximum_s": 41.421707642,
+   "samples": [
+    40.56299494,
+    41.421707642,
+    40.649747774,
+    41.296954836,
+    40.745613036
+   ],
+   "warmups": [
+    40.405875359,
+    41.225089934
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "wealth": "74210c86f7cdf807d72b101ee3a8ad8b6f87f06ddc4206aee5446269d2fcb793"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.000724364,
+   "minimum_s": 0.000690582,
+   "maximum_s": 0.001116076,
+   "samples": [
+    0.000752035,
+    0.000724364,
+    0.001116076,
+    0.000702795,
+    0.000690582
+   ],
+   "warmups": [
+    2.890645313,
+    0.000844866
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "a221030ef5e3ac71876a08594a79e103f1ca2ceb3c20d7810ccc59b6d28d95f7",
+    "y": "0007b261fbeb22aae0f649aba367bc8ca0852ee32670a41ccfa98511314a8455"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.005783093,
+   "minimum_s": 0.004591849,
+   "maximum_s": 0.012636178,
+   "samples": [
+    0.004591849,
+    0.012636178,
+    0.005106116,
+    0.005783093,
+    0.007325995
+   ],
+   "warmups": [
+    0.010602711,
+    0.01570501
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "7d7ca9657985e7aa6f2a88679c44c093cf16eecddc8782ad181019ff57ae8aec",
+    "y": "d6a2c43d64628c2e058dc93be699f2081e0785ff104bd757e086623eb8e6fbaf"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.067316936,
+   "minimum_s": 0.058387226,
+   "maximum_s": 0.201785483,
+   "samples": [
+    0.067316936,
+    0.058765744,
+    0.201785483,
+    0.071475667,
+    0.058387226
+   ],
+   "warmups": [
+    0.093359118,
+    0.200610228
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "75edaf54cc36df889e8d58de2da544ee9eb3a0f5cb5e15faaff4367678390c68",
+    "y": "5a459bdc43f078149a7370a67c0d6cecad9cc6303bf770b6139fdcdb594b2551"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 1.122625635,
+   "minimum_s": 0.988273711,
+   "maximum_s": 1.1462796,
+   "samples": [
+    0.988273711,
+    1.065509999,
+    1.125935411,
+    1.122625635,
+    1.1462796
+   ],
+   "warmups": [
+    1.685602449,
+    1.211339964
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "faf80554c7aea95986cc08c3546d03260f54432449c7bd3c2c357fe203dd1305",
+    "y": "ba330c55f831451be7713541b711ebe411f1977235d66af84070110808e8be68"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 16.494638736,
+   "minimum_s": 16.299157276,
+   "maximum_s": 16.93114004,
+   "samples": [
+    16.494638736,
+    16.557752981,
+    16.93114004,
+    16.299157276,
+    16.405254111
+   ],
+   "warmups": [
+    17.073160074,
+    16.367608701
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "54f2f827fe5eee081d521dd2bb2adafc7d3770208059d5a0650bf527ddf44f1b",
+    "y": "b7c5cf7a450038faa627a69e3eb578efa18fcb971331048d00c1f317a10898c2"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.003013642,
+   "minimum_s": 0.002997673,
+   "maximum_s": 0.012601104,
+   "samples": [
+    0.003013642,
+    0.002997673,
+    0.003411865,
+    0.012601104,
+    0.003008893
+   ],
+   "warmups": [
+    3.151254793,
+    0.003109889
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "40b7e7b79d6a2a2c5bb38bdf37c85a161ad46f0a3757b17293b794a0b933e4b2",
+    "status": "eb10a2d300bf79417d444b2405d3f85487a772d4e6063f279b48462fc537b334",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "06c0e2cd86fe620b41d7af40e054dc3e487c2e94abf09730e5bb38ab54de0ea9",
+    "y": "65fb9b46ec65f5332360b717a442687165693a5b171c7a24d525a802ae7c2467"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.021976826,
+   "minimum_s": 0.021150864,
+   "maximum_s": 0.023170144,
+   "samples": [
+    0.022215616,
+    0.021628494,
+    0.023170144,
+    0.021150864,
+    0.021976826
+   ],
+   "warmups": [
+    0.026040653,
+    0.025764403
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "0e4346f5d2dcd76cb3b4001a22c1159df345086f89b93a09850b5925f92bd832",
+    "y": "dc563bda6f33a2b8527b16d3523bc07485284dbf18784de9ff4d7da6f58d84b9"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.366960418,
+   "minimum_s": 0.229544789,
+   "maximum_s": 0.385549523,
+   "samples": [
+    0.385549523,
+    0.233331024,
+    0.369696618,
+    0.229544789,
+    0.366960418
+   ],
+   "warmups": [
+    0.389954568,
+    0.232588928
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "eb72d71aa6c82f42011eff86752ab386d9aac0e4c6ab645e9e04a7eb4a21a93c",
+    "y": "148572ffd653b763272646b1a0e637288e4e257eee9bb240ae8865afdd77aecf"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 5.25186692,
+   "minimum_s": 5.067975714,
+   "maximum_s": 5.322307584,
+   "samples": [
+    5.303852883,
+    5.109861172,
+    5.25186692,
+    5.067975714,
+    5.322307584
+   ],
+   "warmups": [
+    5.536235573,
+    5.369684555
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "bc242da3c8db065133ea181c0251942d1451c9665921916fcfd4c296c671ca5b",
+    "status": "73861da41fad88ce0f724fa691edee6f8f923b329e3adb4c599421eb84863779",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "a91c6cae21510210f396b8cc3bdcd255f7c0193cc7f9d120d9ec8e18554fb59d",
+    "y": "a8f7432ab047d5c20a3c11fd2bda4a658dcd6a5ff45534e0d179b61036a997df"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "budget_exceeded",
+   "stop_s": 600.0001470189891,
+   "stopped_phase": "warmup",
+   "stopped_repeat": 0,
+   "steps_completed_before_stop": null,
+   "error": "BudgetExceeded('Predeclared 600-second run guard')"
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.003279101,
+   "minimum_s": 0.00317531,
+   "maximum_s": 0.003677055,
+   "samples": [
+    0.003279101,
+    0.003208392,
+    0.003677055,
+    0.00317531,
+    0.003662568
+   ],
+   "warmups": [
+    3.092509617,
+    0.003322682
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "aafe3d0a8aff334188fb3bbf9a5bcd8e54cbf17c49df7763f06ec5e80a6ba610",
+    "y": "ca38cb9b748223d15644ed31d73ec788ad3efc2c8ee91da08100d9a032b02e1f"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.03004777,
+   "minimum_s": 0.030030176,
+   "maximum_s": 0.037616675,
+   "samples": [
+    0.030047269,
+    0.037616675,
+    0.03004777,
+    0.030030176,
+    0.031200443
+   ],
+   "warmups": [
+    0.033745401,
+    0.041180069
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "c1715a2ed1aabba68bd2c4ffa4ef1c966ec6c4f86837e128ff5aec899fc6c176",
+    "y": "ac641de62fb805e53180991a8ce076232392e0ab8f10ba19b80221f056e2801a"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.450527482,
+   "minimum_s": 0.340622986,
+   "maximum_s": 0.473718939,
+   "samples": [
+    0.473718939,
+    0.340622986,
+    0.451504682,
+    0.350181075,
+    0.450527482
+   ],
+   "warmups": [
+    0.372878382,
+    0.346247629
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "c2d14f259e80f2431056c1457e9562b80a48488a7aa3713c2233a0dad0268a5e",
+    "y": "96dbe786055dc3f099da8982b7e9d3bc25d621abe61d00261d24fb9eb63c7e07"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 4.285568461,
+   "minimum_s": 4.191581864,
+   "maximum_s": 4.402398654,
+   "samples": [
+    4.285568461,
+    4.191581864,
+    4.245521534,
+    4.402398654,
+    4.287342749
+   ],
+   "warmups": [
+    4.529933518,
+    4.474180733
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "1efbe79afd9922910b9679b84ac6f8a36c8f615d580a2791e123dae26e8912eb",
+    "y": "c254c9e11c5f1c2faa7f3a63f50089b0886d3be73b88d08492998fce3e57f0a1"
+   }
+  },
+  {
+   "implementation": "Agents.jl",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 131.6040552,
+   "minimum_s": 131.249199778,
+   "maximum_s": 132.718613952,
+   "samples": [
+    132.671249712,
+    131.6040552,
+    131.249199778,
+    131.3241664,
+    132.718613952
+   ],
+   "warmups": [
+    130.245736101,
+    133.416404977
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "7ca1b2caf731e2f36b2e3619aa8e888421698ce6aa1a860709205af223f0d612",
+    "y": "d6040007e5bb278e2b97fa39f866fc21a56b149baafd6e960e2e6014c54e2cd9"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "wealth",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.5500981280056294,
+   "minimum_s": 0.5472578310000245,
+   "maximum_s": 0.5514243729994632,
+   "samples": [
+    0.5500981280056294,
+    0.5508582400216255,
+    0.5472578310000245,
+    0.5514243729994632,
+    0.5500745569879655
+   ],
+   "warmups": [
+    0.6452133179991506,
+    0.5503504340013023
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "wealth": "a9271e6c3561a1d772015ab0a6080307ae47cdf73609a1df86e4294049aa4884"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "wealth",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.586799761018483,
+   "minimum_s": 0.585684728983324,
+   "maximum_s": 0.5874008579994552,
+   "samples": [
+    0.5874008579994552,
+    0.585684728983324,
+    0.5862880450149532,
+    0.5873232769954484,
+    0.586799761018483
+   ],
+   "warmups": [
+    0.5874668910109904,
+    0.5876774879870936
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "wealth": "dbc7b3f273937306d3d532cea4e0fe58447814a6f9205ce18898c329c3c5a109"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "wealth",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.9870700149913318,
+   "minimum_s": 0.8862408340210095,
+   "maximum_s": 0.9894789910176769,
+   "samples": [
+    0.9876400799839757,
+    0.8905508930038195,
+    0.8862408340210095,
+    0.9870700149913318,
+    0.9894789910176769
+   ],
+   "warmups": [
+    0.991037375992164,
+    0.9868622770009097
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "wealth": "c31981e829feceaf782e2287925229b845615caf84fdbb026e674d2a98ecec4c"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "wealth",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 3.9982929240213707,
+   "minimum_s": 3.8944041630020365,
+   "maximum_s": 3.9997818389965687,
+   "samples": [
+    3.998521648987662,
+    3.9982929240213707,
+    3.8944041630020365,
+    3.8953098290076014,
+    3.9997818389965687
+   ],
+   "warmups": [
+    3.9087218789791223,
+    3.9887035159918014
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "wealth": "935a2416703d6cfd41e817c5693c05e7f00f1fe2fb736ada3b5d90d5c52f5ccc"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "wealth",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 33.96164536001743,
+   "minimum_s": 33.91594603701378,
+   "maximum_s": 34.114744559978135,
+   "samples": [
+    34.114744559978135,
+    33.91594603701378,
+    33.96164536001743,
+    34.10143202901236,
+    33.95868222101126
+   ],
+   "warmups": [
+    34.26745686298818,
+    34.09008412499679
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "wealth": "7ca2bffc799a588bce7c1469963e2c47c9bb87771b55317221f1b58620eea924"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "walk",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.5379545360046905,
+   "minimum_s": 0.53017581399763,
+   "maximum_s": 0.6493606229778379,
+   "samples": [
+    0.53017581399763,
+    0.6338160730083473,
+    0.5373502699949313,
+    0.5379545360046905,
+    0.6493606229778379
+   ],
+   "warmups": [
+    0.6284985370002687,
+    0.5323226769978646
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "49e1ca8439467498ec85766bac173d4c8b6374c4f9ca589d8a3ba7e6ea7e0202",
+    "y": "437c34d661458a8885544558f3f3de441870ef9ca2c0c6f8de9b8ed38448f3c1"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "walk",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.571450791991083,
+   "minimum_s": 0.5679487170127686,
+   "maximum_s": 0.669537796988152,
+   "samples": [
+    0.571450791991083,
+    0.5679487170127686,
+    0.669537796988152,
+    0.5699037809972651,
+    0.5718841910129413
+   ],
+   "warmups": [
+    0.6980478470213711,
+    0.6703300789813511
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "a7ff64463a0caa2719f9bfa1cb86ae46115b2a7a791e0b0f02ed45bc42b8fe28",
+    "y": "c4ef0ea3ee075550d75e045a65d86f8ec61df45c16310e8eaac682c76218e64a"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "walk",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 0.9599481869954616,
+   "minimum_s": 0.9558597079885658,
+   "maximum_s": 1.0586568659928162,
+   "samples": [
+    0.956439658999443,
+    0.9599481869954616,
+    0.9558597079885658,
+    1.0586568659928162,
+    1.0542830819904339
+   ],
+   "warmups": [
+    0.9595212010026444,
+    1.0575873650086578
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "bb8c3c6636c66d5ac0985f9e29ed2df88c03324f8755952ac5baa091dea721a7",
+    "y": "665c5555350d164254baa14f2f58a88ebbac8577bbd43ba32e29d90536636838"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "walk",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 4.936762034980347,
+   "minimum_s": 4.880436997977085,
+   "maximum_s": 4.997559939976782,
+   "samples": [
+    4.936762034980347,
+    4.880436997977085,
+    4.962947491003433,
+    4.924425862001954,
+    4.997559939976782
+   ],
+   "warmups": [
+    4.980333439016249,
+    4.965541849000147
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "25e2634a1cd0837897c21d9bae2289af1e612fc9b172e2619f36904f34e8e712",
+    "y": "a6c1187ebab10967a0b810e0fa6e6ee76d3583b2906d96bc0142e584afe81b1d"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "walk",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 43.73164206399815,
+   "minimum_s": 43.40536977301235,
+   "maximum_s": 43.98361774900695,
+   "samples": [
+    43.60548403998837,
+    43.40536977301235,
+    43.73164206399815,
+    43.96744247400784,
+    43.98361774900695
+   ],
+   "warmups": [
+    44.194804300001124,
+    44.02917409798829
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "f620c66fad2a06d84db4c5d124a652c82898ba8ed67d3293c7db0436eb5f9929",
+    "y": "59b4370ee40e5687c767e11b3940fc2033c907d6f4d81a0531eb297c8550e0f2"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "sir",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.5512352649820969,
+   "minimum_s": 0.5506425860221498,
+   "maximum_s": 0.5659966529929079,
+   "samples": [
+    0.5508202310011256,
+    0.5512352649820969,
+    0.5512532180000562,
+    0.5659966529929079,
+    0.5506425860221498
+   ],
+   "warmups": [
+    0.7522063229989726,
+    0.5664829559973441
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "infection_time": "9c031e8442df91913c037ad96268045756eca97373436a2a1bb24cea761676e5",
+    "status": "2c323676fba2705032e6911a4f91986bebfc53d3ad489266ecd5eed6e1c3ae2b",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "3760914a7ee8adea3d254bd949885e0d6412d32b4cd425bfbbfd3d78db751ab1",
+    "y": "16b19fead43232a276bebda1225d6aed5a661680b3513c1fbc73f17462f59a67"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "sir",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.6132265419873875,
+   "minimum_s": 0.60992165497737,
+   "maximum_s": 0.7137162319850177,
+   "samples": [
+    0.6111210969975218,
+    0.60992165497737,
+    0.6132265419873875,
+    0.6132539680111222,
+    0.7137162319850177
+   ],
+   "warmups": [
+    0.7150475770176854,
+    0.7117426110198721
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "infection_time": "5743f470eed084786923db5f099d186378b5d64c9a1bb6b0068d89754eacdcd8",
+    "status": "271087bfe0c8ff4de6dd8bb000d4da92905af282a33e8dfab73fe34d9260f534",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "52fe3f701c78711da877e7cbfca1f22e90e7dde2d808163eb475e9639b7d6590",
+    "y": "e2118cb9825d3467bcd25b9fe0014ca3e542affe06547709a4839fcc35c12661"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "sir",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 1.2131333939905744,
+   "minimum_s": 1.1969359850045294,
+   "maximum_s": 1.3122915499843657,
+   "samples": [
+    1.3010937240032945,
+    1.3122915499843657,
+    1.1969359850045294,
+    1.2131333939905744,
+    1.2001396880077664
+   ],
+   "warmups": [
+    1.2969478169979993,
+    1.2092807040025946
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "infection_time": "1e978eee4c6952f50e6f84801867029267eeda769523fa6f66c868e0d3eb082a",
+    "status": "0a85550ab918f2e72a092ac27c5c37c9627ec6174a9c2b4d1ac345df26f5333a",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "5593cf8be3f4781a27b4dc95f09f16f4d42254925817f3fb981323cd81dc3db8",
+    "y": "1414fb08bdd1d0b125305a95809bfe973aaf89955bdaf21367b824255776e1e7"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "sir",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 7.303468867990887,
+   "minimum_s": 7.271748325001681,
+   "maximum_s": 7.391261968994513,
+   "samples": [
+    7.303468867990887,
+    7.271748325001681,
+    7.391261968994513,
+    7.292036425991682,
+    7.357209567009704
+   ],
+   "warmups": [
+    7.226410431001568,
+    7.273010292992694
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "infection_time": "bc242da3c8db065133ea181c0251942d1451c9665921916fcfd4c296c671ca5b",
+    "status": "73861da41fad88ce0f724fa691edee6f8f923b329e3adb4c599421eb84863779",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "52c4a29a224337fbd9e01ecef6f9207c7f32b1ed91a38cd51318ad91d4ef3c98",
+    "y": "7bc519bbe8596b2b690cf5a2e8ab902893d3b2b0bc0897fde4f2716feb5bb542"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "sir",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 72.44262611900922,
+   "minimum_s": 71.72133904698421,
+   "maximum_s": 72.5672351649846,
+   "samples": [
+    72.44262611900922,
+    72.40486365798279,
+    72.5672351649846,
+    72.48042099000304,
+    71.72133904698421
+   ],
+   "warmups": [
+    72.72061754000606,
+    72.55083899799502
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "infection_time": "66630353ae6066ea28c773368b415cd8c572112caf7eedb488e2d34cb0cc125f",
+    "status": "4f3ff985b01a82ab6023ef19394a018f4b90eb34025b524dea89ad9a9f10b7ad",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "89fff7a414fdcb93cf2a6e65e36a78b798e86b3184473912bead157a698adf8f",
+    "y": "85c45aee43692be3a9c51edb8e421c7f0ed5a055ee27ac015c12fff3402611a1"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "schelling",
+   "agents": 1000,
+   "status": "complete",
+   "median_s": 0.6313089390168898,
+   "minimum_s": 0.6294609030010179,
+   "maximum_s": 0.7280237140075769,
+   "samples": [
+    0.6377737380098552,
+    0.6313089390168898,
+    0.7280237140075769,
+    0.6294609030010179,
+    0.6302880690200254
+   ],
+   "warmups": [
+    0.7472135139978491,
+    0.7267578979954123
+   ],
+   "state_sha256": {
+    "id": "702746827e553786bb026ac120cb58745fef3d3f554c33891809001cc37639f0",
+    "step": "1e1224da712cfaa2f36cff5f4cfa23e91e101c9234e8748f29a9da30ced378b0",
+    "x": "c3cec7869da6c13924e8894c4ea1b79131012ece20a2e9c5821720dbfe629f5c",
+    "y": "f9682ef23728ce6ba25e91fb15c9fedf6465596bc630941822237eb8673207ea"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "schelling",
+   "agents": 10000,
+   "status": "complete",
+   "median_s": 0.6814728750032373,
+   "minimum_s": 0.6732451020216104,
+   "maximum_s": 0.7755218090023845,
+   "samples": [
+    0.6814728750032373,
+    0.6732451020216104,
+    0.673642320005456,
+    0.7722807739919517,
+    0.7755218090023845
+   ],
+   "warmups": [
+    0.7758935579913668,
+    0.7725233090168331
+   ],
+   "state_sha256": {
+    "id": "9e1c19b3fdc185411bd1a987deb6a9fda2531116aac060a84c4d878854d1c099",
+    "step": "494e780a3c9a987b81ecc6a30e11388ebd848ebf5a0007843f002e0dd09c1a88",
+    "x": "f64b80ae9b35081162411e9bab46df43327ebb9ac9e684f9ce792c1e5f9052c3",
+    "y": "fb277bea47faf474f573d2a99f29406efe6367ee035ab36b5c7f2f52b91eca60"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "schelling",
+   "agents": 100000,
+   "status": "complete",
+   "median_s": 1.0883628349984065,
+   "minimum_s": 1.0840009060048033,
+   "maximum_s": 1.1844040700234473,
+   "samples": [
+    1.0845785580168013,
+    1.1844040700234473,
+    1.0883628349984065,
+    1.1827646890014876,
+    1.0840009060048033
+   ],
+   "warmups": [
+    1.1843847130076028,
+    1.083000840008026
+   ],
+   "state_sha256": {
+    "id": "baa5f49fbad78af4964d9ec7eaf2d6327b2d2ca1f4dcf54e2394dfff2e36d58e",
+    "step": "ccc95a1e6670e89c9a30c5183e86aa42a8cc39b55d90617306326e5255b8a2e6",
+    "x": "a2e126cad3779892c38c6d245c0e761f3f7711785e43fdd8477f0b556062c499",
+    "y": "23a691e747f8fbd6ca9a80ad82ea67e52161625937a1e4010ff84a44dc373b67"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "schelling",
+   "agents": 1000000,
+   "status": "complete",
+   "median_s": 5.2027497309900355,
+   "minimum_s": 5.1660158509912435,
+   "maximum_s": 5.283757336990675,
+   "samples": [
+    5.2027497309900355,
+    5.241251056024339,
+    5.16890001000138,
+    5.1660158509912435,
+    5.283757336990675
+   ],
+   "warmups": [
+    5.189818232989637,
+    5.282884048996493
+   ],
+   "state_sha256": {
+    "id": "6f8f1531c1170336132e3a5cf9fde98aa28840393edd4387ab4d7c7e743586fb",
+    "step": "7d27bb492ca5c7ba46aa9ccee0dde208295097b791335d229ee637b5da55c30e",
+    "x": "28a5ef8812f36fa41b7453991bb8056d5ee65729e9491d718f39fad21b7eb6b8",
+    "y": "41a8731da0d07d5f94070bd6ec1efe73b1cb49c76bbd0e0810c5b4748f3a4587"
+   }
+  },
+  {
+   "implementation": "FLAME GPU 2",
+   "workload": "schelling",
+   "agents": 10000000,
+   "status": "complete",
+   "median_s": 46.553103303012904,
+   "minimum_s": 46.44434478299809,
+   "maximum_s": 46.923640956985764,
+   "samples": [
+    46.553103303012904,
+    46.763204003014835,
+    46.460263342014514,
+    46.44434478299809,
+    46.923640956985764
+   ],
+   "warmups": [
+    46.51434645199333,
+    46.341193310014205
+   ],
+   "state_sha256": {
+    "id": "0379cc26255dc5d3c5f6fed1bb77030b4fed376c554eceb6059b5812b63f425c",
+    "step": "4bcf765472726be969a658053896cb06eb57b42c589cb0ac0a1522e4d9c5526e",
+    "x": "ecfbfd3e7b4a37820c00f7671e8667814f4a303bf5109ce5329c909d7bafb4ac",
+    "y": "63ebb504511d3a84c2e850ad1f84e13a250786b410a254a4cedc95a6972d91ab"
+   }
+  }
+ ]
+}

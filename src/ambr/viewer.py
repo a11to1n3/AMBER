@@ -398,7 +398,8 @@ class _Recorder:
 
     def __call__(self, model: Any) -> None:
         t = int(model.t)
-        if self.frames and t % self.every and t < self.target:
+        last = t >= self.target or model._stop_requested
+        if self.frames and t % self.every and not last:
             return
         # Models usually create their environments in setup(), after animate() starts.
         self.envs = _environments(model)

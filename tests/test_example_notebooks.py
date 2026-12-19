@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import ambr as am
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 NOTEBOOKS = (
@@ -23,6 +25,16 @@ NOTEBOOKS = (
     EXAMPLES / "flocking_simulation.ipynb",
     EXAMPLES / "forest_fire_simulation.ipynb",
     EXAMPLES / "gpu_quickstart.ipynb",
+    EXAMPLES / "wealth_tails.ipynb",
+    EXAMPLES / "epidemic_size.ipynb",
+    EXAMPLES / "measles_schools.ipynb",
+    EXAMPLES / "lynx_cycles.ipynb",
+    EXAMPLES / "market_moods.ipynb",
+    EXAMPLES / "long_ties.ipynb",
+    EXAMPLES / "school_flu.ipynb",
+    EXAMPLES / "cooperation.ipynb",
+    EXAMPLES / "opinion_groups.ipynb",
+    EXAMPLES / "flocking.ipynb",
 )
 # tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
 # smaller than the 10,000,000 agents it times.
@@ -58,7 +70,7 @@ def test_example_notebooks_exist_and_avoid_agents_df_concat(path: Path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("path", EXECUTED, ids=lambda p: p.name)
-def test_example_notebooks_execute(path: Path):
+def test_example_notebooks_execute(path: Path, monkeypatch):
     if os.environ.get("AMBER_EXECUTE_NOTEBOOKS") != "1":
         pytest.skip("Set AMBER_EXECUTE_NOTEBOOKS=1 to execute example notebooks")
 
@@ -68,6 +80,15 @@ def test_example_notebooks_execute(path: Path):
     # a notebook cannot open a window and wait for it to be closed.
     if "matplotlib" in sys.modules:
         sys.modules["matplotlib"].use(os.environ["MPLBACKEND"])
+    ran = []
+    run = am.Model.run
+
+    def counted_run(self, *args, **kwargs):
+        results = run(self, *args, **kwargs)
+        ran.append(type(self).__name__)
+        return results
+
+    monkeypatch.setattr(am.Model, "run", counted_run)
     nb = json.loads(path.read_text(encoding="utf-8"))
     namespace: dict[str, object] = {"__name__": "__main__"}
     for index, cell in enumerate(nb.get("cells", [])):
@@ -88,4 +109,4 @@ def test_example_notebooks_execute(path: Path):
             raise AssertionError(
                 f"{path.name} cell {index} failed:\n{text}\n{type(exc).__name__}: {exc}"
             ) from exc
-    assert "results" in namespace
+    assert ran, f"{path.name} ran no model"

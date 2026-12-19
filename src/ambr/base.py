@@ -3,6 +3,7 @@ import polars as pl
 import numpy as np
 import random
 import threading
+import warnings
 
 
 def _coerce_param(typ, value):
@@ -133,6 +134,14 @@ class BaseModel:
             for name, spec in schema.items():
                 typ, default = _param_spec(spec)
                 self.p[name] = _coerce_param(typ, parameters.get(name, default))
+        hidden = sorted(k for k in self.p if isinstance(k, str) and hasattr(AttrDict, k))
+        if hidden:
+            warnings.warn(
+                f"parameters {hidden} have the names of dictionary methods, so self.p.{hidden[0]} "
+                f"is the method. Read the parameter as self.p[{hidden[0]!r}] or rename it.",
+                UserWarning,
+                stacklevel=3,
+            )
         self.t = 0
         self.agents_df = pl.DataFrame({'id': [], 't': []})
         columns = {'t': pl.Series('t', [0]),

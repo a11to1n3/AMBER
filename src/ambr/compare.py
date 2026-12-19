@@ -89,13 +89,15 @@ class StepDifference:
     """``(column, reference_dtype, candidate_dtype)`` for columns stored with different types."""
     columns_only_in_reference: Tuple[str, ...] = ()
     columns_only_in_candidate: Tuple[str, ...] = ()
+    stopped: str = ""
+    """Which mode had ended its run with ``Model.stop`` while the other went on."""
 
     @property
     def cells(self) -> int:
         return sum(c.agents for c in self.columns)
 
     def describe(self) -> str:
-        parts = []
+        parts = [self.stopped] if self.stopped else []
         for name, ref_dtype, cand_dtype in self.dtypes:
             parts.append(f"column {name!r} is {ref_dtype} in the reference and {cand_dtype} in the candidate")
         for c in self.columns:
@@ -157,7 +159,7 @@ class ModeComparisonReport(dict):
         super().__init__()
         #: Name of the reference mode.
         self.reference = reference
-        #: Number of steps compared.
+        #: Number of steps compared: those of the reference.
         self.steps = steps
         #: Seed shared by every run.
         self.seed = seed
@@ -637,6 +639,13 @@ def _run(factory: Callable[[], Any], name: str, cfg: Dict[str, Any], steps: int,
     return model, results
 
 
+def _record_stop(comp: ModeComparison, step: int, stopped: str) -> None:
+    """Note ``step`` as a difference: only one of the two modes ran it."""
+    comp.differing_steps.append(step)
+    if comp.first_difference is None:
+        comp.first_difference = StepDifference(step, stopped=stopped)
+
+
 def compare_modes(
     model: Union[type, Callable[[], Any]],
     parameters: Optional[Mapping[str, Any]] = None,
@@ -703,6 +712,10 @@ def compare_modes(
             violations at the first differing step. A shared random stream in the
             reference is reported in ``notes``.
         max_examples: example agents kept per differing column.
+
+    When the reference ends its run early with :meth:`~ambr.model.Model.stop`,
+    its steps up to there are compared. A candidate that stops after another
+    step, or not at all, differs from the step after the earlier stop.
 
     Returns:
         :class:`ModeComparisonReport` mapping each candidate name to a
@@ -775,9 +788,14 @@ def compare_modes(
         absent = [c for c in columns if c not in ref_cols]
         if absent:
             raise ValueError(f"columns {absent} are not in the agent table of mode {ref_name!r}")
-    if len(ref_tables) != steps + 1:
+    ref_stopped = ref_model._stop_requested and 0 < len(ref_tables) <= steps
+    if len(ref_tables) != steps + 1 and not ref_stopped:
         raise RuntimeError(f"the reference ran {max(len(ref_tables) - 1, 0)} observable steps "
                            f"instead of {steps}")
+    if ref_stopped:
+        ran = len(ref_tables) - 1
+        report.notes.append(f"The reference stopped after step {ran} of {steps}.")
+        steps = report.steps = ran
     if check:
         report.certificates = list(getattr(ref_model, "contract_certificates", []) or [])
         if any(v.kind == "premise_p3_violation" for c in report.certificates for v in c.violations):
@@ -795,9 +813,13 @@ def compare_modes(
 
         def compare_step(m, comp=comp, seen_cols=seen_cols, name=name, observed=observed):
             k = observed[0]  # 0 is the state after setup, k the state after step k
-            if k >= len(ref_tables):
-                raise RuntimeError(f"mode {name!r} ran more steps than the reference")
             observed[0] += 1
+            if k >= len(ref_tables):
+                if not ref_stopped:
+                    raise RuntimeError(f"mode {name!r} ran more steps than the reference")
+                _record_stop(comp, k, f"the reference stopped after step {steps} "
+                                      "and the candidate did not")
+                return
             table, extra = _snapshot(m, columns, state)
             seen_cols.update(table.columns)
             copy_example = None
@@ -816,9 +838,15 @@ def compare_modes(
             elif k:
                 comp.agreeing_steps += 1
 
-        _, results = _run(factory, name, cfg, steps, "off", compare_step, seed=report.seed)
+        # One step more than a reference that stopped shows whether the
+        # candidate stops there too.
+        cand_model, results = _run(factory, name, cfg, steps + ref_stopped, "off", compare_step,
+                                   seed=report.seed)
         report.results[name] = results
-        if observed[0] != steps + 1:
+        if cand_model._stop_requested and 0 < observed[0] <= steps:
+            _record_stop(comp, observed[0], f"the candidate stopped after step {observed[0] - 1} "
+                                            "and the reference did not")
+        elif observed[0] not in (steps + 1, steps + 1 + ref_stopped):
             raise RuntimeError(f"mode {name!r} ran {max(observed[0] - 1, 0)} observable steps "
                                f"instead of {steps}")
         comp.columns_only_in_reference = tuple(sorted(ref_cols - seen_cols))

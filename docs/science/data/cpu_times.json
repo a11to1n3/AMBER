@@ -1,0 +1,59 @@
+{
+ "cpu": "Intel Core i9-11900KF",
+ "threads": 1,
+ "ambr": "0.9.2",
+ "date": "2026-12-18",
+ "note": "OMP_NUM_THREADS=1. Epidemic and --small times are whole runs; the wealth study is estimated from timed rounds.",
+ "epidemic_size": {
+  "seconds": 433.3,
+  "small_seconds": 8.65
+ },
+ "wealth_tails": {
+  "small_seconds": 5.36,
+  "estimated_hours": 6.14,
+  "rounds": [
+   {
+    "name": "laws none",
+    "ms_per_round": 43.83,
+    "rounds": 2000,
+    "hours": 0.02
+   },
+   {
+    "name": "laws fixed (6 rates)",
+    "ms_per_round": 40.17,
+    "rounds": 12000,
+    "hours": 0.13
+   },
+   {
+    "name": "tail",
+    "ms_per_round": 720.81,
+    "rounds": 10000,
+    "hours": 2.0
+   },
+   {
+    "name": "settling 1000x1000",
+    "ms_per_round": 31.65,
+    "rounds": 100000,
+    "hours": 0.88
+   },
+   {
+    "name": "settling 10000x100",
+    "ms_per_round": 33.08,
+    "rounds": 100000,
+    "hours": 0.92
+   },
+   {
+    "name": "settling 100000x10",
+    "ms_per_round": 37.16,
+    "rounds": 100000,
+    "hours": 1.03
+   },
+   {
+    "name": "settling 1000000x1",
+    "ms_per_round": 41.22,
+    "rounds": 100000,
+    "hours": 1.14
+   }
+  ]
+ }
+}

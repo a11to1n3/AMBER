@@ -108,7 +108,7 @@ from .scheduling import (
 try:
     __version__ = _metadata_version('ambr')
 except _PackageNotFoundError:
-    __version__ = '0.9.2'
+    __version__ = '0.10.0'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
 _VIEWER_EXPORTS = frozenset({"animate", "Recording"})
@@ -138,7 +138,7 @@ def __dir__():
 
 
 __author__ = 'a11to1n3'
-__email__ = 'anh-duy.pham@uni-wuerzburg.de'
+__email__ = 'anh-duy.pham@uni-osnabrueck.de'
 __url__ = 'https://github.com/a11to1n3/AMBER'
 
 __all__ = [

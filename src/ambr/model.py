@@ -832,6 +832,9 @@ class Model(BaseModel):
         # to read the agent table). run() reads the list once per run, not once
         # per step.
         self._step_observers: list = []
+        # Set by stop(). The activation replay treats it as model state, so a
+        # run whose end depends on the order of the agents is found.
+        self._stop_requested = False
         # Methods that ran in the Python loop, keyed by class, method and reason.
         self._auto_batch_fallbacks = {}
         # Pre-step agent frame used by activation replay, and the order a
@@ -1146,7 +1149,9 @@ class Model(BaseModel):
         self.population.replace_frame(
             df, changed=written_columns if changed_columns is None else changed_columns
         )
-        refresh_tracked_device_columns(self, written_columns)
+        refresh_tracked_device_columns(
+            self, changed_columns if written_columns is None else written_columns
+        )
         if written_columns is not None:
             if self._listed_agents:
                 self._written_columns.update(written_columns)
@@ -1266,17 +1271,7 @@ class Model(BaseModel):
             return
         self.population.replace_frame(frame.filter(~gone))
         self._bump_id_version()
-        if on_gpu:
-            frame = self.population.data
-            if execution.tracked_agents:
-                refresh_tracked_device_columns(self)
-            else:
-                # Without agent objects, the columns that the device holds
-                # are uploaded again from the shorter table.
-                execution.ids_are_arange = bool(
-                    np.array_equal(frame["id"].to_numpy(), np.arange(frame.height))
-                )
-                refresh_tracked_device_columns(self, frame.columns)
+        refresh_tracked_device_columns(self)
 
     def _remove_agent(self, agent: Any) -> bool:
         """:meth:`ambr.Agent.remove`: take ``agent`` out of this model.
@@ -1904,6 +1899,29 @@ class Model(BaseModel):
         self._finalize_step_data()
 
     def end(self): pass
+
+    def stop(self) -> None:
+        """End the current :meth:`run` once this step is finished.
+
+        Call it from :meth:`step`, :meth:`update` or an agent method when
+        nothing more can happen, for example when no agent is infected. The
+        rest of the step still runs and is recorded, then :meth:`end` is
+        called and ``run()`` returns its results. Called from :meth:`setup`,
+        the run takes no step. ``results.info["steps"]`` gives the steps
+        taken and ``results.info["steps_requested"]`` the limit.
+
+        A later ``run()`` of the same model continues from its current step.
+        :meth:`run_step` does not read the request, and neither does an
+        approved private GPU loop (see :meth:`approve_fast_path`).
+
+        Example::
+
+            def update(self):
+                self.record_model("infected", int(self.agents.infected.sum()))
+                if self.agents.infected.sum() == 0:
+                    self.stop()
+        """
+        self._stop_requested = True
 
     def _ensure_setup(self) -> None:
         """Run model setup once before simulation steps execute."""
@@ -2588,6 +2606,7 @@ class Model(BaseModel):
         "_id_pos_cache",
         "_id_version",
         "_ids_arange_cache",
+        "_increasing_ids",
         "_keyed_seed",
         "_last_progress_time",
         "_listed_agents",
@@ -4666,6 +4685,9 @@ class Model(BaseModel):
         expects tracked per-agent objects. Models that only implement
         :meth:`step` retain backwards-compatible fallback behavior.
 
+        The run ends after ``steps`` steps, or earlier when the model calls
+        :meth:`stop`.
+
         Args:
             steps: number of steps to run (defaults to ``self.p['steps']`` or 100).
             contract: snapshot-view conformance checking mode. One of
@@ -4689,6 +4711,7 @@ class Model(BaseModel):
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
         self._auto_batch_fallbacks = {}
+        self._stop_requested = False
 
         start_time = time.time()
         max_steps = steps if steps is not None else self.p.get('steps', 100)
@@ -4737,7 +4760,7 @@ class Model(BaseModel):
                     for observer in observers:
                         observer(self)
                 # Use run_step() to execute exactly one model step per loop iteration.
-                while self.t < max_steps:
+                while self.t < max_steps and not self._stop_requested:
                     self.run_step()
                     if observers:
                         for observer in observers:
@@ -4771,8 +4794,9 @@ class Model(BaseModel):
                     raise
 
         if self._show_progress:
-            self._print_progress(max_steps, max_steps, force=True)
-            self._print_end_info(start_time, max_steps)
+            done = self.t if self._stop_requested else max_steps
+            self._print_progress(done, max_steps, force=True)
+            self._print_end_info(start_time, done)
 
         return self._collect_results(
             start_time,
@@ -4897,9 +4921,8 @@ class Model(BaseModel):
         if agent.id in self._pending_removals:
             # The row of its earlier time in the model leaves the table first.
             self._flush_pending_writes()
-        execution = getattr(self, "_execution", None)
-        if execution is not None and execution.tracked_agents:
-            sync_all_device_columns(self, dirty_only=True)
+        # The device holds the newest values of the columns it changed.
+        sync_all_device_columns(self, dirty_only=True)
         sync_device_memories(self)
         # Forward Python attributes set on the instance (e.g. ``agent.wealth = 5``
         # before this call) into the population row.
@@ -4969,8 +4992,8 @@ class Model(BaseModel):
         from .sequences import AgentList
 
         execution = getattr(self, "_execution", None)
-        if execution is not None and execution.tracked_agents:
-            sync_all_device_columns(self, dirty_only=True)
+        # The device holds the newest values of the columns it changed.
+        sync_all_device_columns(self, dirty_only=True)
         sync_device_memories(self)
 
         start_id = self.population._next_id()

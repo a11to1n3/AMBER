@@ -9,6 +9,120 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+[0.10.0] - 2026-12-19
+---------------------
+
+* A model can end its run early. ``self.stop()``, called in ``setup()``, ``step()``,
+  ``update()`` or an agent method, lets the current step finish and be recorded,
+  and ``run()`` then calls ``end()`` and returns. ``results.info["steps"]`` gives the
+  steps taken. ``am.animate`` keeps the last step, ``am.compare_modes`` compares
+  the steps up to the stop and reports modes that stop after different steps,
+  and in ``ambr.mesa`` ``stop()`` sets ``running`` to false. The programs on
+  :doc:`from_agentpy` use it.
+* In a GPU run, ``self.rng`` has more of the methods of NumPy's generator:
+  ``shuffle``, ``permuted``, ``normal``, ``lognormal``, ``laplace``, ``logistic``,
+  ``gumbel``, ``rayleigh``, ``weibull``, ``pareto``, ``triangular``, ``standard_cauchy``,
+  ``standard_t`` and ``negative_binomial``. ``choice`` takes weights (``p``) and a
+  tuple as ``size``. CuPy's generator has none of these, so a model that used
+  them raised ``AttributeError`` on the GPU. For the methods that are still
+  missing, such as ``zipf``, the error names a way around. ``shuffle`` refuses the
+  array of an agent column, as NumPy 1.23 and newer do in a CPU run.
+* In a GPU run, ``self.rng.choice(..., replace=False)`` and
+  ``self.rng.permutation(...)`` work. Both raised ``AttributeError``, because
+  CuPy's generator has no ``permutation``. ``self.rng.choice(n, size=k)`` with
+  an integer ``n`` now draws from ``range(n)``, as NumPy does, instead of
+  raising ``IndexError``, and a matrix is sampled by rows. The keyed generator
+  (:func:`~ambr.gpu.make_keyed_device_rng`) gets the same two ``choice``
+  fixes. Draws from a one-dimensional array with replacement do not change.
+* In a GPU run, ``self.agents.array(name)`` returns a device array also for a
+  Boolean column without nulls, a numeric column with nulls and a column added
+  during the run. It returned a NumPy array, which CuPy refuses to combine with
+  the arrays of the other columns.
+* In a GPU run of a model without agent objects, agents added during a step and
+  a table assigned to ``self.agents_df`` reach the columns on the device. Up to
+  0.9.2 they did not, and some results were wrong without an error: after
+  ``self.add_agents(...)``, ``self.agents.x.sum()`` left out the new agents,
+  and after ``self.agents_df = self.agents_df.sort("x")`` the columns kept the
+  old order. Other models stopped with ``ShapeError`` or ``ValueError``. Models
+  with agent objects (``agent_class=...``) were not affected.
+* In a GPU run, a Boolean attribute that a batched agent method has set is read
+  with its new value. Up to 0.9.2, ``self.agents.infected`` and
+  ``self.agents.array("infected")`` gave the values from before the method,
+  while single agents and ``agents_df`` gave the new ones.
+* In a GPU run, ``scatter_max`` is exact for Float64 columns and keeps NaN, as
+  in a CPU run. Up to 0.9.2 it used ``cupy.maximum.at``, which rounds the
+  values to single precision and skips NaN.
+* In a GPU run, ``scatter_add`` and ``scatter_max`` also work on Int8, Int16,
+  UInt8 and UInt16 columns, and on Int64 columns with CuPy before 14.1, the
+  version on Google Colab in December 2026 (14.0.1).
+* A model with millions of agents runs faster. Reading or writing a whole
+  column compared the ids of all agents each time, and ``add_agents`` turned
+  NumPy arrays into Python lists. On an RTX 3090, an epidemic model with 7.6
+  million agents took 1.2 s instead of 6.6 s for 200 steps and its setup.
+* A parameter named like a dictionary method (``copy``, ``items``, ``values``, ...)
+  raises a ``UserWarning``, because ``self.p.copy`` is then the method and not the
+  parameter. ``self.p["copy"]`` reads the parameter.
+* Two case studies use AMBER to answer research questions
+  (:doc:`science/index`). :doc:`science/wealth_tails` checks a kinetic
+  exchange model against the exponential, gamma and Pareto laws and shows
+  that, with saving rates that differ between agents, the share of the
+  richest 1% keeps rising for many times as many rounds as there are agents,
+  and that the level at which an economy settles grows with its number of
+  agents.
+  :doc:`science/epidemic_size` simulates up to 100,000 towns in one model
+  to check the final-size theory of stochastic epidemics, and measures how
+  variation in activity lowers the final size and the herd immunity
+  threshold. Each comes with a script (``examples/wealth_tails.py``,
+  ``examples/epidemic_size.py``) and a notebook. The figures are drawn from
+  records of runs on an RTX 3090 (``docs/science/data/``) by
+  ``docs/science/make_figures.py``; ``tests/test_case_studies.py`` ties the
+  pages to the records, and the CI notebook job runs both notebooks.
+* Four more case studies, three of them with real data (:doc:`science/index`):
+  :doc:`science/measles_schools` puts the 1,129,795 pupils in the school records of
+  Washington State in their real schools; :doc:`science/lynx_cycles` compares predators and prey
+  that are born and die at random with 114 years of lynx trapped in Canada;
+  :doc:`science/market_moods` fits traders who copy each other's mood to 100
+  years of daily returns; and :doc:`science/long_ties` measures when
+  long-distance ties help a new habit spread in towns of up to 10,000,000
+  people. Each has a script, a notebook, a record of its full run and tests that
+  tie the page to the record (``tests/test_case_studies_2.py``). The overview
+  page shows all studies with a picture each, sorted by field.
+* Four case studies of classic models (:doc:`science/index`): :doc:`science/school_flu` fits
+  a model of every boy to the daily counts of an outbreak in 1978 and shows why they cannot
+  tell immune boys from silent infections; :doc:`science/cooperation` runs Nowak and May's
+  grid with and without a common clock and checks a formula for cooperation on networks;
+  :doc:`science/opinion_groups` finds the tiny groups that theory predicts among 10,000,000
+  people; and :doc:`science/flocking` follows up to 131,072 birds. Each has a script, a
+  notebook, a record of its full run and tests that tie the page to the record
+  (``tests/test_case_studies_3.py``).
+* The Mesa-style benchmark (``benchmarks/run_mesa_style.py``) is re-timed on
+  AMBER 0.9.2 against Mesa 3.5.4 (Apple M2 Pro, 50 steps). With the
+  sequential pass from 0.9.1, the random-partner exchange runs 1.1–1.7 times
+  faster than in Mesa from 10,000 agents up; on 0.9.0 it ran about three
+  times slower. The own-field rule runs 2.9–4.4 times faster. Mesa stays
+  faster at 1,000 agents and whenever AMBER makes one Python call per agent.
+  :doc:`benchmarks`, :doc:`from_mesa` and ``benchmarks/README.md`` quote the
+  new record. A "When to use AMBER" section in the README separates column
+  operations and the GPU from agent objects written like Mesa code.
+* AMBER 0.9.2 in its column mode and on the GPU is timed next to Mesa 3.5.4
+  on the four matched-rule workloads, on an Intel Core i9-11900KF and an RTX
+  3090 (``benchmarks/results/column_gpu_mesa_0_9_2.json``). At 100,000 agents
+  the column mode runs 6.8–85 times faster than Mesa and the GPU 110–761
+  times faster; with 1,000 agents Mesa is faster than the column mode on SIR
+  and than the GPU on Schelling. The README quotes this record instead of
+  the 0.5.2 build; :doc:`benchmarks` and ``benchmarks/README.md`` add it.
+* The framework scaling figure in the README, :doc:`benchmarks` and
+  ``benchmarks/README.md`` is re-timed with AMBER 0.9.2 from PyPI next to
+  AgentPy, Agents.jl, FLAME GPU 2, Melodie, Mesa, mesa-frames and SimPy, on
+  an RTX 5090 with an AMD EPYC 7K62
+  (``benchmarks/results/framework_scaling_0_9_2.json``). The Agents.jl port
+  keeps its rules and draw order with typed containers; it is the fastest
+  with 1,000 and 10,000 agents, and from 100,000 agents AMBER on the GPU is
+  the fastest on all four workloads. ``benchmarks/plot_framework_scaling.py``
+  takes ``--data`` to replot the earlier 0.5.2 record.
+* Package metadata (``pyproject.toml``, ``ambr.__email__``) and
+  ``CITATION.cff`` give the author's address at Universität Osnabrück.
+
 [0.9.2] - 2026-12-13
 --------------------
 

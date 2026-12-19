@@ -304,7 +304,7 @@ You can write column operations directly in ``step()`` or supply a dedicated
 ``step_vectorized()`` hook. The view API includes
 ``where``, column assignment, and ``scatter_add``. Do **not** mutate
 ``agents.array(...)`` in place — that returns a read-only snapshot on the CPU
-Polars path::
+Polars path, and NumPy before 1.23 shuffles it in spite of that::
 
    donors = self.agents.where(self.agents.wealth > 0)
    donors.wealth -= 1
@@ -451,3 +451,18 @@ Rule of thumb
 * **B≫1 calibration** — GPU ensemble helpers above
 
 ``am.recommend(n)`` encodes that heuristic.
+
+Many large runs in one process
+------------------------------
+
+A model and its agents refer to each other, so Python frees a finished model
+when its garbage collector runs, not when the last variable is deleted. In a
+loop over models with large tables, several finished models can be in memory
+at the same time. Call the collector after each run::
+
+   import gc
+
+   for seed in range(20):
+       results = Epidemic({"n": 5_000_000, "seed": seed}).run()
+       sizes.append(results.info["steps"])
+       gc.collect()

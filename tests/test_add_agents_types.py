@@ -169,3 +169,66 @@ def test_new_columns_follow_the_existing_ones_in_the_order_given():
     names = [f"c{i}" for i in range(12)]
     m.add_agents(2, **{name: i for i, name in enumerate(names)})
     assert m.agents_df.columns == ["id", "step", "x", *names]
+
+
+ARRAYS = {
+    "integers": np.array([1, -2, BIG]),
+    "floats": np.array([1.5, np.nan, np.inf]),
+    "Booleans": np.array([True, False, True]),
+    "every second value": np.arange(6)[::2],
+    "reversed": np.arange(3.0)[::-1],
+    "small integers": np.arange(3, dtype=np.int32),
+    "small floats": np.arange(3, dtype=np.float32),
+    "other byte order": np.array([1.0, 2.0, 3.0], dtype=">f8"),
+    "text": np.array(["a", "b", "c"]),
+    "objects": np.array([1, None, 2], dtype=object),
+}
+
+
+@pytest.mark.parametrize("array", ARRAYS.values(), ids=ARRAYS)
+def test_an_array_gives_the_column_that_its_list_gives(array):
+    m = model()
+    m.add_agents(3, x=array, y=list(array))
+    frame = m.agents_df
+    assert frame.schema["x"] == frame.schema["y"]
+    assert frame["x"].equals(frame["y"].rename("x"))
+    assert frame.schema["id"] == frame.schema["step"] == pl.Int64
+
+
+@pytest.mark.parametrize(
+    "value", [1, -(2**63) + 1, 2**63, 1.5, float("nan"), True, None, "a", np.float64(2.5), np.int32(4)]
+)
+def test_one_value_for_all_gives_the_column_that_its_list_gives(value):
+    m = model()
+    m.add_agents(3, x=value, y=[value] * 3)
+    frame = m.agents_df
+    assert frame.schema["x"] == frame.schema["y"]
+    assert frame["x"].equals(frame["y"].rename("x"))
+
+
+@pytest.mark.parametrize("values", [[1, 2, 3], [1.0, 2.0, 3.0], [True, True, True]])
+def test_changing_an_array_afterwards_leaves_the_agents_unchanged(values):
+    m = model()
+    array = np.array(values)
+    m.add_agents(3, x=array)
+    array[:] = 0
+    assert m.agents_df["x"].to_list() == values
+
+
+@pytest.mark.parametrize("agent_class", [None, am.Agent])
+def test_a_negative_number_of_agents_adds_none(agent_class):
+    model = am.Model({"seed": 1, "show_progress": False})
+    model.add_agents(3, x=1.0)
+    options = {} if agent_class is None else {"agent_class": agent_class}
+    assert len(model.add_agents(3 - 5, x=2.0, **options)) == 0
+    assert model.agents_df["x"].to_list() == [1.0] * 3
+    assert len(model.add_agents(1, x=3.0)) == 1 and model.agents_df["id"].to_list() == [0, 1, 2, 3]
+
+
+def test_new_agents_need_integer_ids_to_follow():
+    m = model()
+    m.add_agents(2, x=1)
+    m.agents_df = m.agents_df.with_columns(pl.col("id") + 0.5)
+    with pytest.raises(TypeError, match="float"):
+        m.add_agents(2, x=1)
+    assert m.agents_df.height == 2

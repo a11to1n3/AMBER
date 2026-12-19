@@ -325,6 +325,102 @@ happens when a parameter is changed.
    virus_on_network
    spatial_seir
 
+Case studies
+------------
+
+Each case study uses AMBER to answer a research question and checks the
+answer against theory; :doc:`../science/index` lists them.
+
+**Why do wealth distributions grow fat tails?**
+   Agents trade in pairs and keep a fraction of their wealth; once saving
+   rates differ, the richest 1% keep gaining. See
+   :doc:`../science/wealth_tails`.
+
+   - Script: `examples/wealth_tails.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wealth_tails.py>`_
+   - Notebook: `examples/wealth_tails.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb>`__)
+
+**How big does an epidemic get?**
+   Up to 100,000 towns in one model, each with one case on arrival; variation
+   in activity lowers the final size and the herd immunity threshold. See
+   :doc:`../science/epidemic_size`.
+
+   - Script: `examples/epidemic_size.py <https://github.com/a11to1n3/AMBER/blob/main/examples/epidemic_size.py>`_
+   - Notebook: `examples/epidemic_size.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb>`__)
+
+**Where would measles spread?**
+   The pupils in the school records of Washington State in their real schools,
+   and one case of measles in every county. See
+   :doc:`../science/measles_schools`.
+
+   - Script: `examples/measles_schools.py <https://github.com/a11to1n3/AMBER/blob/main/examples/measles_schools.py>`_
+   - Notebook: `examples/measles_schools.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/measles_schools.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/measles_schools.ipynb>`__)
+
+**Can chance alone drive the lynx cycle?**
+   Predators and prey that are born and die at random, compared with 114
+   years of lynx trapped in Canada. See
+   :doc:`../science/lynx_cycles`.
+
+   - Script: `examples/lynx_cycles.py <https://github.com/a11to1n3/AMBER/blob/main/examples/lynx_cycles.py>`_
+   - Notebook: `examples/lynx_cycles.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/lynx_cycles.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/lynx_cycles.ipynb>`__)
+
+**Why do wild days on the stock market cluster?**
+   Traders copy each other's mood; four numbers are fitted to 100 years of
+   daily returns. See
+   :doc:`../science/market_moods`.
+
+   - Script: `examples/market_moods.py <https://github.com/a11to1n3/AMBER/blob/main/examples/market_moods.py>`_
+   - Notebook: `examples/market_moods.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/market_moods.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/market_moods.ipynb>`__)
+
+**Do long-distance ties help a new habit spread?**
+   A habit that needs two encouragements, over short ties and over
+   long-distance ties. See
+   :doc:`../science/long_ties`.
+
+   - Script: `examples/long_ties.py <https://github.com/a11to1n3/AMBER/blob/main/examples/long_ties.py>`_
+   - Notebook: `examples/long_ties.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/long_ties.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/long_ties.ipynb>`__)
+
+**Did a third of the boys escape the school flu of 1978?**
+   A boarding school simulated boy by boy and fitted to the daily counts of
+   an outbreak, with five explanations for the boys who stayed well. See
+   :doc:`../science/school_flu`.
+
+   - Script: `examples/school_flu.py <https://github.com/a11to1n3/AMBER/blob/main/examples/school_flu.py>`_
+   - Notebook: `examples/school_flu.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/school_flu.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/school_flu.ipynb>`__)
+
+**When do neighbours cooperate?**
+   People on a grid who copy their most successful neighbour, with and
+   without a common clock, and cooperators on six small networks. See
+   :doc:`../science/cooperation`.
+
+   - Script: `examples/cooperation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/cooperation.py>`_
+   - Notebook: `examples/cooperation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/cooperation.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/cooperation.ipynb>`__)
+
+**How do opinions split into groups?**
+   People who compromise with similar others, the groups they end in, and
+   the few who are left behind at the extremes. See
+   :doc:`../science/opinion_groups`.
+
+   - Script: `examples/opinion_groups.py <https://github.com/a11to1n3/AMBER/blob/main/examples/opinion_groups.py>`_
+   - Notebook: `examples/opinion_groups.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/opinion_groups.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/opinion_groups.ipynb>`__)
+
+**Does a flock form gradually or all at once?**
+   Birds that turn to the mean heading of their neighbours, in flocks of up
+   to 131,072. See
+   :doc:`../science/flocking`.
+
+   - Script: `examples/flocking.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking.py>`_
+   - Notebook: `examples/flocking.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/flocking.ipynb>`__)
+
 Large-scale & Colab notebooks
 -----------------------------
 

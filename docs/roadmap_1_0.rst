@@ -1,7 +1,7 @@
 Roadmap to 1.0
 ==============
 
-Status: **0.9.2** is the current release. This page lists what each release
+Status: **0.10.0** is the current release. This page lists what each release
 up to ``1.0.0`` should contain and what is out of scope. Nothing listed under
 “Remove in 1.0” is deleted until the ``1.0.0`` tag.
 
@@ -40,7 +40,9 @@ Version     Intent
 0.9.1       A sequential gift to one random partner (**done**)
 0.9.2       Experimental Mesa 3 adapter, AgentPy demos, and pickling/sweep fixes
             (**done**)
-0.10.0      Batched helper calls; reference models; API freeze candidate
+0.10.0      Runs that end early, more random draws on the GPU, faster large
+            models and ten case studies (**done**)
+0.11.0      Batched helper calls; reference models; API freeze candidate
 1.0.0       Delete deprecated aliases; SemVer post-1.0 rules apply
 ==========  ================================================================
 
@@ -132,7 +134,23 @@ Version     Intent
   ``copy.deepcopy``, ``Population._next_id()`` caches maximum ids per frame,
   and Python-loop sweeps flush named pending-only columns on entry.
 
-0.10.0 — batched helper calls, reference models, API freeze candidate
+0.10.0 — runs that end early, more GPU draws and ten case studies (done)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* ``self.stop()`` ends a run after the current step.
+* In a GPU run, ``self.rng`` has more of the draws of NumPy's generator,
+  among them ``normal``, ``shuffle`` and ``choice`` with weights or without
+  replacement, and ``self.agents.array`` returns a device array for every
+  numeric column and for Boolean columns without nulls.
+* GPU runs give the results of CPU runs when a step adds agents or replaces
+  the agent table, when a batched method sets a Boolean attribute, and for
+  ``scatter_max``. The changelog names the errors of earlier releases.
+* Adding agents and reading or writing whole columns take less time in models
+  with millions of agents. The changelog gives a timing.
+* Ten case studies (:doc:`science/index`) use AMBER models to answer research
+  questions, with a script, a notebook and a record of the full run each.
+
+0.11.0 — batched helper calls, reference models, API freeze candidate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 * Batch own-field rules that call pure helper methods, lowered to masked
