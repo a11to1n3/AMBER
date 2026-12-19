@@ -390,9 +390,11 @@ def main(argv=None):
             print(f"{name:<14} {label:<6}{np.round(values, 4)}")
     print("theory", {k: np.round(v, 4) for k, v in record["model"]["theory"].items()})
     for row in record["sizes"]["rows"]:
+        wild = row["beyond_theory"][1]  # None when the returns have no standard deviation
         print(f"{row['rule']:<6}{row['traders']:>10,} traders  sd of the share {row['share_sd']:.4f} "
               f"(theory {row['share_sd_theory']:.4f})  beyond 4 sd {row['beyond'][1]:.5f} "
-              f"(theory {row['beyond_theory'][1]:.5f})  clustering {row['clustering']:.3f}")
+              f"(theory {'none' if wild is None else format(wild, '.5f')})  "
+              f"clustering {row['clustering']:.3f}")
     print(f"{record['seconds']:.0f} s")
     if args.out:
         with open(args.out, "w") as handle:

@@ -202,6 +202,21 @@ def test_the_fit_finds_the_parameters_of_simulated_returns():
     assert to_nervous * spread / (to_calm - 1) == pytest.approx(8 * 0.004 / 3, rel=0.03)
 
 
+def test_the_market_study_reports_a_market_without_a_standard_deviation(monkeypatch, capsys, tmp_path):
+    """100 traders who copy as often as 1,000 have no theoretical share of wild days."""
+    def simulate(device, days, markets, seed, warmup=1_000, **params):
+        rng = np.random.default_rng(seed)
+        return [rng.normal(0, 0.01, (days, markets)), rng.random((days, markets))]
+
+    monkeypatch.setattr(market, "simulate", simulate)
+    out = tmp_path / "record.json"
+    record = market.main(["--small", "--out", str(out)])
+    assert json.loads(out.read_text(encoding="utf-8")) == record
+    text = capsys.readouterr().out
+    assert text.count("(theory none)") == 1
+    assert text.count("beyond 4 sd") == len(record["sizes"]["rows"]) == 4
+
+
 # -- Long ties -------------------------------------------------------------------
 
 
