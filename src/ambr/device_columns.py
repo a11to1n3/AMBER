@@ -13,7 +13,7 @@ from .execution import (
     sync_all_device_columns,
     sync_device_column_to_frame,
 )
-from .gpu import scatter_add, to_host
+from .gpu import scatter_add, scatter_max, to_host
 
 if TYPE_CHECKING:
     from .model import Model
@@ -200,7 +200,7 @@ def device_scatter_reduce(
     if operator == "+":
         scatter_add(base, pos, d)
     else:
-        xp.maximum.at(base, pos, d)
+        scatter_max(base, pos, d.astype(base.dtype, copy=False))
     if base.dtype != original_dtype:
         from ._dtypes import array_exact
 

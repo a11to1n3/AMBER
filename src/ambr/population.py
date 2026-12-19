@@ -504,8 +504,8 @@ class Population:
             held.settle(self)
         if self._added:
             self._write_added()
-        if start_id is None:
-            start_id = self._next_id()
+        # New ids follow integer ids only.
+        start_id = operator.index(self._next_id() if start_id is None else start_id)
 
         # The columns of a table without rows are integers too, as the ids of
         # a view are, though there is no value to infer that from.

@@ -223,3 +223,12 @@ def test_a_negative_number_of_agents_adds_none(agent_class):
     assert len(model.add_agents(3 - 5, x=2.0, **options)) == 0
     assert model.agents_df["x"].to_list() == [1.0] * 3
     assert len(model.add_agents(1, x=3.0)) == 1 and model.agents_df["id"].to_list() == [0, 1, 2, 3]
+
+
+def test_new_agents_need_integer_ids_to_follow():
+    m = model()
+    m.add_agents(2, x=1)
+    m.agents_df = m.agents_df.with_columns(pl.col("id") + 0.5)
+    with pytest.raises(TypeError, match="float"):
+        m.add_agents(2, x=1)
+    assert m.agents_df.height == 2

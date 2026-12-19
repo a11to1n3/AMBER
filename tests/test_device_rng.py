@@ -94,6 +94,13 @@ def test_choice_rejects_an_empty_or_fractional_pool(make_rng, a):
         make_rng(5).choice(a, size=1)
 
 
+@pytest.mark.parametrize("a", [0, [], np.empty((0, 2))])
+@pytest.mark.parametrize("replace", [True, False])
+def test_no_items_can_be_drawn_from_an_empty_pool(make_rng, a, replace):
+    none = to_host(make_rng(5).choice(a, size=0, replace=replace))
+    assert none.shape == np.random.default_rng(5).choice(a, size=0, replace=replace).shape
+
+
 def test_choice_takes_rows_of_a_matrix(make_rng):
     cells = np.arange(12).reshape(6, 2)
     rows = to_host(make_rng(6).choice(cells, size=6, replace=False))
@@ -206,6 +213,13 @@ def test_impossible_parameters_raise(device_rng, name, args, message):
         getattr(device_rng(14), name)(*args, size=2)
 
 
+def test_small_integer_parameters_do_not_overflow(device_rng):
+    """``right - left`` is 200 here, which Int8 cannot hold."""
+    left, mode, right = (np.full(5_000, value, dtype=np.int8) for value in (-100, 0, 100))
+    drawn = to_host(device_rng(14).triangular(left, mode, right))
+    assert -100 <= drawn.min() < -80 and 80 < drawn.max() <= 100 and abs(drawn.mean()) < 3
+
+
 def test_weighted_choice(device_rng):
     p = np.array([0.5, 0.0, 0.3, 0.2, 0.0])
     drawn = to_host(device_rng(15).choice(np.arange(10, 15), size=(400, 1_000), p=p))
@@ -267,6 +281,9 @@ def test_permuted_shuffles_each_row_on_its_own(device_rng):
     out = gpu_backend._cp.empty((40, 50), dtype=rows.dtype)
     assert device_rng(19).permuted(rows, axis=1, out=out) is out
     assert to_host(out).tolist() == shuffled.tolist()
+    host = np.empty((40, 50), dtype=rows.dtype)
+    assert device_rng(19).permuted(rows, axis=1, out=host) is host
+    assert host.tolist() == shuffled.tolist()
 
 
 @pytest.mark.parametrize("number", [np.float64, np.float32, np.int64])

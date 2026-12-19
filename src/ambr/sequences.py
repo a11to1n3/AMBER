@@ -294,12 +294,16 @@ class _BaseView:
             raise AttributeError(name)
         df = model._frame_for_columns()
         execution = model.__dict__.get("_execution")
-        if execution is not None and name in execution.memory_columns:
-            # A memory changed on the device is copied to the host when read.
-            from .execution import sync_device_column_to_frame
+        if execution is not None and (
+            name in execution.memory_columns or name in execution.dirty_columns
+        ):
+            from .execution import device_column_names, sync_device_column_to_frame
 
-            sync_device_column_to_frame(model, name)
-            df = model.population.data
+            if name not in device_column_names(model):
+                # Memories and Boolean columns are read from the host table,
+                # so the values that the device changed are copied there.
+                sync_device_column_to_frame(model, name, bindings=False)
+                df = model.population.data
         has_column = name in df.columns
         # Tracked agents may define step() alongside the creation-step column.
         if broadcast and (name == "step" or not has_column):
@@ -901,11 +905,15 @@ class _BaseView:
         """Return columns as NumPy/CuPy arrays aligned to this view.
 
         On ``model.gpu().run()``, the numeric columns of ``model.agents`` are
-        device-resident and returned without a host round-trip. Boolean
-        columns, columns with nulls and columns added during the run are
-        copied to the device at each call, so write a changed copy back to
-        the column. The arrays of some of the agents are host arrays. Use
-        :meth:`numpy` when you need host ``ndarray`` outputs.
+        device-resident and returned without a host round-trip: the array is
+        the column, and a change in place changes the agents. Boolean
+        columns, numeric columns with nulls (as NaN) and columns added during
+        the run are copied to the device at each call, so write a changed copy
+        back to the column. A Boolean column with nulls stays a NumPy array of
+        objects, because the device has no such type; give every agent a value
+        first, for example in ``setup()``. The arrays of some of the agents
+        are host arrays. Use :meth:`numpy` when you need host ``ndarray``
+        outputs.
         """
         arrays = tuple(self._column_array(c) for c in columns)
         return arrays[0] if len(columns) == 1 else arrays
@@ -1103,15 +1111,6 @@ class _BaseView:
             return
 
         df = model._agents_frame()
-        # A mixed reduction can include columns that lack a device buffer.
-        # The host fold must see current values for its resident inputs.
-        from .execution import active_execution
-
-        execution = active_execution(model)
-        resident = set()
-        if execution is not None and not execution.tracked_agents:
-            resident = values.keys() & execution.device_columns.keys()
-
         delta_np: Dict[str, np.ndarray] = {
             col: _normalize_delta(col, val, n) for col, val in values.items()
         }
@@ -1174,14 +1173,6 @@ class _BaseView:
         )
         if model._listed_agents:
             model._written_columns.update(values)
-        for column in new_columns:
-            if column.name in resident:
-                current = execution.device_columns[column.name]
-                uploaded = execution.xp.asarray(column.to_numpy())
-                if current.dtype == uploaded.dtype:
-                    current[:] = uploaded
-                else:
-                    execution.device_columns[column.name] = uploaded
         model._contract_record_reduction(values, domains=domains, operator=operator)
         self._record_scatter_targets(values, operator)
 
