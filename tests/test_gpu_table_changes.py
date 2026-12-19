@@ -17,6 +17,10 @@ import ambr as am
 from ambr.gpu import GPU_AVAILABLE, _order_keys, _ordered_values, scatter_add, to_host
 
 needs_gpu = pytest.mark.skipif(not GPU_AVAILABLE, reason="requires CuPy and a CUDA device")
+# NumPy 1.21 and 1.22 shuffle a read-only array without an error.
+numpy_checks_read_only = pytest.mark.skipif(
+    tuple(int(n) for n in np.__version__.split(".")[:2]) < (1, 23), reason="requires NumPy 1.23"
+)
 
 
 def _emulate(monkeypatch):
@@ -177,7 +181,7 @@ def test_a_run_stops_when_nobody_is_infected(device):
 
 
 @pytest.mark.parametrize("name", ["id", "x"])
-@pytest.mark.parametrize("device", ["cpu", pytest.param("gpu", marks=needs_gpu)])
+@pytest.mark.parametrize("device", [pytest.param("cpu", marks=numpy_checks_read_only), pytest.param("gpu", marks=needs_gpu)])
 def test_a_column_is_not_shuffled_in_place(device, name):
     """Shuffled ids would give the agents each other's values."""
     def step(model):

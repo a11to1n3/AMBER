@@ -26,7 +26,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   tuple as ``size``. CuPy's generator has none of these, so a model that used
   them raised ``AttributeError`` on the GPU. For the methods that are still
   missing, such as ``zipf``, the error names a way around. ``shuffle`` refuses the
-  array of an agent column, as NumPy does in a CPU run.
+  array of an agent column, as NumPy 1.23 and newer do in a CPU run.
 * In a GPU run, ``self.rng.choice(..., replace=False)`` and
   ``self.rng.permutation(...)`` work. Both raised ``AttributeError``, because
   CuPy's generator has no ``permutation``. ``self.rng.choice(n, size=k)`` with

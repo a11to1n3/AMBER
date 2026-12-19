@@ -157,7 +157,8 @@ class DeviceRNG:
 
         ``agents.array(name)`` returns the column itself. Shuffling it in
         place would change the agents, and shuffling the ids would mix them
-        up. NumPy refuses too: in a CPU run the array is read-only.
+        up. In a CPU run the array is read-only, and NumPy refuses too. NumPy
+        before 1.23 does not check this and changes the agents.
         """
         run = self._run() if self._run is not None else None
         for name, column in run.device_columns.items() if run is not None else ():
@@ -244,8 +245,9 @@ class DeviceRNG:
         """Shuffle ``x`` in place along ``axis``.
 
         ``x`` is a device array, a NumPy array or a list. The array of an
-        agent column raises ValueError, as it does in a CPU run. To shuffle a
-        column of the agents, write back a shuffled copy:
+        agent column raises ValueError, as it does in a CPU run with NumPy
+        1.23 or newer. To shuffle a column of the agents, write back a
+        shuffled copy:
         ``agents.x = rng.permutation(agents.array("x"))``.
         """
         if isinstance(x, _cp.ndarray):
