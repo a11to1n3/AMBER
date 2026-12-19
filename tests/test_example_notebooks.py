@@ -31,6 +31,10 @@ NOTEBOOKS = (
     EXAMPLES / "lynx_cycles.ipynb",
     EXAMPLES / "market_moods.ipynb",
     EXAMPLES / "long_ties.ipynb",
+    EXAMPLES / "school_flu.ipynb",
+    EXAMPLES / "cooperation.ipynb",
+    EXAMPLES / "opinion_groups.ipynb",
+    EXAMPLES / "flocking.ipynb",
 )
 # tests/test_gpu_notebook.py runs the cells of the GPU notebook, with populations
 # smaller than the 10,000,000 agents it times.

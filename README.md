@@ -104,10 +104,14 @@ More interactive notebooks:
 - [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html), each with a notebook for Colab:
   [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html),
   [where would measles spread?](https://ambr.readthedocs.io/en/latest/science/measles_schools.html),
+  [did a third of the boys escape the school flu of 1978?](https://ambr.readthedocs.io/en/latest/science/school_flu.html),
   [can chance alone drive the lynx cycle?](https://ambr.readthedocs.io/en/latest/science/lynx_cycles.html),
+  [does a flock form gradually or all at once?](https://ambr.readthedocs.io/en/latest/science/flocking.html),
   [why do wealth distributions grow fat tails?](https://ambr.readthedocs.io/en/latest/science/wealth_tails.html),
   [why do wild days on the stock market cluster?](https://ambr.readthedocs.io/en/latest/science/market_moods.html),
-  [do long-distance ties help a new habit spread?](https://ambr.readthedocs.io/en/latest/science/long_ties.html)
+  [do long-distance ties help a new habit spread?](https://ambr.readthedocs.io/en/latest/science/long_ties.html),
+  [when do neighbours cooperate?](https://ambr.readthedocs.io/en/latest/science/cooperation.html),
+  [how do opinions split into groups?](https://ambr.readthedocs.io/en/latest/science/opinion_groups.html)
 
 ```python
 import ambr as am

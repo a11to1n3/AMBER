@@ -932,3 +932,400 @@ else:
     print("No GPU here: run `python examples/long_ties.py --gpu` on a machine with one.")
 """),
 ])
+
+
+# -- School flu --------------------------------------------------------------------
+
+flu = EXAMPLES / "school_flu.py"
+write("school_flu.ipynb", [
+    md(f"""
+# Did a third of the boys escape the school flu of 1978?
+
+[Open in Colab]({COLAB.format("school_flu.ipynb")}) ·
+[Case study page]({DOCS.format("school_flu")})
+
+In January 1978, 512 of the 763 boys of an English boarding school fell ill with
+influenza within two weeks. The daily numbers of boys in bed are a classic example in
+textbooks of epidemiology. Yet a disease that spreads this fast should have reached
+nearly everyone.
+
+This notebook simulates the school boy by boy in AMBER and **fits two explanations to
+the data**: some boys were immune beforehand, or some caught the flu without falling
+ill. It runs in a few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import gc
+import math
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+"""),
+    md("""
+## The data
+
+Boys in bed and convalescent on 22 January to 4 February 1978, read from the figure in
+the *British Medical Journal* (1978).
+"""),
+    code(source_of(flu, "IN_BED", "CONVALESCENT", "ILL", "BOYS", "HOUSES", "DAYS", "EARLIEST")),
+    md("""
+## The textbook model
+
+Everyone can catch the flu, and the boys in bed are the infectious ones. The best fit
+follows the curve well and is wrong about the number of boys who fell ill.
+"""),
+    code(source_of(flu, "textbook")),
+    code("""
+fit_of_textbook = textbook()
+plt.plot(IN_BED, "o", label="in bed")
+plt.plot(fit_of_textbook["in_bed"], label="textbook model")
+plt.xlabel("days after 22 January 1978"); plt.ylabel("boys"); plt.legend(); plt.show()
+print(f"fell ill: {fit_of_textbook['ill']:.0f} in the textbook model, {ILL} in the school")
+"""),
+    md("""
+## The school, boy by boy
+
+One model holds many copies of the school, each with its own parameters. A boy who
+catches the flu is infectious after a while, goes to bed, gets up as a convalescent,
+and is well again.
+"""),
+    code(source_of(flu, "SchoolFlu", "run_schools")),
+    md("""
+## Fitting
+
+Nobody knows the parameters. The fit draws them at random from wide ranges, simulates a
+school for each set, keeps the schools closest to the data, and repeats this with
+parameters close to the kept ones.
+"""),
+    code(source_of(flu, "COMMON", "EXPLANATIONS", "distance", "Prior", "fit")),
+    code("""
+fitted = {}
+for explanation in ("immune", "silent"):
+    prior, points, weights, gaps, log = fit(explanation, seed=1, device="cpu", keep=200,
+                                            batch=500, rounds=2)
+    table = prior.table(points)
+    share = np.average(table[explanation], weights=weights)
+    fitted[explanation] = points[np.argsort(gaps)[:30]], prior
+    print(f"{explanation}: {share:.0%} of the boys, the closest school differs by {gaps.min():.0f} boys")
+"""),
+    md("""
+Both explanations give about the same share, and the schools closest to the data look the
+same. They differ in something that nobody counted: how many boys were infected.
+"""),
+    code("""
+fig, axes = plt.subplots(1, 2, figsize=(9, 3), sharey=True)
+for axis, (explanation, (points, prior)) in zip(axes, fitted.items()):
+    in_bed, _, ill, infected = run_schools(prior.table(points), seed=2)
+    large = ill > 250
+    axis.plot(in_bed[large].T, color="tab:blue", alpha=0.3)
+    axis.plot(IN_BED, "ko")
+    axis.set_title(f"{explanation}: {np.median(infected[large]):.0f} boys infected")
+    axis.set_xlabel("days after 22 January 1978")
+axes[0].set_ylabel("boys in bed"); plt.show()
+"""),
+    md("""
+Blood samples help to decide. Another boarding school, Christ's Hospital, had an outbreak of the
+same virus type in the next month, and the samples taken there show that 27 of 29 boys had
+been infected, and 6 of these had not felt ill (Davies, Grilli and Smith 1984).
+
+The case study page fits five explanations with two to three million simulated schools each
+and checks the fit on made-up schools. With an NVIDIA GPU and CuPy, the same class runs
+on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    points, prior = fitted["silent"]
+    many = prior.table(np.repeat(points, 100, axis=0))
+    print(len(many["R"]), "schools, boys who fell ill:", run_schools(many, seed=3, device="gpu")[2][:10])
+else:
+    print("No GPU here: run `python examples/school_flu.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Cooperation -------------------------------------------------------------------
+
+cooperation = EXAMPLES / "cooperation.py"
+write("cooperation.ipynb", [
+    md(f"""
+# When do neighbours cooperate?
+
+[Open in Colab]({COLAB.format("cooperation.ipynb")}) ·
+[Case study page]({DOCS.format("cooperation")})
+
+Cooperating helps the neighbours and costs oneself. Nowak and May (1992) let people on a
+grid copy their most successful neighbour and found that cooperation survives in
+changing patterns. Huberman and Glance (1993) replied that the patterns come from the
+clock of the computer, and that cooperation is gone if people act one after the other.
+
+This notebook repeats both simulations in AMBER and finds out **who was right**. It
+runs in about a minute without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import math
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+"""),
+    md("""
+## The model
+
+Everyone meets the eight neighbours and oneself. A cooperator gets 1 from each
+cooperator and a defector gets $T > 1$, the temptation to defect. Whoever acts then copies
+the strategy with the highest score around. `at_once` is the share of the people who act at the same moment.
+"""),
+    code(source_of(cooperation, "Grid", "around")),
+    code("""
+def grid(temptation, rounds, at_once=1.0, size=141, **params):
+    model = Grid({"temptation": temptation, "size": size, "at_once": at_once, "steps": round(rounds / at_once),
+                  "seed": 1, "show_progress": False, **params}).cpu(mode="vectorized")
+    model.run()
+    return model
+
+
+def show(axis, model, title):
+    size = model.p.size
+    axis.imshow(model.agents_df["cooperates"].to_numpy().reshape(size, size), cmap="Blues_r")
+    axis.set_title(title); axis.set_xticks([]); axis.set_yticks([])
+
+
+fig, axes = plt.subplots(1, 3, figsize=(10, 3.5))
+show(axes[0], grid([1.9], 60, defectors=0.0), "one defector, all act at once")
+show(axes[1], grid([1.9], 200), "random start, all at once")
+show(axes[2], grid([1.9], 200, at_once=0.5), "random start, half at once")
+plt.show()
+"""),
+    md("""
+Cooperators are white. With $T = 1.9$, cooperation survives as long as everyone acts at
+the same moment, and is gone if only half of the people do. This agrees with Huberman and
+Glance, who started from a single defector.
+
+## Other temptations
+
+Between 1 and 2.25 only 15 ranges of $T$ can give different results, because the scores are whole numbers and multiples of $T$. The next cell runs one
+$T$ from each range.
+"""),
+    code(source_of(cooperation, "RATIOS", "TEMPTATIONS")),
+    code("""
+for at_once in (1.0, 0.5, 0.1):
+    share = np.array(grid(TEMPTATIONS, 200, at_once=at_once).share)[-50:].mean(axis=0)
+    plt.plot(TEMPTATIONS, share, "o-", label=f"{at_once:.0%} act at once")
+plt.xlabel("temptation T"); plt.ylabel("share of cooperators"); plt.legend(); plt.show()
+"""),
+    md("""
+Below $T = 1.8$ cooperation survives from this start with 10% defectors, also if only one in ten people acts at once, as Nowak, Bonhoeffer and May (1994) answered. Between 1.8 and 2, where the
+best-known patterns appear, it needs the clock.
+
+## Copying by chance
+
+On real networks people differ in their number of neighbours. Allen and others (2017)
+proved for which benefit a single cooperator spreads better than by chance, if people
+copy a random neighbour and successful ones a little more often.
+"""),
+    code(source_of(cooperation, "networks", "critical_benefit")),
+    code("""
+for name, network in networks().items():
+    benefit, _ = critical_benefit(network)
+    print(f"{name:<12} {len(network)} people with {network.sum(axis=1).mean():.1f} neighbours: "
+          + (f"benefit above {benefit:.1f} times the cost" if math.isfinite(benefit) else "never"))
+"""),
+    md("""
+The case study page checks these numbers with a million copies of each network. With
+an NVIDIA GPU and CuPy, the same class runs on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = Grid({"temptation": [1.7, 1.9], "size": 2_000, "steps": 200, "seed": 1, "show_progress": False})
+    big.gpu().run()
+    print("8,000,000 people, share of cooperators:", big.share[-1])
+else:
+    print("No GPU here: run `python examples/cooperation.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Opinion groups ----------------------------------------------------------------
+
+opinions = EXAMPLES / "opinion_groups.py"
+write("opinion_groups.ipynb", [
+    md(f"""
+# How do opinions split into groups?
+
+[Open in Colab]({COLAB.format("opinion_groups.ipynb")}) ·
+[Case study page]({DOCS.format("opinion_groups")})
+
+Two people who meet move to the middle of their opinions, but only if they do not
+differ too much. Everyone compromises, and yet the population can end in groups that no
+longer talk to each other (Deffuant and others 2000).
+
+This notebook simulates the model in AMBER, compares it with the equations for an
+endless population, and shows **what a simulation with too few people misses**. It runs
+in a few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import math
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+"""),
+    md("""
+## The model
+
+An opinion is a number between 0 and 1. Two people compromise if their opinions differ
+by less than the tolerance.
+"""),
+    code(source_of(opinions, "Opinions", "groups")),
+    code("""
+def simulate(n, tolerance, time, **params):
+    model = Opinions({"n": n, "tolerance": tolerance, "dt": 0.1, "steps": round(time / 0.1),
+                      "seed": 1, "show_progress": False, **params})
+    return model.run().agents["opinion"].to_numpy()
+
+
+fig, axes = plt.subplots(1, 3, figsize=(10, 3), sharey=True)
+for axis, tolerance in zip(axes, (0.4, 0.25, 0.15)):
+    picture = [np.histogram(simulate(20_000, tolerance, time), 100, (0, 1))[0]
+               for time in range(1, 61, 4)]
+    axis.imshow(np.log10(1 + np.array(picture)), aspect="auto", extent=(0, 1, 60, 0))
+    axis.set_title(f"tolerance {tolerance}"); axis.set_xlabel("opinion")
+axes[0].set_ylabel("meetings per person"); plt.show()
+"""),
+    md("""
+## The groups that small simulations miss
+
+The equation of Ben-Naim, Krapivsky and Redner (2003) describes the model for an endless
+number of people. It finds large groups and, at the extremes and between them, tiny ones.
+"""),
+    code(source_of(opinions, "endless")),
+    code("""
+tolerance = 0.25
+print("endless:   ", [(round(middle, 3), f"{share:.2%}") for middle, share, _ in
+                       endless(tolerance, 180, cells_per_tolerance=100)])
+for n in (1_000, 100_000):
+    found = groups(simulate(n, tolerance, 180), tolerance)
+    print(f"{n:>7,} people:", [(round(middle, 3), f"{share:.2%}") for middle, share, _ in found])
+"""),
+    md("""
+Both extremes keep a group of about one in 6,500 people. A
+simulation with 1,000 people mostly ends without any of them.
+
+## Changing one's mind at random
+
+If people now and then take up any opinion at random, the groups become blurred, and
+above a certain rate they dissolve. If the opinions form a circle, theory puts this rate at 0.576
+times the tolerance at most.
+"""),
+    code("""
+for restless in (0.1, 0.4, 0.8):
+    opinion = simulate(20_000, 0.15, 300, restless=restless * 0.15)
+    plt.hist(opinion, 60, range=(0, 1), histtype="step", label=f"rate {restless} x tolerance")
+plt.xlabel("opinion"); plt.ylabel("people"); plt.legend(); plt.show()
+"""),
+    md("""
+The gentle bumps that remain at the highest rate come from the two ends of the range,
+where people can only move inwards.
+
+The case study page runs 10,000,000 people for 41 tolerances. With an NVIDIA GPU and
+CuPy, the same class runs on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = Opinions({"n": 10_000_000, "tolerance": 0.25, "dt": 0.1, "steps": 1_800, "seed": 1,
+                    "show_progress": False})
+    print(groups(big.gpu().run().agents["opinion"].to_numpy(), 0.25))
+else:
+    print("No GPU here: run `python examples/opinion_groups.py --gpu` on a machine with one.")
+"""),
+])
+
+
+# -- Flocking ----------------------------------------------------------------------
+
+flocking = EXAMPLES / "flocking.py"
+write("flocking.ipynb", [
+    md(f"""
+# Does a flock form gradually or all at once?
+
+[Open in Colab]({COLAB.format("flocking.ipynb")}) ·
+[Case study page]({DOCS.format("flocking")})
+
+Birds turn to the mean heading of the birds around them, with an error. Vicsek and others
+(1995) found that order grows gradually as the errors shrink. Grégoire and Chaté (2004)
+found a sudden jump. The answer depends on the kind of error and on the number of birds.
+
+This notebook simulates small flocks in AMBER with **two kinds of errors**. It runs in a
+few minutes without a GPU.
+"""),
+    code("""
+%pip install -q "ambr>=0.9.2"
+"""),
+    code("""
+import matplotlib.pyplot as plt
+import numpy as np
+
+import ambr as am
+"""),
+    md("""
+## The model
+
+A bird with an error in *steering* knows the mean heading and misses it. A bird with an
+error in *perception* misjudges all headings it sees in the same direction. `noise` is the
+size of the error, from 0 to 1, with one flock for each value.
+"""),
+    code(source_of(flocking, "Flock")),
+    code("""
+def order(noise, steps=1_500, **params):
+    model = Flock({"noise": list(noise), "steps": steps, "seed": 1, "show_progress": False,
+                   **params}).cpu(mode="vectorized")
+    model.run()
+    return np.array(model.order)[steps // 3:].mean(axis=0), model
+
+
+_, model = order([0.2], size=32, steps=300)
+birds = model.agents_df
+plt.figure(figsize=(4, 4))
+plt.quiver(birds["x"], birds["y"], np.cos(birds["heading"].to_numpy()), np.sin(birds["heading"].to_numpy()),
+           scale=50, width=0.003)
+plt.title("2,048 birds, errors of 0.2"); plt.xticks([]); plt.yticks([]); plt.show()
+"""),
+    md("""
+## Gradual or sudden
+
+The order of a flock is 1 if all birds have the same heading and close to 0 if every bird goes its own way.
+"""),
+    code("""
+for error, noise in (("steering", np.linspace(0.3, 0.65, 12)), ("perception", np.linspace(0.5, 0.7, 12))):
+    plt.plot(noise, order(noise, size=16, error=error)[0], "o-", label=f"errors in {error}")
+plt.xlabel("size of the errors"); plt.ylabel("order of the flock"); plt.legend(); plt.show()
+"""),
+    md("""
+Even with 512 birds, the order falls much more steeply with errors in perception. With errors
+in steering the change looks gradual here, but the order of much larger flocks jumps as well.
+Close to the jump, such a flock changes back and forth between order and disorder. The case
+study page shows this, together with the dense band of birds that one flock formed.
+
+With an NVIDIA GPU and CuPy, the same class runs on the GPU:
+"""),
+    code("""
+if am.GPU_AVAILABLE:
+    big = Flock({"size": 256, "noise": [0.46], "steps": 5_000, "seed": 1, "show_progress": False})
+    big.gpu().run()
+    print("131,072 birds, order:", float(big.order[-1][0]))
+else:
+    print("No GPU here: run `python examples/flocking.py --gpu` on a machine with one.")
+"""),
+])
