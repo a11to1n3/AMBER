@@ -80,11 +80,12 @@ def synchronize() -> None:
         _cp.cuda.Stream.null.synchronize()
 
 
-def _choice_pool(xp, a):
+def _choice_pool(xp, a, size):
     """Return ``(pool, n)``: the array to choose from and its number of items.
 
     As in NumPy, an integer stands for ``range(a)``. Its pool is ``None``,
-    because the drawn positions are the result.
+    because the drawn positions are the result. A pool without items is an
+    error unless ``size`` asks for none; ``n`` is then 0.
     """
     if isinstance(a, (int, _np.integer)):
         pool, n = None, int(a)
@@ -97,8 +98,16 @@ def _choice_pool(xp, a):
         else:
             raise ValueError("choice requires an array or an integer")
     if n <= 0:
-        raise ValueError("choice requires a non-empty array or a positive integer")
+        if size is None or 0 not in _size_tuple(size):
+            raise ValueError("choice requires a non-empty array or a positive integer")
+        n = 0
     return pool, n
+
+
+def _choose_none(xp, pool, size):
+    """What ``choice`` returns for no items from a pool without items."""
+    idx = xp.zeros(_size_tuple(size), dtype=xp.int64)
+    return idx if pool is None else pool[idx]
 
 
 def _check_parameters(message, test, *values):
@@ -114,8 +123,10 @@ def _check_parameters(message, test, *values):
 def _draw_parameters(size, *values):
     """Return the shape of a draw, as NumPy has it, and its device parameters."""
     # CuPy's generator takes Python numbers and device arrays, no NumPy scalars.
-    values = [v.item() if isinstance(v, _np.generic) else v if _np.isscalar(v) else _cp.asarray(v)
-              for v in values]
+    # As in NumPy, arrays are read as float64: ``right - left`` of two small
+    # integers can exceed their type.
+    values = [v.item() if isinstance(v, _np.generic) else v if _np.isscalar(v)
+              else _cp.asarray(v, dtype=_np.float64) for v in values]
     shapes = [_np.shape(v) for v in values]
     if size is None:
         shape = _np.broadcast_shapes(*shapes) or None  # None draws one value
@@ -138,6 +149,24 @@ class DeviceRNG:
 
     def __init__(self, rng):
         self._rng = rng
+        # A weak reference to the GPU run that draws from this generator.
+        self._run = None
+
+    def _check_not_a_column(self, x):
+        """Raise ValueError when ``x`` is the memory of an agent column.
+
+        ``agents.array(name)`` returns the column itself. Shuffling it in
+        place would change the agents, and shuffling the ids would mix them
+        up. In a CPU run the array is read-only, and NumPy refuses too. NumPy
+        before 1.23 does not check this and changes the agents.
+        """
+        run = self._run() if self._run is not None else None
+        for name, column in run.device_columns.items() if run is not None else ():
+            if _cp.may_share_memory(x, column):
+                raise ValueError(
+                    f"the array is the column {name!r} of the agents, which is not changed in "
+                    "place; self.rng.permutation(x) returns a shuffled copy"
+                )
 
     # --- items -------------------------------------------------------------
 
@@ -149,7 +178,9 @@ class DeviceRNG:
         items are drawn one after another, each with a probability
         proportional to its weight among the items that are left.
         """
-        pool, n = _choice_pool(_cp, a)
+        pool, n = _choice_pool(_cp, a, size)
+        if not n:
+            return _choose_none(_cp, pool, size)
         if p is not None:
             p = self._probabilities(p, n)
         if size is None:
@@ -213,11 +244,14 @@ class DeviceRNG:
     def shuffle(self, x, axis=0):
         """Shuffle ``x`` in place along ``axis``.
 
-        ``x`` is a device array, a NumPy array or a list. To shuffle a column
-        of the agents, write back a shuffled copy:
+        ``x`` is a device array, a NumPy array or a list. The array of an
+        agent column raises ValueError, as it does in a CPU run with NumPy
+        1.23 or newer. To shuffle a column of the agents, write back a
+        shuffled copy:
         ``agents.x = rng.permutation(agents.array("x"))``.
         """
         if isinstance(x, _cp.ndarray):
+            self._check_not_a_column(x)
             x[...] = self.permutation(x, axis=axis)
         elif isinstance(x, _np.ndarray):
             order = to_host(self.permutation(x.shape[axis]))
@@ -242,7 +276,11 @@ class DeviceRNG:
             result = _cp.take_along_axis(x, order, axis=axis)
         if out is None:
             return result
-        out[...] = result
+        if isinstance(out, _cp.ndarray):
+            self._check_not_a_column(out)
+            out[...] = result
+        else:
+            out[...] = to_host(result)
         return out
 
     # --- distributions -----------------------------------------------------
@@ -735,7 +773,9 @@ class KeyedDeviceRNG(DeviceRNG):
         """
         if p is not None:
             raise NotImplementedError("weighted choice is not supported for keyed draws")
-        pool, n = _choice_pool(self._xp, a)
+        pool, n = _choice_pool(self._xp, a, size)
+        if not n:
+            return _choose_none(self._xp, pool, size)
         if size is None:
             idx = self.integers(0, n)
             return idx if pool is None else pool[idx]
@@ -792,11 +832,58 @@ def scatter_add(base, indices, values):
     holds the result (may be a new buffer after a NumPy dtype upcast).
     """
     if GPU_AVAILABLE and isinstance(base, _cp.ndarray):
-        _cp.add.at(base, _cp.asarray(indices, dtype=_cp.int64), values)
+        indices, values = _cp.asarray(indices, dtype=_cp.int64), _cp.asarray(values)
+        signed_or_small = base.dtype.name in ("int8", "int16", "uint8", "uint16", "int64")
+        if not signed_or_small or values.dtype.kind not in "iub":
+            _cp.add.at(base, indices, values)
+            return base
+        # CuPy adds no smaller integers, and Int64 only from version 14.1 on.
+        # Unsigned sums have the bits of signed ones.
+        total = base if base.dtype == _np.int64 else base.astype(_np.int64)
+        _cp.add.at(total.view(_np.uint64), indices, values.astype(_np.int64).view(_np.uint64))
+        if total is not base:
+            base[...] = total.astype(base.dtype)
         return base
     from .performance import apply_scatter_add
 
     return apply_scatter_add(_np.asarray(base), _np.asarray(indices), _np.asarray(values))
+
+
+_SIGN_BIT = _np.uint64(1 << 63)
+
+
+def _order_keys(xp, array):
+    """Unsigned 64-bit integers in the order of the values, with NaN as the largest."""
+    if array.dtype.kind == "f":
+        array = array.astype(_np.float64)
+        bits = xp.where(xp.isnan(array), _np.nan, array).view(_np.uint64)
+        return xp.where(bits >= _SIGN_BIT, ~bits, bits | _SIGN_BIT)
+    if array.dtype.kind == "u":
+        return array.astype(_np.uint64)
+    return array.astype(_np.int64).view(_np.uint64) ^ _SIGN_BIT
+
+
+def _ordered_values(xp, keys, dtype):
+    """The values of :func:`_order_keys`, as ``dtype``."""
+    if dtype.kind == "f":
+        bits = xp.where(keys >= _SIGN_BIT, keys ^ _SIGN_BIT, ~keys)
+        return bits.view(_np.float64).astype(dtype)
+    return (keys if dtype.kind == "u" else (keys ^ _SIGN_BIT).view(_np.int64)).astype(dtype)
+
+
+def scatter_max(base, indices, values):
+    """Raise *base* at *indices* to at least *values*, in place (1-D arrays).
+
+    CuPy arrays get what ``numpy.maximum.at`` gives. CuPy's ``maximum.at``
+    rounds Float64 values to single precision, skips NaN and takes neither
+    small integers nor, before version 14.1, Int64; on UInt64 it is exact.
+    """
+    if not (GPU_AVAILABLE and isinstance(base, _cp.ndarray)):
+        _np.maximum.at(base, indices, values)
+        return
+    keys = _order_keys(_cp, base)
+    _cp.maximum.at(keys, _cp.asarray(indices, dtype=_cp.int64), _order_keys(_cp, values))
+    base[...] = _ordered_values(_cp, keys, base.dtype)
 
 
 def require_gpu() -> None:

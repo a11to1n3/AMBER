@@ -475,7 +475,7 @@ def test_a_gpu_run_reads_attributes_through_the_syncing_property(monkeypatch):
     model = make_model()
     execution = SimpleNamespace(
         config=SimpleNamespace(device="gpu"), tracked_agents=False,
-        memory_columns={}, exposed_frame=None, agent_writes={},
+        memory_columns={}, dirty_columns=set(), exposed_frame=None, agent_writes={},
     )
     monkeypatch.setitem(model.__dict__, "_execution", execution)
     monkeypatch.setattr("ambr.model.refresh_tracked_device_columns", lambda model: None)

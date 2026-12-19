@@ -1149,7 +1149,9 @@ class Model(BaseModel):
         self.population.replace_frame(
             df, changed=written_columns if changed_columns is None else changed_columns
         )
-        refresh_tracked_device_columns(self, written_columns)
+        refresh_tracked_device_columns(
+            self, changed_columns if written_columns is None else written_columns
+        )
         if written_columns is not None:
             if self._listed_agents:
                 self._written_columns.update(written_columns)
@@ -1269,17 +1271,7 @@ class Model(BaseModel):
             return
         self.population.replace_frame(frame.filter(~gone))
         self._bump_id_version()
-        if on_gpu:
-            frame = self.population.data
-            if execution.tracked_agents:
-                refresh_tracked_device_columns(self)
-            else:
-                # Without agent objects, the columns that the device holds
-                # are uploaded again from the shorter table.
-                execution.ids_are_arange = bool(
-                    np.array_equal(frame["id"].to_numpy(), np.arange(frame.height))
-                )
-                refresh_tracked_device_columns(self, frame.columns)
+        refresh_tracked_device_columns(self)
 
     def _remove_agent(self, agent: Any) -> bool:
         """:meth:`ambr.Agent.remove`: take ``agent`` out of this model.
@@ -4929,9 +4921,8 @@ class Model(BaseModel):
         if agent.id in self._pending_removals:
             # The row of its earlier time in the model leaves the table first.
             self._flush_pending_writes()
-        execution = getattr(self, "_execution", None)
-        if execution is not None and execution.tracked_agents:
-            sync_all_device_columns(self, dirty_only=True)
+        # The device holds the newest values of the columns it changed.
+        sync_all_device_columns(self, dirty_only=True)
         sync_device_memories(self)
         # Forward Python attributes set on the instance (e.g. ``agent.wealth = 5``
         # before this call) into the population row.
@@ -5001,8 +4992,8 @@ class Model(BaseModel):
         from .sequences import AgentList
 
         execution = getattr(self, "_execution", None)
-        if execution is not None and execution.tracked_agents:
-            sync_all_device_columns(self, dirty_only=True)
+        # The device holds the newest values of the columns it changed.
+        sync_all_device_columns(self, dirty_only=True)
         sync_device_memories(self)
 
         start_id = self.population._next_id()

@@ -304,7 +304,7 @@ You can write column operations directly in ``step()`` or supply a dedicated
 ``step_vectorized()`` hook. The view API includes
 ``where``, column assignment, and ``scatter_add``. Do **not** mutate
 ``agents.array(...)`` in place — that returns a read-only snapshot on the CPU
-Polars path::
+Polars path, and NumPy before 1.23 shuffles it in spite of that::
 
    donors = self.agents.where(self.agents.wealth > 0)
    donors.wealth -= 1

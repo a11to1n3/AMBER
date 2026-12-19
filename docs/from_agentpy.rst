@@ -479,11 +479,11 @@ Polarization is the length of the mean unit velocity. It is 0 when the headings 
 
    if __name__ == "__main__":
        start, end = main()
-       print(f"{start:.3f} {end:.3f}")
+       print(f"{start:.3f} {end:.1f}")
 
 .. code-block:: text
 
-   0.068 0.937
+   0.068 0.9
 
 The same rules in AMBER:
 
@@ -624,11 +624,13 @@ Reading a neighbor's position or velocity looks the value up in the agent table.
 Each step copies the lists once and passes the copied position to ``get_neighbors``.
 AgentPy's ``move_by`` clamps a boid to the space. The AMBER rule clamps in ``update_position``.
 The starting polarization is stored at the end of ``setup``, before any step. AgentPy's ``update`` at step 0 is empty, so the boids are still on their starting headings.
-The AMBER line prints the end to one decimal. The third decimal of that value is not the same on every machine.
+Both programs print the end to one decimal, because the value depends on the processor and the NumPy version.
+Both can change how the last digit of a sum is rounded, and in this model such a difference grows from step to step.
 
-Across seeds 1 to 5 the ending polarization is 0.876 to 0.937 in AgentPy and 0.623 to 0.927 in AMBER.
-On every seed the flock is more aligned at the end than at the start, and every ending value is above one half.
-The wider range contains the gap between the means.
+Across seeds 1 to 5 the ending polarization is 0.876 to 0.937 in AgentPy and 0.623 to 0.927 in AMBER on a computer with an Apple processor.
+On a second computer, with an x86 processor, it is 0.223 to 0.945 in AgentPy and 0.717 to 0.925 in AMBER.
+On every seed the flock is more aligned at the end than at the start.
+On both computers the wider range contains the gap between the means.
 
 The gallery :ref:`flocking model <example-flocking>` is a Reynolds flock on a square, written as one method broadcast to every boid.
 

@@ -22,6 +22,7 @@ into ``model._execution`` for the step loop and tears it down in
 
 from __future__ import annotations
 
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -30,7 +31,7 @@ import polars as pl
 
 from ._deprecation import warn_deprecated
 from .base import binding_debts, instance_dict, settle_bindings
-from .gpu import get_array_module, make_device_rng, require_gpu, synchronize, to_device, to_host
+from .gpu import DeviceRNG, get_array_module, make_device_rng, require_gpu, synchronize, to_device, to_host
 
 if TYPE_CHECKING:
     from .model import Model
@@ -201,6 +202,12 @@ def _validate_mode(model: "Model", config: ExecutionConfig) -> None:
         )
 
 
+def _has_agent_objects(model: "Model") -> bool:
+    from .sequences import AgentList
+
+    return type(model.agents) is AgentList and bool(model.agents._agent_objects)
+
+
 def begin_execution(model: "Model", config: ExecutionConfig) -> None:
     """Start a run under ``config`` (upload GPU columns when ``device='gpu'``)."""
     if active_execution(model) is not None:
@@ -210,18 +217,14 @@ def begin_execution(model: "Model", config: ExecutionConfig) -> None:
     if config.device == "gpu":
         require_gpu()
         ex.xp = get_array_module(True)
-        from .sequences import AgentList
-
-        ex.tracked_agents = (
-            type(model.agents) is AgentList and bool(model.agents._agent_objects)
-        )
+        ex.tracked_agents = _has_agent_objects(model)
         exposed = getattr(model, "_exposed_agents_frame_id", None)
         df = model.agents_df
         if exposed == id(df):
             ex.exposed_frame = (df, df.clone())
         memories = _memory_names(model)
         for name in df.columns:
-            if name == "step" or name in memories:
+            if name == "step" or name in memories or df[name].dtype == pl.Null:
                 continue
             arr = _numeric_host_array(df[name], allow_boolean=ex.tracked_agents)
             if arr is not None and (not ex.tracked_agents or not df[name].null_count()):
@@ -231,6 +234,8 @@ def begin_execution(model: "Model", config: ExecutionConfig) -> None:
         if "id" in df.columns and df.height:
             ex.ids_are_arange = ids_are_arange(model, df["id"].to_numpy())
         ex.device_rng = make_device_rng(model.p.get("seed"))
+        if isinstance(ex.device_rng, DeviceRNG):
+            ex.device_rng._run = weakref.ref(ex)
     model._execution = ex
 
 
@@ -302,7 +307,12 @@ def _drop_device_memories(ex: ActiveExecution, columns=None) -> None:
         ex.dirty_columns.discard(name)
 
 
-def sync_device_column_to_frame(model: "Model", name: str) -> None:
+def sync_device_column_to_frame(model: "Model", name: str, *, bindings: bool = True) -> None:
+    """Copy a device column into the host frame.
+
+    ``bindings=False`` leaves the agent objects out: the column stays marked
+    as changed, and they take its values when one of them is read.
+    """
     ex = active_execution(model)
     if ex is not None and ex.exposed_frame is not None:
         reconcile_host_frame(model, ex)
@@ -313,6 +323,9 @@ def sync_device_column_to_frame(model: "Model", name: str) -> None:
         return
     host = to_host(ex.device_columns[name])
     df = model.population.data
+    if name in ex.agent_writes and not bindings:
+        model.population.replace_frame(df.with_columns(pl.Series(name, host)), [name])
+        return
     if name in ex.agent_writes:
         if binding_debts:
             settle_bindings()
@@ -384,17 +397,25 @@ def sync_agent_writes(model: "Model") -> None:
 
 
 def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
-    """Refresh device mirrors after host updates."""
+    """Refresh device mirrors after host updates of ``columns``.
+
+    Without ``columns``, the rows of the table may have changed too. The host
+    frame then has to hold the newest values: the device copies are dropped
+    and made again from it.
+    """
     ex = active_execution(model)
     if ex is None or ex.config.device != "gpu":
         return
     _drop_device_memories(ex, columns)
     memories = _memory_names(model)
-    if not ex.tracked_agents:
-        if columns is None:
-            return
-        columns = (ex.device_columns.keys() | ex.released_columns) & set(columns)
     frame = model.population.data
+    if columns is None:
+        # The first agent objects of a run can be made during the run.
+        ex.tracked_agents = ex.tracked_agents or _has_agent_objects(model)
+    if not ex.tracked_agents:
+        resident = ex.device_columns.keys() | ex.released_columns
+        written = frame.columns if columns is None else columns
+        resident_columns = [name for name in dict.fromkeys(written) if name in resident]
     if columns is None:
         ex.device_columns.clear()
         ex.dirty_columns.clear()
@@ -405,12 +426,15 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
             and np.array_equal(frame["id"].to_numpy(), np.arange(frame.height))
         )
         columns = frame.columns
-    for name in columns:
+    for name in columns if ex.tracked_agents else resident_columns:
         if name in memories:
             continue
         arr = _numeric_host_array(frame[name], allow_boolean=True) if name in frame.columns else None
         current = ex.device_columns.get(name)
-        nulls = name in frame.columns and frame[name].null_count() > 0
+        # A column without any value yet has no type that the device could keep.
+        nulls = name in frame.columns and (
+            frame[name].null_count() > 0 or frame[name].dtype == pl.Null
+        )
         if name == "step" or arr is None or nulls:
             if ex.device_columns.pop(name, None) is not None and nulls:
                 ex.released_columns.add(name)
