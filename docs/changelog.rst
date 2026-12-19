@@ -9,6 +9,14 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 [Unreleased]
 -------------
 
+* Four case studies of classic models (:doc:`science/index`): :doc:`science/school_flu` fits
+  a model of every boy to the daily counts of an outbreak in 1978 and shows why they cannot
+  tell immune boys from silent infections; :doc:`science/cooperation` runs Nowak and May's
+  grid with and without a common clock and checks a formula for cooperation on networks;
+  :doc:`science/opinion_groups` finds the tiny groups that theory predicts among 10,000,000
+  people; and :doc:`science/flocking` follows up to 131,072 birds. Each has a script, a
+  notebook, a record of its full run and tests that tie the page to the record
+  (``tests/test_case_studies_3.py``).
 * A model can end its run early. ``self.stop()``, called in ``setup()``, ``step()``,
   ``update()`` or an agent method, lets the current step finish and be recorded,
   and ``run()`` then calls ``end()`` and returns. ``results.info["steps"]`` gives the
@@ -43,7 +51,7 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   long-distance ties help a new habit spread in towns of up to 10,000,000
   people. Each has a script, a notebook, a record of its full run and tests that
   tie the page to the record (``tests/test_case_studies_2.py``). The overview
-  page shows the six studies with a picture each, sorted by field.
+  page shows all studies with a picture each, sorted by field.
 * Two case studies use AMBER to answer research questions
   (:doc:`science/index`). :doc:`science/wealth_tails` checks a kinetic
   exchange model against the exponential, gamma and Pareto laws and shows

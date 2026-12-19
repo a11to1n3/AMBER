@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Four case studies of classic models (`docs/science/`): "Did a third of the boys escape the
+  school flu of 1978?" fits a model of every boy to the daily counts of an outbreak and shows
+  why they cannot tell immune boys from silent infections; "When do neighbours cooperate?"
+  runs Nowak and May's grid with and without a common clock and checks a formula for
+  cooperation on networks; "How do opinions split into groups?" finds the tiny groups that
+  theory predicts among 10,000,000 people; and "Does a flock form gradually or all at
+  once?" follows up to 131,072 birds. Each has a script, a notebook, a record of its full run
+  and tests that tie the page to the record (`tests/test_case_studies_3.py`).
 - A model can end its run early. `self.stop()`, called in `setup()`, `step()`,
   `update()` or an agent method, lets the current step finish and be recorded,
   and `run()` then calls `end()` and returns. `results.info["steps"]` gives the
@@ -36,7 +44,7 @@
   long-distance ties help a new habit spread?" measures when they do in towns
   of up to 10,000,000 people. Each has a script, a notebook, a record of its
   full run and tests that tie the page to the record
-  (`tests/test_case_studies_2.py`). The overview page shows the six studies
+  (`tests/test_case_studies_2.py`). The overview page shows all studies
   with a picture each, sorted by field.
 - Two case studies use AMBER to answer research questions
   (`docs/science/`). "Why do wealth distributions grow fat tails?"

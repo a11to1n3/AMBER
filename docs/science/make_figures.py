@@ -546,6 +546,279 @@ def ties_crossing(plt, record, out):
     _save(fig, "ties_crossing.svg", out)
 
 
+# -- School flu ---------------------------------------------------------------------
+
+EXPLAINED = (("none", "all alike"), ("houses", "separate houses"), ("immune", "some immune"),
+             ("varied", "varied"), ("silent", "some not ill"))
+
+
+def flu_school(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    days, fits = np.arange(14), record["explanations"]["fits"]["silent"][0]["schools"]
+    for axis, name, title in ((left, "in_bed", "In bed"), (right, "convalescent", "Convalescent")):
+        low, middle, high = fits[name]
+        axis.fill_between(days, low, high, color=G.BLUE, alpha=0.25, lw=0)
+        axis.plot(days, middle, color=G.BLUE, label="school model, some not ill")
+        axis.plot(days, record["data"][name], "o", color=G.CHARCOAL, ms=4, label="school of 1978")
+        axis.set_xticks([0, 4, 8, 12], ["22 Jan", "26 Jan", "30 Jan", "3 Feb"])
+        axis.set_ylabel("boys")
+        _label(axis, "a" if axis is left else "b", title)
+    left.plot(days, record["textbook"]["in_bed"], color=G.ORANGE, label="textbook model")
+    left.legend(frameon=False, fontsize=8, loc="upper right")
+    left.set_ylim(0, 560)
+    right.set_ylim(0, None)
+    _save(fig, "flu_school.svg", out)
+
+
+def flu_explanations(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    fits, height = record["explanations"]["fits"], np.arange(len(EXPLAINED))[::-1]
+    for y, (name, _) in zip(height, EXPLAINED):
+        near = [run["near"] for run in fits[name]]
+        left.plot(near, [y] * len(near), "o", color=G.BLUE, ms=5, alpha=0.6, mew=0)
+    left.set_xscale("log")
+    left.set_xlim(2e-5, 2e-3)
+    left.set_ylim(-0.5, 4.5)
+    left.set_yticks(height, [label for _, label in EXPLAINED])
+    left.grid(False, axis="y")
+    left.set_xlabel(f"share of schools within {record['explanations']['limit']:.0f} boys of the data")
+    _label(left, "a", "How often each explanation fits")
+    right.axvspan(1.5, 2.7, color=G.CHARCOAL, alpha=0.12, lw=0)
+    for name, label, colour in (("none", "all alike", G.ORANGE), ("silent", "some not ill", G.BLUE)):
+        points = fits[name][0]["points"]
+        right.plot(points["generation"], points["R"], "o", color=colour, ms=2.5, alpha=0.5, mew=0, label=label)
+    right.set_xscale("log")
+    right.set_yscale("log")
+    right.set_xticks([0.3, 0.5, 1, 2, 4], ["0.3", "0.5", "1", "2", "4"])
+    right.set_yticks([2, 5, 10, 20], ["2", "5", "10", "20"])
+    right.set_ylim(1.2, 75)
+    right.minorticks_off()
+    right.text(2.02, 1.3, "volunteers", fontsize=8, color=G.INK_2, ha="center")
+    right.set_xlabel("days from one infection to the next")
+    right.set_ylabel("infections per case, $R$")
+    right.legend(frameon=False, fontsize=8, loc="upper left")
+    _label(right, "b", "Parameters of schools that fit")
+    _save(fig, "flu_explanations.svg", out)
+
+
+# -- Cooperation --------------------------------------------------------------------
+
+
+def coop_pictures(plt, record, out):
+    from matplotlib.colors import ListedColormap
+
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.7))
+    colours = ListedColormap([G.CHARCOAL, G.AQUA, G.ORANGE, "#f4efe4"])  # now + 2 * before
+    titles = ("One defector, all at once", "Random start, all at once", "Random start, half at once")
+    for axis, letter, title, shot in zip(axes, "abc", titles, record["pictures"]["shots"]):
+        cells = np.array(list(shot["cells"]), dtype=int).reshape(shot["size"], -1)
+        axis.imshow(cells, cmap=colours, vmin=0, vmax=3, interpolation="nearest")
+        axis.set_xticks([])
+        axis.set_yticks([])
+        axis.set_xlabel(f"round {shot['rounds']}")
+        axis.set_title(f"{letter}  {title}", loc="left", fontsize=8.5, color=G.INK, pad=6)
+    _save(fig, "coop_pictures.svg", out)
+
+
+def coop_clock(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    runs = record["temptations"]
+    edges = [1.0, *runs["ratios"]]
+    labels = {1.0: "all at once", 0.5: "half at once", 0.1: "1 in 10 at once", 0.01: "1 in 100 at once"}
+    for colour, row in zip((G.CHARCOAL, G.BLUE, G.AQUA, G.ORANGE), runs["rows"]):
+        left.stairs(row["share"], edges, baseline=None, color=colour, lw=1.4, label=labels[row["at_once"]])
+    left.set_xlabel("temptation to defect, $T$")
+    left.set_ylabel("share of cooperators")
+    left.set_ylim(0, 1.02)
+    left.legend(frameon=False, fontsize=8, loc="lower left")
+    _label(left, "a", "With and without the clock")
+    clock = record["clock"]
+    sizes = sorted({row["size"] for row in clock["rows"]})
+    for colour, marker, width, size in zip((G.BLUE, G.ORANGE), ("o-", "x"), (6, 4), sizes):
+        rows = [row for row in clock["rows"] if row["size"] == size]
+        right.plot([row["at_once"] for row in rows], [row["share"] for row in rows], marker, ms=width,
+                   color=colour, lw=1, label=f"{size:,} × {size:,} people")
+    right.set_xlabel("share of people who act at once")
+    right.set_ylabel("share of cooperators")
+    right.set_ylim(bottom=-0.01)
+    right.legend(frameon=False, fontsize=8, loc="upper left")
+    _label(right, "b", f"$T$ = {clock['temptation']}")
+    _save(fig, "coop_clock.svg", out)
+
+
+def coop_networks(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    rows = record["spread"]["rows"]
+    for name, colour in (("grid", G.BLUE), ("karate club", G.ORANGE), ("star", G.CHARCOAL)):
+        for row in rows:
+            if row["network"] == name and row["strength"] == 0.025:
+                b = [point["b"] for point in row["scan"]]
+                left.plot(b, [point["theory"] for point in row["scan"]], color=colour, lw=1.2)
+                left.errorbar(b, [point["relative"] for point in row["scan"]],
+                              [2 * point["se"] for point in row["scan"]], fmt="o", ms=4, color=colour, label=name)
+    left.axhline(1, color=G.INK_2, lw=0.8, ls="--")
+    left.set_xlabel("benefit over cost")
+    left.set_ylabel("takeovers, chance = 1")
+    left.legend(frameon=False, fontsize=8, loc="upper left")
+    _label(left, "a", "One cooperator among defectors")
+    for strength, colour, marker in ((0.025, G.BLUE, "o"), (0.2, G.ORANGE, "s")):
+        mine = [row for row in rows if row["strength"] == strength and row["critical"]]
+        right.errorbar([row["critical"] for row in mine], [row["measured"] for row in mine],
+                       [2 * row["measured_se"] for row in mine], fmt=marker, ms=4, color=colour,
+                       label=f"influence {strength:g}")
+    places = {"ring": (-5, 6, "right"), "two stars": (8, -6, "left"), "families": (-7, 4, "right"),
+              "grid": (8, -5, "left"), "karate club": (8, -8, "left")}
+    for row in rows:
+        if row["strength"] == 0.025 and row["critical"]:
+            x, y, side = places[row["network"]]
+            right.annotate(row["network"], (row["critical"], row["measured"]), xytext=(x, y), ha=side,
+                           textcoords="offset points", fontsize=7.5, color=G.INK_2)
+        right.set_xlim(1, 9.9)
+    right.set_ylim(1, 9.9)
+    right.plot([1.2, 9.7], [1.2, 9.7], color=G.CHARCOAL, lw=1)
+    right.set_xlabel("critical benefit, theory")
+    right.set_ylabel("critical benefit, simulation")
+    right.legend(frameon=False, fontsize=8, loc="upper left")
+    _label(right, "b", "Critical benefit")
+    _save(fig, "coop_networks.svg", out)
+
+
+# -- Opinion groups -----------------------------------------------------------------
+
+
+def opinion_ladder(plt, record, out):
+    fig, (left, right) = _figure(plt, height=3.1)
+    paths = record["paths"]
+    times = [shot["time"] for shot in paths["shots"]]
+    share = np.array([shot["share"] for shot in paths["shots"]]) * len(paths["shots"][0]["share"])
+    even = np.linspace(times[0], times[-1], 121)
+    image = np.array([np.interp(even, times, np.log10(column + 1e-4)) for column in share.T])
+    shown = left.imshow(image, aspect="auto", origin="lower", extent=(times[0], times[-1], 0, 1),
+                        cmap="cividis", vmin=-4, vmax=1.5, interpolation="nearest")
+    bar = fig.colorbar(shown, ax=left, pad=0.02, ticks=[-4, -2, 0])
+    bar.ax.set_yticklabels(["0.0001", "0.01", "1"], fontsize=7.5)
+    bar.set_label("people, even spread = 1", fontsize=8)
+    left.grid(False)
+    left.set_xlabel("meetings per person")
+    left.set_ylabel("opinion")
+    _label(left, "a", f"Tolerance {paths['tolerance']}")
+    for row in record["ladder"]["rows"]:
+        for middle, part, _ in row["endless"]:
+            right.plot(row["tolerance"], middle, "_", color=G.CHARCOAL, ms=6, mew=1)
+        for middle, part, _ in row["groups"]:
+            large = part > 0.05
+            right.plot(row["tolerance"], middle, "o", ms=4.5 if large else 2.2,
+                       color=G.BLUE if large else G.ORANGE, mew=0)
+    for label, colour, size in (("large group", G.BLUE, 4.5), ("tiny group", G.ORANGE, 2.2)):
+        right.plot([], [], "o", color=colour, ms=size, mew=0, label=label)
+    right.plot([], [], "_", color=G.CHARCOAL, ms=6, label="endless population")
+    right.legend(frameon=False, fontsize=7.5, loc="lower center", ncols=3, columnspacing=0.6,
+                 handlelength=1.2, handletextpad=0.2, bbox_to_anchor=(0.5, -0.03))
+    right.set_ylim(-0.12, 1.03)
+    right.set_xlabel("tolerance")
+    right.set_ylabel("opinion")
+    _label(right, "b", f"Groups among {record['ladder']['n']:,} people")
+    _save(fig, "opinion_ladder.svg", out)
+
+
+def opinion_crowd(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    for tolerance, colour in ((0.4, G.BLUE), (0.25, G.ORANGE)):
+        rows = [row for row in record["crowd"]["rows"] if row["tolerance"] == tolerance]
+        if not rows:
+            continue
+        n = np.geomspace(rows[0]["n"], rows[-1]["n"], 200)
+        left.plot(n, 1 - np.exp(-2 * n * rows[0]["tiny"]), color=colour, lw=1.2)
+        left.plot([row["n"] for row in rows], [row["seen"] for row in rows], "o", color=colour, ms=4,
+                  label=f"tolerance {tolerance}")
+    left.set_xscale("log")
+    left.set_xlabel("people in the simulation")
+    left.set_ylabel("share with a tiny group")
+    left.legend(frameon=False, fontsize=8, loc="lower right")
+    _label(left, "a", "Where tiny groups appear")
+    restless = record["restless"]
+    right.axvline(restless["critical"], color=G.CHARCOAL, lw=1.2, label="theory")
+    right.plot([row["rate"] for row in restless["rows"]], [row["order"] for row in restless["rows"]], "o-",
+               color=G.BLUE, ms=4, lw=1, label="simulation")
+    right.set_xlabel("rate of random changes / tolerance")
+    right.set_ylabel("strength of the groups")
+    right.legend(frameon=False, fontsize=8, loc="lower left")
+    _label(right, "b", "Random changes dissolve groups")
+    _save(fig, "opinion_crowd.svg", out)
+
+
+# -- Flocking -----------------------------------------------------------------------
+
+
+def _flock_map(axis, shot, size):
+    """Where the birds are, in squares of 2 by 2, with an arrow for their mean heading."""
+    density = np.array(shot["birds"]).reshape(size // 2, size // 2) / 4
+    shown = axis.imshow(density, origin="lower", extent=(0, size, 0, size), cmap="cividis", vmin=0, vmax=8,
+                        interpolation="nearest")
+    if shot["order"] > 0.2:
+        corners = [(x, y) for x in (0.16, 0.84) for y in (0.84, 0.16)]
+        k = len(density) // 3
+        empty = min(corners, key=lambda at: density[-k if at[1] > 0.5 else 0:None if at[1] > 0.5 else k,
+                                                    -k if at[0] > 0.5 else 0:None if at[0] > 0.5 else k].mean())
+        middle, way = size * np.array(empty), size * 0.1 * np.array([np.cos(shot["heading"]), np.sin(shot["heading"])])
+        axis.annotate("", middle + way, middle - way, arrowprops={"arrowstyle": "->", "color": "white", "lw": 1.8})
+    axis.set_xticks([])
+    axis.set_yticks([])
+    return shown
+
+
+def flock_order(plt, record, out):
+    fig, (left, right) = _figure(plt)
+    rows = [row for row in record["sizes"]["rows"] if not row["aligned"]]
+    for colour, row in zip((G.YELLOW, G.AQUA, G.BLUE, G.ORANGE, G.CHARCOAL), rows):
+        left.plot([flock["noise"] for flock in row["flocks"]], [flock["order"] for flock in row["flocks"]],
+                  "o-", ms=3, lw=1.1, color=colour, label=f"{row['birds']:,} birds")
+    left.set_xlabel("size of the errors in steering")
+    left.set_ylabel("order")
+    left.legend(frameon=False, fontsize=7.5)
+    _label(left, "a", "Flocks")
+    for row in record["mixed"]["rows"]:
+        colour = G.BLUE if row["error"] == "steering" else G.ORANGE
+        right.plot([flock["noise"] for flock in row["flocks"]], [flock["order"] for flock in row["flocks"]],
+                   "o" if row["aligned"] else "x", ms=6 if row["aligned"] else 3.5, mfc="none", color=colour)
+        right.axvline(row["begins"], color=colour, lw=1, ls="--")
+    right.plot([], [], "x", ms=3.5, color=G.INK_2, label="from disorder")
+    right.plot([], [], "o", ms=6, mfc="none", color=G.INK_2, label="from order")
+    right.text(0.465, 0.8, "errors in\nperception", color=G.ORANGE, fontsize=8, va="top")
+    right.text(0.678, 0.3, "errors in\nsteering", color=G.BLUE, fontsize=8, va="top")
+    right.set_xlabel("size of the errors")
+    right.set_ylabel("order")
+    right.set_xlim(0.46, 0.765)
+    right.legend(frameon=False, fontsize=7.5, loc="lower left", handletextpad=0.1)
+    _label(right, "b", "Birds with new places in every step")
+    _save(fig, "flock_order.svg", out)
+
+
+def flock_band(plt, record, out):
+    bands = record["bands"]
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.6), width_ratios=(1.75, 1, 1), layout="constrained")
+    steps = np.arange(bands["skip"], bands["steps"], 500) + 500
+    k = bands["shown"]
+    axes[0].plot(steps / 1000, bands["crowded"][k], color=G.ORANGE, lw=1, label="birds in the most crowded quarter")
+    axes[0].plot(steps / 1000, bands["order"][k], color=G.CHARCOAL, lw=1, label="order")
+    shots = sorted(bands["shots"], key=lambda shot: shot["step"])
+    for letter, shot in zip("bc", shots):
+        axes[0].axvline(shot["step"] / 1000, color=G.INK_2, lw=0.8, ls="--")
+        axes[0].text(shot["step"] / 1000, 0.01, f" {letter}", color=G.INK_2, fontsize=8)
+    axes[0].set_ylim(0, 0.75)
+    axes[0].set_xlabel("thousands of steps")
+    axes[0].legend(frameon=False, fontsize=7.5, loc="upper left")
+    _label(axes[0], "a", f"{bands['birds']:,} birds, error {bands['noise']:g}")
+    for axis, letter, shot in zip(axes[1:], "bc", shots):
+        shown = _flock_map(axis, shot, bands["size"])
+        _label(axis, letter, f"Order {shot['order']:.2f}")
+    bar = fig.colorbar(shown, ax=axes[1:], fraction=0.045, extend="max")
+    bar.set_label("birds per unit of area", fontsize=8)
+    path = out / "flock_band.svg"
+    fig.savefig(path, format="svg", metadata={"Date": None}, bbox_inches="tight")
+    print(f"wrote {path}")
+
+
 def _script(name):
     """A case-study script, for the data it holds."""
     path = HERE.parents[1] / "examples" / f"{name}.py"
@@ -599,6 +872,27 @@ def picture(plt, name, record, out):
             axis.plot(curve["when"], curve["share"], color=colour)
         axis.set_xlabel("time")
         axis.set_ylabel("share who adopted")
+    elif name == "school_flu":
+        axis.plot(record["textbook"]["in_bed"], color=G.ORANGE)
+        for key, colour in (("in_bed", G.CHARCOAL), ("convalescent", G.BLUE)):
+            axis.plot(record["data"][key], "o", color=colour, ms=3.5)
+        axis.set_xlabel("two weeks in 1978")
+        axis.set_ylabel("boys")
+    elif name == "cooperation":
+        from matplotlib.colors import ListedColormap
+
+        shot = record["pictures"]["shots"][0]
+        axis.imshow(np.array(list(shot["cells"]), dtype=int).reshape(shot["size"], -1), vmin=0, vmax=3,
+                    cmap=ListedColormap([G.CHARCOAL, G.AQUA, G.ORANGE, "#f4efe4"]), interpolation="nearest")
+        axis.set_xlabel("people on a grid")
+    elif name == "opinion_groups":
+        share = np.array([shot["share"] for shot in record["paths"]["shots"]]) * 200
+        axis.imshow(np.log10(share.T + 1e-4), aspect="auto", cmap="cividis", vmin=-4, vmax=1.5)
+        axis.set_xlabel("time")
+        axis.set_ylabel("opinion")
+    elif name == "flocking":
+        _flock_map(axis, record["bands"]["shots"][-1], record["bands"]["size"])
+        axis.set_xlabel(f"{record['bands']['birds']:,} birds")
     axis.minorticks_off()
     axis.tick_params(labelbottom=False, labelleft=False, length=0)
     _save(fig, f"picture_{name}.svg", out)
@@ -612,6 +906,9 @@ FIGURES = (
     ("market_moods", market_century), ("market_moods", market_facts),
     ("market_moods", market_sizes), ("measles_schools", measles_counties),
     ("measles_schools", measles_clark), ("long_ties", ties_curves), ("long_ties", ties_crossing),
+    ("school_flu", flu_school), ("school_flu", flu_explanations), ("cooperation", coop_pictures),
+    ("cooperation", coop_clock), ("cooperation", coop_networks), ("opinion_groups", opinion_ladder),
+    ("opinion_groups", opinion_crowd), ("flocking", flock_order), ("flocking", flock_band),
 )
 
 

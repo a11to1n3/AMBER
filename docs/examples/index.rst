@@ -385,6 +385,42 @@ answer against theory; :doc:`../science/index` lists them.
    - Notebook: `examples/long_ties.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/long_ties.ipynb>`_
      (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/long_ties.ipynb>`__)
 
+**Did a third of the boys escape the school flu of 1978?**
+   A boarding school simulated boy by boy and fitted to the daily counts of
+   an outbreak, with five explanations for the boys who stayed well. See
+   :doc:`../science/school_flu`.
+
+   - Script: `examples/school_flu.py <https://github.com/a11to1n3/AMBER/blob/main/examples/school_flu.py>`_
+   - Notebook: `examples/school_flu.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/school_flu.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/school_flu.ipynb>`__)
+
+**When do neighbours cooperate?**
+   People on a grid who copy their most successful neighbour, with and
+   without a common clock, and cooperators on six small networks. See
+   :doc:`../science/cooperation`.
+
+   - Script: `examples/cooperation.py <https://github.com/a11to1n3/AMBER/blob/main/examples/cooperation.py>`_
+   - Notebook: `examples/cooperation.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/cooperation.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/cooperation.ipynb>`__)
+
+**How do opinions split into groups?**
+   People who compromise with similar others, the groups they end in, and
+   the few who are left behind at the extremes. See
+   :doc:`../science/opinion_groups`.
+
+   - Script: `examples/opinion_groups.py <https://github.com/a11to1n3/AMBER/blob/main/examples/opinion_groups.py>`_
+   - Notebook: `examples/opinion_groups.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/opinion_groups.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/opinion_groups.ipynb>`__)
+
+**Does a flock form gradually or all at once?**
+   Birds that turn to the mean heading of their neighbours, in flocks of up
+   to 131,072. See
+   :doc:`../science/flocking`.
+
+   - Script: `examples/flocking.py <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking.py>`_
+   - Notebook: `examples/flocking.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/flocking.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/flocking.ipynb>`__)
+
 Large-scale & Colab notebooks
 -----------------------------
 
