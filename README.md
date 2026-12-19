@@ -101,8 +101,13 @@ More interactive notebooks:
 
 - Mesa 3 adapter & migration: [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
 - [Spatial SEIR showcase](https://ambr.readthedocs.io/en/latest/examples/spatial_seir.html) (100k agents & sweep): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb)
-- Case study, [why do wealth distributions grow fat tails?](https://ambr.readthedocs.io/en/latest/science/wealth_tails.html): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/wealth_tails.ipynb)
-- Case study, [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/epidemic_size.ipynb)
+- [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html), each with a notebook for Colab:
+  [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html),
+  [where would measles spread?](https://ambr.readthedocs.io/en/latest/science/measles_schools.html),
+  [can chance alone drive the lynx cycle?](https://ambr.readthedocs.io/en/latest/science/lynx_cycles.html),
+  [why do wealth distributions grow fat tails?](https://ambr.readthedocs.io/en/latest/science/wealth_tails.html),
+  [why do wild days on the stock market cluster?](https://ambr.readthedocs.io/en/latest/science/market_moods.html),
+  [do long-distance ties help a new habit spread?](https://ambr.readthedocs.io/en/latest/science/long_ties.html)
 
 ```python
 import ambr as am

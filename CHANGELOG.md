@@ -27,6 +27,17 @@
 - A parameter named like a dictionary method (`copy`, `items`, `values`, ...)
   raises a `UserWarning`, because `self.p.copy` is then the method and not the
   parameter. `self.p["copy"]` reads the parameter.
+- Four more case studies, three of them with real data (`docs/science/`):
+  "Where would measles spread?" puts the 1,129,795 pupils in the school records
+  of Washington State in their real schools; "Can chance alone drive the lynx cycle?" compares
+  predators and prey that are born and die at random with 114 years of lynx
+  trapped in Canada; "Why do wild days on the stock market cluster?" fits
+  traders who copy each other's mood to 100 years of daily returns; and "Do
+  long-distance ties help a new habit spread?" measures when they do in towns
+  of up to 10,000,000 people. Each has a script, a notebook, a record of its
+  full run and tests that tie the page to the record
+  (`tests/test_case_studies_2.py`). The overview page shows the six studies
+  with a picture each, sorted by field.
 - Two case studies use AMBER to answer research questions
   (`docs/science/`). "Why do wealth distributions grow fat tails?"
   (`examples/wealth_tails.py`, `examples/wealth_tails.ipynb`) checks a kinetic
