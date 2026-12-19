@@ -10,7 +10,7 @@
    ```bash
    python -c '
    import json, urllib.request
-   with urllib.request.urlopen("https://pypi.org/pypi/ambr/0.9.2/json") as r:
+   with urllib.request.urlopen("https://pypi.org/pypi/ambr/0.10.0/json") as r:
        for item in json.load(r)["urls"]:
            if item["packagetype"] == "sdist":
                print(item["filename"], item["digests"]["sha256"])
