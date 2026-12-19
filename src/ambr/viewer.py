@@ -34,6 +34,7 @@ import importlib.util
 import json
 import math
 import re
+import sys
 import warnings
 import zlib
 from dataclasses import dataclass
@@ -299,6 +300,23 @@ def animate(
     _check_colors("palette", palette)
     _check_colors("cells_palette", cells_palette)
     _check_colors("background", None if background is None else [background])
+    mesa_model = None
+    if _is_mesa_model(model):
+        if run_kwargs:
+            raise TypeError(f"animate() of a Mesa model takes no {', '.join(map(repr, run_kwargs))}")
+        from .mesa._view import MesaRun
+
+        mesa_model = model
+        model = MesaRun(mesa_model, every_field=callable(color),
+                        fields=[n for n in (color, size, x, y, z) if isinstance(n, str)])
+        if title is None:
+            title = type(mesa_model).__name__
+        if cells is not None:
+            cells = _of_mesa_model(cells, mesa_model)
+        if edges is None:
+            edges = set(model._ambr_mesa_environments()) == {"network"} or None
+        elif callable(edges):
+            edges = _of_mesa_model(edges, mesa_model)
     recorder = _Recorder(
         model, x=x, y=y, z=z, color=color, size=size, edges=edges, cells=cells, every=every,
     )
@@ -307,7 +325,8 @@ def animate(
         raise RuntimeError(
             f"this model has already run to t={model.t}, so a run to t={recorder.target} takes no "
             "step. animate() runs the model itself: give it a new model.")
-    _refuse_private_gpu_loop(model, run_kwargs)
+    if mesa_model is None:
+        _refuse_private_gpu_loop(model, run_kwargs)
     model._step_observers.append(recorder)
     try:
         results = model.run(steps=steps, **run_kwargs)
@@ -331,6 +350,16 @@ def animate(
     return recording
 
 
+def _is_mesa_model(model: Any) -> bool:
+    mesa = sys.modules.get("mesa")
+    return mesa is not None and isinstance(model, getattr(mesa, "Model", ()))
+
+
+def _of_mesa_model(read: Callable[[Any], Any], mesa_model: Any) -> Callable[[Any], Any]:
+    """``read`` called with the Mesa model, whatever the recorder passes."""
+    return lambda _: read(mesa_model)
+
+
 def _refuse_private_gpu_loop(model: Any, run_kwargs: Mapping[str, Any]) -> None:
     from .execution import resolve_config
 
@@ -350,6 +379,9 @@ def _refuse_private_gpu_loop(model: Any, run_kwargs: Mapping[str, Any]) -> None:
 
 
 def _environments(model: Any) -> Dict[str, Any]:
+    of_mesa = getattr(model, "_ambr_mesa_environments", None)
+    if of_mesa is not None:
+        return of_mesa()
     from .environments import GridEnvironment, NetworkEnvironment, SpaceEnvironment
 
     found: Dict[str, Any] = {}
