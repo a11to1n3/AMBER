@@ -832,6 +832,9 @@ class Model(BaseModel):
         # to read the agent table). run() reads the list once per run, not once
         # per step.
         self._step_observers: list = []
+        # Set by stop(). The activation replay treats it as model state, so a
+        # run whose end depends on the order of the agents is found.
+        self._stop_requested = False
         # Methods that ran in the Python loop, keyed by class, method and reason.
         self._auto_batch_fallbacks = {}
         # Pre-step agent frame used by activation replay, and the order a
@@ -1905,6 +1908,29 @@ class Model(BaseModel):
 
     def end(self): pass
 
+    def stop(self) -> None:
+        """End the current :meth:`run` once this step is finished.
+
+        Call it from :meth:`step`, :meth:`update` or an agent method when
+        nothing more can happen, for example when no agent is infected. The
+        rest of the step still runs and is recorded, then :meth:`end` is
+        called and ``run()`` returns its results. Called from :meth:`setup`,
+        the run takes no step. ``results.info["steps"]`` gives the steps
+        taken and ``results.info["steps_requested"]`` the limit.
+
+        A later ``run()`` of the same model continues from its current step.
+        :meth:`run_step` does not read the request, and neither does an
+        approved private GPU loop (see :meth:`approve_fast_path`).
+
+        Example::
+
+            def update(self):
+                self.record_model("infected", int(self.agents.infected.sum()))
+                if self.agents.infected.sum() == 0:
+                    self.stop()
+        """
+        self._stop_requested = True
+
     def _ensure_setup(self) -> None:
         """Run model setup once before simulation steps execute."""
         if not getattr(self, "_setup_done", False):
@@ -2588,6 +2614,7 @@ class Model(BaseModel):
         "_id_pos_cache",
         "_id_version",
         "_ids_arange_cache",
+        "_increasing_ids",
         "_keyed_seed",
         "_last_progress_time",
         "_listed_agents",
@@ -4666,6 +4693,9 @@ class Model(BaseModel):
         expects tracked per-agent objects. Models that only implement
         :meth:`step` retain backwards-compatible fallback behavior.
 
+        The run ends after ``steps`` steps, or earlier when the model calls
+        :meth:`stop`.
+
         Args:
             steps: number of steps to run (defaults to ``self.p['steps']`` or 100).
             contract: snapshot-view conformance checking mode. One of
@@ -4689,6 +4719,7 @@ class Model(BaseModel):
         self._auto_batches = 0
         self._auto_batched_agent_calls = 0
         self._auto_batch_fallbacks = {}
+        self._stop_requested = False
 
         start_time = time.time()
         max_steps = steps if steps is not None else self.p.get('steps', 100)
@@ -4737,7 +4768,7 @@ class Model(BaseModel):
                     for observer in observers:
                         observer(self)
                 # Use run_step() to execute exactly one model step per loop iteration.
-                while self.t < max_steps:
+                while self.t < max_steps and not self._stop_requested:
                     self.run_step()
                     if observers:
                         for observer in observers:
@@ -4771,8 +4802,9 @@ class Model(BaseModel):
                     raise
 
         if self._show_progress:
-            self._print_progress(max_steps, max_steps, force=True)
-            self._print_end_info(start_time, max_steps)
+            done = self.t if self._stop_requested else max_steps
+            self._print_progress(done, max_steps, force=True)
+            self._print_end_info(start_time, done)
 
         return self._collect_results(
             start_time,

@@ -50,6 +50,12 @@ Key Methods
 * ``update()`` - Called after step() to update model state
 * ``end()`` - Called once at the end of the simulation
 
+**Ending a run early:**
+
+* ``stop()`` - End the current ``run`` after this step, for example when the
+  last infected agent has recovered. The step is recorded, ``end()`` is
+  called, and ``results.info["steps"]`` gives the number of steps taken
+
 **Data Management:**
 
 * ``add_agents(n, agent_class=None, **columns)`` - Add ``n`` agents and

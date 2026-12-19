@@ -63,9 +63,26 @@ are given).
 For many short replicate runs (calibration), see :doc:`gpu_ensemble`.
 
 In a GPU run ``self.rng`` draws on the device. It has the methods of CuPy's
-``Generator`` plus ``choice`` (without weights) and ``permutation``. NumPy's
-``shuffle`` is missing; write ``x = self.rng.permutation(x)`` instead. The
-draws differ from those of a CPU run with the same seed.
+``Generator`` and these methods of NumPy's, which CuPy lacks:
+
+* ``choice`` (also with weights ``p``), ``permutation``, ``permuted`` and
+  ``shuffle``;
+* ``normal``, ``lognormal``, ``laplace``, ``logistic``, ``gumbel``,
+  ``rayleigh``, ``weibull``, ``pareto``, ``triangular``, ``standard_cauchy``,
+  ``standard_t`` and ``negative_binomial``.
+
+They follow the same distributions as in NumPy and take the same arguments,
+except that ``choice`` has no ``axis`` and no ``shuffle``. The draws differ from those of a CPU run with the same seed. ``multinomial``,
+``multivariate_normal``, ``vonmises``, ``wald``, ``zipf`` and a few rarer
+methods are missing. ``setup()`` runs on the CPU before the columns move to
+the GPU, so it can use them.
+
+``self.agents.array(name)`` returns a device array for every numeric column
+and for Boolean columns. Boolean columns, columns with nulls and columns that
+a step adds are kept on the host and copied at each call, so a change to such
+an array does not reach the column: write it back with
+``self.agents.name = array``. To keep a column on the device, create it in
+``setup()``, and store a flag as a 0/1 integer.
 
 With CuPy 14.0 or older, ``scatter_add`` and ``scatter_max`` on an Int64
 column raise ``TypeError`` in a GPU run: these versions cannot reduce into

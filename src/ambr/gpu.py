@@ -101,49 +101,256 @@ def _choice_pool(xp, a):
     return pool, n
 
 
-class DeviceRNG:
-    """CuPy RNG with NumPy-style ``choice`` and ``permutation`` for model code.
+def _check_parameters(message, test, *values):
+    """Raise ``ValueError(message)`` unless ``test`` holds for all host values.
 
-    CuPy's ``Generator`` has neither method, so both are built from its
-    uniform and integer draws. Their values differ from NumPy's for the same
-    seed, as all draws of this generator do.
+    Device arrays are not checked: that would wait for the GPU in every call.
+    """
+    if not any(map(_is_cupy_array, values)):
+        if not _np.all(test(*(_np.asarray(value) for value in values))):
+            raise ValueError(message)
+
+
+def _draw_parameters(size, *values):
+    """Return the shape of a draw, as NumPy has it, and its device parameters."""
+    # CuPy's generator takes Python numbers and device arrays, no NumPy scalars.
+    values = [v.item() if isinstance(v, _np.generic) else v if _np.isscalar(v) else _cp.asarray(v)
+              for v in values]
+    shapes = [_np.shape(v) for v in values]
+    if size is None:
+        shape = _np.broadcast_shapes(*shapes) or None  # None draws one value
+    else:
+        shape = _size_tuple(size)
+        if _np.broadcast_shapes(shape, *shapes) != shape:
+            raise ValueError(f"size {size} does not fit parameters of shapes {shapes}")
+    return (shape, *values)
+
+
+class DeviceRNG:
+    """CuPy RNG with the draws of NumPy's ``Generator`` that CuPy lacks.
+
+    CuPy's ``Generator`` has no ``normal``, ``shuffle``, ``choice`` and
+    others, so the methods below are built from the draws it does have. They
+    take the arguments of NumPy's methods and follow the same distributions.
+    Their values differ from NumPy's for the same seed, as all draws of this
+    generator do. Parameters may be numbers, NumPy arrays or device arrays.
     """
 
     def __init__(self, rng):
         self._rng = rng
 
+    # --- items -------------------------------------------------------------
+
     def choice(self, a, size=None, replace=True, p=None):
         """Sample from ``a``, or from ``range(a)`` when ``a`` is an integer.
 
-        Sampling without replacement shuffles the positions of the whole pool.
+        ``p`` gives the probability of each item. Sampling without
+        replacement shuffles the positions of the whole pool; with ``p`` the
+        items are drawn one after another, each with a probability
+        proportional to its weight among the items that are left.
         """
         pool, n = _choice_pool(_cp, a)
         if p is not None:
-            raise NotImplementedError("weighted choice is not supported on GPU yet")
+            p = self._probabilities(p, n)
         if size is None:
-            idx = self._rng.integers(0, n)
+            if p is None:
+                idx = self._rng.integers(0, n)
+            else:
+                idx = self._weighted_positions(p, (1,))[0]
             return idx if pool is None else pool[idx]
-        size = int(size)
-        if not replace and size > n:
-            raise ValueError(f"cannot sample {size} unique items from {n}")
-        if not replace:
-            idx = self.permutation(n)[:size]
+        if replace:
+            if p is None:
+                idx = self._rng.integers(0, n, size=size)
+            else:
+                idx = self._weighted_positions(p, _size_tuple(size))
+            return idx if pool is None else pool[idx]
+        shape = _size_tuple(size)
+        count = int(_np.prod(shape, dtype=_np.int64))
+        if count > n:
+            raise ValueError(f"cannot sample {count} unique items from {n}")
+        if p is None:
+            idx = self.permutation(n)[:count]
         else:
-            idx = self._rng.integers(0, n, size=size)
+            if count > int((p > 0).sum()):
+                raise ValueError(f"fewer than {count} items have a positive probability")
+            # The items in the order of independent exponential times with
+            # rates p are a weighted sample without replacement.
+            with _np.errstate(divide="ignore"):
+                times = -_cp.log(self._open_uniform((n,))) / p
+            idx = _cp.argsort(times)[:count]
+        idx = idx.reshape(shape)
         return idx if pool is None else pool[idx]
 
-    def permutation(self, x):
-        """Return a shuffled copy of ``x`` along its first axis.
+    @staticmethod
+    def _probabilities(p, n):
+        p = _cp.asarray(p)
+        if p.shape != (n,):
+            raise ValueError(f"p has shape {p.shape}, but there are {n} items")
+        precision = p.dtype if p.dtype.kind == "f" else _np.float64
+        p = p.astype(_np.float64)
+        if not bool((p >= 0).all()):
+            raise ValueError("probabilities must be non-negative numbers")
+        total = float(p.sum())
+        if abs(total - 1.0) > _np.sqrt(_np.finfo(precision).eps):
+            raise ValueError(f"probabilities sum to {total}, not to 1")
+        return p
+
+    def _weighted_positions(self, p, shape):
+        steps = _cp.cumsum(p)
+        # Dividing by the last sum makes it exactly 1, and every draw is below 1.
+        return _cp.searchsorted(steps / steps[-1], self._rng.random(shape), side="right")
+
+    def permutation(self, x, axis=0):
+        """Return a copy of ``x`` shuffled along ``axis``.
 
         An integer stands for ``range(x)``.
         """
         if isinstance(x, (int, _np.integer)):
             return _cp.argsort(self._rng.random(int(x)))
         x = _cp.asarray(x)
-        return x[_cp.argsort(self._rng.random(len(x)))]
+        return _cp.take(x, _cp.argsort(self._rng.random(x.shape[axis])), axis=axis)
+
+    def shuffle(self, x, axis=0):
+        """Shuffle ``x`` in place along ``axis``.
+
+        ``x`` is a device array, a NumPy array or a list. To shuffle a column
+        of the agents, write back a shuffled copy:
+        ``agents.x = rng.permutation(agents.array("x"))``.
+        """
+        if isinstance(x, _cp.ndarray):
+            x[...] = self.permutation(x, axis=axis)
+        elif isinstance(x, _np.ndarray):
+            order = to_host(self.permutation(x.shape[axis]))
+            x[...] = _np.take(x, order, axis=axis)
+        elif isinstance(x, list):
+            if axis != 0:
+                raise ValueError("a list has only axis 0")
+            x[:] = [x[i] for i in to_host(self.permutation(len(x))).tolist()]
+        else:
+            raise TypeError(f"shuffle works in place on an array or a list, not on {type(x).__name__}")
+
+    def permuted(self, x, axis=None, out=None):
+        """Return ``x`` with each slice along ``axis`` shuffled on its own.
+
+        Without ``axis`` all items are shuffled together.
+        """
+        x = _cp.asarray(x)
+        if axis is None:
+            result = self.permutation(x.ravel()).reshape(x.shape)
+        else:
+            order = _cp.argsort(self._rng.random(x.shape), axis=axis)
+            result = _cp.take_along_axis(x, order, axis=axis)
+        if out is None:
+            return result
+        out[...] = result
+        return out
+
+    # --- distributions -----------------------------------------------------
+
+    def _open_uniform(self, shape):
+        """Uniform draws in (0, 1), so that their logarithm is finite."""
+        return _cp.maximum(self._rng.random(shape), 2.0 ** -54)
+
+    def normal(self, loc=0.0, scale=1.0, size=None):
+        """Normal draws with mean ``loc`` and standard deviation ``scale``."""
+        _check_parameters("scale must not be negative", lambda scale: scale >= 0, scale)
+        shape, loc, scale = _draw_parameters(size, loc, scale)
+        return loc + scale * self._rng.standard_normal(shape)
+
+    def lognormal(self, mean=0.0, sigma=1.0, size=None):
+        """Draws whose logarithm has mean ``mean`` and standard deviation ``sigma``."""
+        _check_parameters("sigma must not be negative", lambda sigma: sigma >= 0, sigma)
+        shape, mean, sigma = _draw_parameters(size, mean, sigma)
+        return _cp.exp(mean + sigma * self._rng.standard_normal(shape))
+
+    def laplace(self, loc=0.0, scale=1.0, size=None):
+        """Laplace draws around ``loc``."""
+        _check_parameters("scale must not be negative", lambda scale: scale >= 0, scale)
+        shape, loc, scale = _draw_parameters(size, loc, scale)
+        u = self._open_uniform(shape)
+        return loc + scale * _cp.where(u < 0.5, _cp.log(2 * u), -_cp.log(2 - 2 * u))
+
+    def logistic(self, loc=0.0, scale=1.0, size=None):
+        """Logistic draws around ``loc``."""
+        _check_parameters("scale must not be negative", lambda scale: scale >= 0, scale)
+        shape, loc, scale = _draw_parameters(size, loc, scale)
+        u = self._open_uniform(shape)
+        return loc + scale * (_cp.log(u) - _cp.log1p(-u))
+
+    def gumbel(self, loc=0.0, scale=1.0, size=None):
+        """Gumbel draws with mode ``loc``."""
+        _check_parameters("scale must not be negative", lambda scale: scale >= 0, scale)
+        shape, loc, scale = _draw_parameters(size, loc, scale)
+        return loc - scale * _cp.log(-_cp.log(self._open_uniform(shape)))
+
+    def rayleigh(self, scale=1.0, size=None):
+        """Rayleigh draws with mode ``scale``."""
+        _check_parameters("scale must not be negative", lambda scale: scale >= 0, scale)
+        shape, scale = _draw_parameters(size, scale)
+        return scale * _cp.sqrt(-2 * _cp.log(self._open_uniform(shape)))
+
+    def weibull(self, a, size=None):
+        """Weibull draws with shape ``a`` and scale 1."""
+        _check_parameters("a must be positive", lambda a: a > 0, a)
+        shape, a = _draw_parameters(size, a)
+        return (-_cp.log(self._open_uniform(shape))) ** (1.0 / a)
+
+    def pareto(self, a, size=None):
+        """Pareto II (Lomax) draws with shape ``a``.
+
+        As in NumPy, they start at 0: ``m * (1 + rng.pareto(a, size))`` is the
+        classical Pareto distribution with minimum ``m``.
+        """
+        _check_parameters("a must be positive", lambda a: a > 0, a)
+        shape, a = _draw_parameters(size, a)
+        return _cp.expm1(-_cp.log(self._open_uniform(shape)) / a)
+
+    def standard_cauchy(self, size=None):
+        """Cauchy draws with mode 0 and scale 1."""
+        return _cp.tan(_np.pi * (self._open_uniform(size) - 0.5))
+
+    def standard_t(self, df, size=None):
+        """Draws from Student's t distribution with ``df`` degrees of freedom."""
+        _check_parameters("df must be positive", lambda df: df > 0, df)
+        shape, df = _draw_parameters(size, df)
+        return self._rng.standard_normal(shape) / _cp.sqrt(self._rng.chisquare(df, shape) / df)
+
+    def triangular(self, left, mode, right, size=None):
+        """Triangular draws in ``[left, right]`` that peak at ``mode``."""
+        _check_parameters(
+            "triangular needs left <= mode <= right and left < right",
+            lambda left, mode, right: (left <= mode) & (mode <= right) & (left < right),
+            left, mode, right,
+        )
+        shape, left, mode, right = _draw_parameters(size, left, mode, right)
+        width, u = right - left, self._rng.random(shape)
+        return _cp.where(
+            u * width <= mode - left,
+            left + _cp.sqrt(u * width * (mode - left)),
+            right - _cp.sqrt((1 - u) * width * (right - mode)),
+        )
+
+    def negative_binomial(self, n, p, size=None):
+        """Number of failures before ``n`` successes of probability ``p``.
+
+        ``n`` may be fractional. With mean ``m`` and dispersion ``k``, use
+        ``n = k`` and ``p = k / (k + m)``.
+        """
+        _check_parameters("n must be positive", lambda n: n > 0, n)
+        _check_parameters("p must be in (0, 1]", lambda p: (p > 0) & (p <= 1), p)
+        shape, n, p = _draw_parameters(size, n, p)
+        return self._rng.poisson(self._rng.standard_gamma(n, shape) * ((1 - p) / p), shape)
 
     def __getattr__(self, name):
-        return getattr(self._rng, name)
+        rng = self.__dict__.get("_rng")
+        if hasattr(rng, name) or not hasattr(_np.random.Generator, name):
+            return getattr(rng, name)
+        raise AttributeError(
+            f"self.rng has no {name!r} in a GPU run. Draw these values in setup(), which runs "
+            "on the CPU, or create a NumPy generator there with "
+            "self.host_rng = numpy.random.default_rng(self.rng.integers(2**32)), call "
+            f"self.host_rng.{name}(...) in step() and move the values with self.xp.asarray(...)."
+        )
 
     @staticmethod
     def _state_buffer(bit_generator):
@@ -350,6 +557,13 @@ class KeyedDeviceRNG(DeviceRNG):
         self._scalar_stream = None
         self._cursor = 0
         self._keys = None
+
+    # DeviceRNG builds these draws from CuPy's generator. They have no keyed
+    # version, and reading one ends in __getattr__ below.
+    shuffle = permuted = normal = lognormal = laplace = logistic = gumbel = property(
+        doc=":meta private:")
+    rayleigh = weibull = pareto = standard_cauchy = standard_t = triangular = shuffle
+    negative_binomial = shuffle
 
     def __getattr__(self, name):
         raise AttributeError(f"KeyedDeviceRNG has no attribute {name!r}")

@@ -1,3 +1,4 @@
+import operator
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union, TYPE_CHECKING, Type
 import warnings
 import polars as pl
@@ -8,6 +9,17 @@ from ._deprecation import warn_deprecated
 from .base import end_active_sweep, queue_sweep_rewrites
 from .gpu import host_value
 from ._dtypes import partial_write_dtype, written_series
+
+
+# NumPy arrays of these types give the column that a list of their values gives.
+_DIRECT_TYPES = {int: np.dtype(np.int64), float: np.dtype(np.float64), bool: np.dtype(np.bool_)}
+
+
+def _repeated(name: str, value: Any, count: int) -> Any:
+    """A column of ``count`` times ``value``."""
+    if count and (type(value) in (bool, float) or type(value) is int and abs(value) < 2**63):
+        return pl.Series(name, np.full(count, value, dtype=_DIRECT_TYPES[type(value)]))
+    return [value] * count
 
 
 def _null_column(name: str, dtype, height: int):
@@ -482,8 +494,9 @@ class Population:
         """Append ``count`` new rows, with ids from ``start_id`` or the next free id on.
 
         ``attributes`` holds the columns by name in a dict, so that one can be
-        named ``count`` or ``step``.
+        named ``count`` or ``step``. A negative ``count`` adds no agents.
         """
+        count = max(operator.index(count), 0)
         self._store_waiting()
         held = self._held_writes
         if held is not None and not held.columns.isdisjoint(attributes):
@@ -493,15 +506,17 @@ class Population:
             self._write_added()
         if start_id is None:
             start_id = self._next_id()
-        ids = range(start_id, start_id + count)
 
         # The columns of a table without rows are integers too, as the ids of
         # a view are, though there is no value to infer that from.
-        dtype = pl.Int64 if not count and self._data.is_empty() else None
-        new_data = {
-            'id': pl.Series('id', list(ids), dtype=dtype),
-            'step': pl.Series('step', [step] * count, dtype=dtype),
-        }
+        if count:
+            new_data = {
+                'id': pl.Series('id', np.arange(start_id, start_id + count, dtype=np.int64)),
+                'step': _repeated('step', step, count),
+            }
+        else:
+            dtype = pl.Int64 if self._data.is_empty() else None
+            new_data = {name: pl.Series(name, [], dtype=dtype) for name in ('id', 'step')}
 
         for k, v in attributes.items():
             v = host_value(v)
@@ -516,9 +531,14 @@ class Population:
                     raise ValueError(f"Attribute {k} length mismatch")
                 # A list holds each value exactly (2.5 after an integer gives
                 # Float64, not a Polars error or a truncation).
-                new_data[k] = list(v) if isinstance(v, np.ndarray) else written_series(k, v)
+                if not isinstance(v, np.ndarray):
+                    new_data[k] = written_series(k, v)
+                elif count and type(v) is np.ndarray and v.ndim == 1 and v.dtype in _DIRECT_TYPES.values():
+                    new_data[k] = pl.Series(k, v.copy())  # a Series shares the memory of its array
+                else:
+                    new_data[k] = list(v)
             else:
-                new_data[k] = [v] * count
+                new_data[k] = _repeated(k, v, count)
 
         # Fill missing schema columns
         for col in self.schema:

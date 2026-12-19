@@ -355,6 +355,11 @@ class Model(_AmbrModel):
         finally:
             _TABLE_CONSTRUCT.reset(token)
 
+    def stop(self) -> None:
+        """Set ``running`` to false, which ends :meth:`run_model`."""
+        super().stop()
+        self.running = False
+
     def run_for(self, duration: int | float) -> None:
         """Run ``duration`` more steps.
 

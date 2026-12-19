@@ -164,6 +164,8 @@ added while they run acts from the next step.
    * - ``model.run_for(50)``
      - ``model.run(steps=50)``, or ``model.run()`` with ``"steps": 50`` among
        the parameters
+   * - ``model.running = False``
+     - ``self.stop()``, which ends ``model.run()`` after the current step
    * - ``mesa.DataCollector(model_reporters=..., agent_reporters=...)``
      - the class attributes ``model_reporters`` and ``agent_reporters``, or
        ``self.record_model("richest", value)`` in the model's ``update()``
