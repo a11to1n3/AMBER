@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.11.1 - 2026-12-20
+
+- GPU fixes:
+  - `fused_random_walk` now works with `float64` arrays as well as `float32`.
+    It raised `ValueError: Wrong type double` on `float64` inputs under CuPy.
+  - `DeviceColumn` now supports `min()`, `max()`, `std()`, `to_list()`,
+    empty-column reductions, arithmetic (`+`, `-`, `*`, `/`, `//`, `%`, `**`,
+    unary `+`/`-`/`abs`), bitwise operators (`&`, `|`, `~`), and operand
+    unwrapping for `DeviceColumn`, Polars, and NumPy inputs.
+  - `KeyedDeviceRNG.choice()` now accepts a tuple `size` (including empty
+    shapes and `replace=True`/`False`) with NumPy and CuPy parity.
+  - `ArrayKernelModel.run(prefer_gpu=False)` now reports `"device": "cpu"`
+    instead of the GPU name.
+- Table, export, and optimization fixes:
+  - Partial writes into `Object` columns (such as
+    `agents.at[...].set(grid_position=...)` on `GridEnvironment`) now rebuild
+    the column directly instead of joining, preserving the `Object` dtype and
+    Python tuple values.
+  - `animate` and `Recording` are exported in `ambr.__all__`, and the lazy
+    export docstring names `animate`.
+  - SMAC calibration uses ConfigSpace's `add()` (falling back to
+    `add_hyperparameter()` on older versions) to avoid deprecation warnings.
+- Docs and examples:
+  - `SpatialWealthModel` in the quickstart and tutorial now places agents on
+    `GridEnvironment` and transfers wealth between occupied grid neighbors.
+  - `examples/gpu_quickstart.ipynb` uses integer wealth (`wealth=10`) and
+    targets AMBER `0.11.0` or later; the science notebooks and
+    `examples/spatial_seir_sweep.ipynb` install `ambr>=0.10.0`.
+  - `examples/virus_spread_simulation.py` drops deprecated `ipywidgets.Layout`
+    arguments.
+  - `docs/api/gpu.rst`, `docs/api/index.rst`, `docs/api/performance.rst`,
+    `docs/going_faster.rst`, `docs/mesa_adapter.rst`, `docs/viewer.rst`, and
+    `README.md` are updated for 0.11.1 (including `DeviceColumn` operations,
+    public reference links, and `RunOutcome`).
+
 ## v0.11.0 - 2026-12-20
 
 - `ambr.mesa` is rebuilt. It was a second implementation of a part of Mesa, on
