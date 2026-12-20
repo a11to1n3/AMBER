@@ -116,8 +116,26 @@ def _record_viewer_example(app, exception):
         recording.save(os.path.join(out, html_name))
 
 
+def _link_public_name(app, env, node, contnode):
+    """Links a public name such as ``ambr.Model`` to its entry, ``ambr.model.Model``."""
+    package, _, name = node.get("reftarget", "").partition(".")
+    if node.get("refdomain") != "py" or package != "ambr" or not name:
+        return None
+    import ambr
+
+    public, dot, member = name.partition(".")
+    found = getattr(ambr, public, None)
+    module = getattr(found, "__module__", None)
+    if module is None:
+        return None
+    target = f"{module}.{found.__qualname__}{dot}{member}"
+    return env.get_domain("py").resolve_xref(
+        env, node["refdoc"], app.builder, node["reftype"], target, node, contnode)
+
+
 def setup(app):
     app.connect("build-finished", _record_viewer_example)
+    app.connect("missing-reference", _link_public_name)
 
 # -- Extension configuration -------------------------------------------------
 

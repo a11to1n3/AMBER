@@ -176,7 +176,7 @@ post-hoc non-dominated set. This is **not** ParEGO / EHVI.
   (default), ``random``, ``algorithm_configuration``. ``strategy='pareto'``
   raises ``ValueError`` — the Pareto front is always assembled afterwards.
 * ``fixed_params`` are merged into every trial **and** into incumbent
-  re-scoring. Pass ``steps`` here; otherwise :meth:`Model.run` defaults to
+  re-scoring. Pass ``steps`` here; otherwise :meth:`~ambr.Model.run` defaults to
   100 steps per evaluation. If ``seed`` is omitted, the constructor
   ``seed`` is used for every model evaluation so Pareto values match the
   searched front. A non-``None`` model seed also sets SMAC

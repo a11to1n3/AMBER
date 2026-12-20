@@ -170,6 +170,10 @@ Importing Mesa through AMBER
 model gives the same results in the same time with ``import mesa`` and with
 ``import ambr.mesa as mesa``, so its imports need no change.
 
+Such a model is run as in Mesa, with ``model.step()``, and its values are read
+from its ``DataCollector``. The methods ``run()``, ``record_model()`` and
+``gpu()`` belong to models written with ``am.Model``.
+
 API
 ---
 
