@@ -470,6 +470,14 @@ These scripts print their results and have no picture here.
      (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`__,
      where it asks for a T4 GPU).
 
+**Parquet census epidemic**
+   Loads a synthetic household census directly from Parquet with
+   ``add_agents_from_table``, runs a vectorized district epidemic step, joins
+   simulated outcomes back onto the source table via ``source_id``, and writes
+   an enriched Parquet output. See :doc:`../data_pipelines`.
+
+   - Script: ``examples/parquet_census_epidemic.py``
+
 **Ensemble / SMAC smoke**
    GPU/CPU ensemble always; SMAC path skipped without
    ``ambr[advanced]``.

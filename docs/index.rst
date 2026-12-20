@@ -140,6 +140,7 @@ Table of Contents
    comparison
    going_faster
    sbi_calibration
+   data_pipelines
    environments_schelling
    tutorial
    reproducibility
