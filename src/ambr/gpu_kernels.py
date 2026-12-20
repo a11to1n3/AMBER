@@ -38,16 +38,17 @@ def fused_random_walk(x, y, dx, dy, lo: float, hi: float):
     key = (str(dtype), "random_walk")
     kernel = _kernels.get(key)
     if kernel is None:
+        param_type = "float32" if dtype == cp.dtype("float32") else "float64"
         scalar = "float" if dtype == cp.dtype("float32") else "double"
         kernel = cp.ElementwiseKernel(
-            f"{scalar} x, {scalar} y, {scalar} dx, {scalar} dy, {scalar} lo, {scalar} hi",
-            f"{scalar} out_x, {scalar} out_y",
+            f"{param_type} x, {param_type} y, {param_type} dx, {param_type} dy, {param_type} lo, {param_type} hi",
+            f"{param_type} out_x, {param_type} out_y",
             (
                 f"{scalar} nx = x + dx; {scalar} ny = y + dy; "
                 "out_x = nx < lo ? lo : (nx > hi ? hi : nx); "
                 "out_y = ny < lo ? lo : (ny > hi ? hi : ny);"
             ),
-            f"ambr_fused_random_walk_{scalar}",
+            f"ambr_fused_random_walk_{param_type}",
         )
         _kernels[key] = kernel
 

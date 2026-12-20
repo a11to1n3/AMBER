@@ -97,3 +97,19 @@ Example (module-level model + ``__main__`` guard — required for spawn):
        main()
 
 .. autofunction:: ambr.performance.check_performance_deps
+
+Vectorized helpers
+------------------
+
+.. autofunction:: ambr.performance.vectorized_move
+
+.. autofunction:: ambr.performance.vectorized_wealth_transfer
+
+.. autofunction:: ambr.performance.vectorized_random_velocities
+
+.. autofunction:: ambr.performance.vectorized_sir_infections
+
+.. py:function:: ambr.performance.jit(*args, **kwargs)
+
+   Re-export of ``numba.jit`` (also exposed as ``ambr.numba_jit``), or a
+   no-op decorator when Numba is not installed.

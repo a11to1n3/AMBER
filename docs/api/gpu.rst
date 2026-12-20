@@ -36,7 +36,8 @@ Native placement
 
        def step_vectorized(self):
            # View API writes (safe on CPU Polars and device-resident GPU columns).
-           # agents.array(...) is a read-only snapshot — do not mutate it in place.
+           # Use the view API rather than mutating agents.array(...) on CPU,
+           # where it returns a read-only snapshot.
            donors = self.agents.where(self.agents.wealth > 0)
            donors.wealth -= 1
            recipients = self.rng.choice(
@@ -52,8 +53,9 @@ Native placement
        results = model.cpu(mode="vectorized").run()
    print(results.info)
 
-For Python Agent objects, implement ``step_oop()`` and run with
-``model.cpu(mode="oop")``. GPU execution does not support the OOP lane.
+For Python Agent objects, AMBER automatically batches supported rules on
+both CPU and GPU (see :doc:`../going_faster`). Unbatched OOP runs
+(``model.cpu(mode="oop")`` with ``step_oop()``) are CPU-only.
 
 Mode defaults to ``vectorized``. You can also write
 ``model.gpu(mode="vectorized").run()`` or pass ``mode=`` / ``device=`` to
@@ -77,10 +79,18 @@ except that ``choice`` has no ``axis`` and no ``shuffle``. The draws differ from
 methods are missing. ``setup()`` runs on the CPU before the columns move to
 the GPU, so it can use them.
 
+``self.agents.<col>`` returns a :class:`~ambr.device_columns.DeviceColumn`
+for each device-resident column. It supports ``len()``, ``to_numpy()``,
+``to_list()``, ``sum()``, ``mean()``, ``min()``, ``max()``, ``std()``,
+comparisons (``<``, ``<=``, ``>``, ``>=``, ``==``, ``!=``), arithmetic
+(``+``, ``-``, ``*``, ``/``, ``//``, ``%``, ``**``, unary ``+``, ``-``,
+``abs``), and bitwise logic (``&``, ``|``, ``~``).
+
 ``self.agents.array(name)`` returns a device array for every numeric column
 and for Boolean columns without nulls. The array of a numeric column that
 ``setup()`` creates is the column itself, so a change in place changes the
-agents. Boolean columns, columns with nulls and columns that a step adds are
+agents. On CPU, ``agents.array(name)`` returns a read-only snapshot.
+Boolean columns, columns with nulls and columns that a step adds are
 kept on the host and copied at each call, so a change to such an array does
 not reach the column: write it back with ``self.agents.name = array``. To
 keep a column on the device, create it in ``setup()``, and store a flag as a

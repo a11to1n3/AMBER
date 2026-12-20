@@ -779,13 +779,18 @@ class KeyedDeviceRNG(DeviceRNG):
         if size is None:
             idx = self.integers(0, n)
             return idx if pool is None else pool[idx]
-        size = int(size)
+        shape = _size_tuple(size)
+        count = int(_np.prod(shape, dtype=_np.int64))
+        if not count:
+            idx = self._xp.zeros(shape, dtype=self._xp.int64)
+            return idx if pool is None else pool[idx]
         if not replace:
-            if size > n:
-                raise ValueError(f"cannot sample {size} unique items from {n}")
-            idx = self._xp.argsort(self.random(n), kind="stable")[:size]
+            if count > n:
+                raise ValueError(f"cannot sample {count} unique items from {n}")
+            idx = self._xp.argsort(self.random(n), kind="stable")[:count]
         else:
-            idx = self.integers(0, n, size=size)
+            idx = self.integers(0, n, size=shape)
+        idx = idx.reshape(shape)
         return idx if pool is None else pool[idx]
 
     def permutation(self, x):

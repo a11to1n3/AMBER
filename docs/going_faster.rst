@@ -135,7 +135,7 @@ Where Python would compute something other than an Int64 or Float64 column
 operation, that sweep runs in the Python loop instead: when some agent
 divides by zero (Python raises ``ZeroDivisionError``), when an integer result
 leaves the Int64 range (Python integers grow), when an integer beyond 2**53
-meets a float, or when a value's type differs from its column's, such as an
+is compared with a float or divided with ``/``, or when a value's type differs from its column's, such as an
 ``int`` assigned to a Float64 field. The original Python loop also handles
 other methods, including other transfers between agents, shared random draws,
 and methods with custom attribute access. Monitoring and debuggers retain the
@@ -191,7 +191,7 @@ sweeps that ran in the Python loop for that reason. ``kind`` is one of:
 * ``column_data``: in that step a field is not a non-null Int64, Float64 or
   Boolean column, a value's type differs from its column's or between agents
   (as in ``max(0, self.x)`` with a Float64 ``x``), an integer beyond 2**53
-  meets a float, ``//`` or ``%`` meets a float, or the ``%`` test of an
+  is compared with a float or divided with ``/``, ``//`` or ``%`` meets a float, or the ``%`` test of an
   integer update meets a negative value.
 * ``integer_overflow``: an integer result would leave the Int64 range.
 * ``division_by_zero``: some agent divides by zero; the Python loop raises

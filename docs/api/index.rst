@@ -68,6 +68,7 @@ Quick Reference
 
 * :class:`ambr.AgentList` - List-like container for agents with additional functionality
 * :class:`ambr.Memory` - Fixed-window agent memory stored as one array column
+* :class:`ambr.Network` - CSR agent network for fast neighbour aggregations
 
 **Optimization:**
 
@@ -121,9 +122,13 @@ Quick Reference
 * :func:`ambr.smac_batch_calibrate` - SMAC over a batched ensemble
   (``ambr[advanced]``)
 
-**Activation and plots:**
+**Activation, viewer and plots:**
 
 * :func:`ambr.activate` / :meth:`ambr.Model.activate_agents` - OOP activation
   helpers (not a schedule proof); see :doc:`scheduling`
+* :func:`ambr.animate` / :class:`ambr.viewer.Recording` - run and record an
+  AMBER or Mesa model for the three.js browser player; see :doc:`viewer`
+* :func:`ambr.mesa.columns` - run one step of a Mesa model on AMBER columns;
+  see :doc:`../mesa_adapter`
 * :func:`ambr.plot_timeseries` / :func:`ambr.plot_grid` - matplotlib helpers;
   see :doc:`viz`

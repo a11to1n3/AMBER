@@ -486,7 +486,7 @@ Some of these scripts need an extra:
 
 .. code-block:: bash
 
-   pip install 'ambr[perf]'              # Numba CPU path
+   pip install 'ambr[perf]'              # Numba + SciPy CPU path
    pip install 'ambr[gpu]'               # NVIDIA + CuPy only (not Metal/MPS)
    pip install 'ambr[advanced]'          # SMAC search (no plots)
    pip install 'ambr[advanced,viz]'      # SMAC examples with matplotlib plots
