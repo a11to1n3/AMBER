@@ -52,11 +52,19 @@ Features
   ``self.draw("event")`` values that do not depend on activation order. The
   four timed GPU benchmark models use a counter-based generator internally
   (:doc:`keyed GPU draws <api/gpu>`).
-* **Many runs**: ``Experiment``, ``ParallelRunner``, grid, random and SMAC
-  search, and ``GPUEnsembleRunner`` for many small runs in one GPU pass.
-* **Spaces**: grid, continuous and network environments.
-* **Browser viewer**: ``am.animate(model, steps=...)`` records a run and plays it
-  in Jupyter or a saved HTML file (three.js); see :doc:`viewer`.
+* **Many runs and calibration**: ``Experiment``, ``ParallelRunner``, grid,
+  random and SMAC search, ``GPUEnsembleRunner`` for many runs in one GPU
+  pass, ``smac_batch_calibrate``, and Simulation-Based Inference with
+  ``batch_simulate`` / ``sbi_batch_calibrate``
+  (:doc:`SBI guide <sbi_calibration>`).
+* **Spaces, networks and memory**: grid, continuous and network
+  environments, CSR ``am.Network`` for fast neighbor operations, and
+  fixed-window per-agent ``am.Memory``.
+* **Mode parity**: ``am.compare_modes(Model, params)`` checks step-by-step
+  agreement across Python loop, vectorized CPU, and GPU runs.
+* **Browser viewer**: ``am.animate(model, steps=...)`` records AMBER or
+  Mesa models and plays them in Jupyter or a saved HTML file (three.js);
+  see :doc:`viewer`.
 
 Quick Start
 -----------
