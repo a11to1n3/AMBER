@@ -6,8 +6,8 @@ All notable changes to AMBER will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
-[Unreleased]
--------------
+[0.11.0] - 2026-12-20
+---------------------
 
 * ``ambr.mesa`` is rebuilt. It was a second implementation of a part of Mesa, on
   which one of the 32 example models of Mesa 3.5.4 and mesa-examples ran. It is
@@ -23,9 +23,11 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
     cell grid, a network or a continuous space. See
     :doc:`mesa_adapter`.
 
-* The extra ``ambr[mesa]`` installs Mesa 3.2 or later. ``ambr.mesa`` now needs
-  Mesa, and an AMBER method on a model from ``ambr.mesa``, such as
-  ``model.run()``, is gone: such a model is a Mesa model.
+* The extra ``ambr[mesa]`` installs Mesa 3.2 or later, which ``ambr.mesa`` now
+  needs. Code written for the earlier ``ambr.mesa`` can need a change: a model
+  from ``ambr.mesa`` is a Mesa model without AMBER methods such as
+  ``model.run()``. Call ``model.step()`` in a loop and read the results from
+  Mesa's ``DataCollector``, or write the model with ``am.Model``.
 * :doc:`from_mesa` starts with a table of when AMBER is faster than Mesa and
   when it is slower.
 * The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",
