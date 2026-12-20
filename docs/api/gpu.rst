@@ -104,7 +104,7 @@ them in every step.
 ``scatter_add`` and ``scatter_max`` accept every integer and float column.
 Integer sums and all maxima are equal to those of a CPU run. Sums of floats
 can differ in the last digits, because the GPU adds them in another order.
-The 0.11.0 CUDA release checks passed with Python 3.12.3 and CuPy 14.1.1 on a Tesla T4.
+The 0.11.1 CUDA release checks passed with Python 3.13.18 and CuPy 14.0.1 on a Tesla T4.
 
 Keyed random draws
 ------------------
