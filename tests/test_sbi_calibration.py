@@ -337,3 +337,206 @@ def test_sbi_notebook_cells_execute():
             exec(compile(code, f"{NOTEBOOK.name}:cell{idx}", "exec"), ns)
     ns["plt"].close("all")
     assert "result" in ns and "samples_b" in ns
+
+
+def test_sbi_error_guards_and_non_divisible_chunking():
+    pytest.importorskip("torch")
+    pytest.importorskip("sbi")
+
+    sir = BatchedWellMixedSIR()
+    obs = np.zeros(9, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="at least one"):
+        sbi_batch_calibrate(sir, {}, _sir_summary, obs, 40, 6)
+    with pytest.raises(ValueError, match="low < high"):
+        sbi_batch_calibrate(sir, {"beta": (0.5, 0.1)}, _sir_summary, obs, 40, 6)
+    with pytest.raises(ValueError, match="low < high"):
+        sbi_batch_calibrate(sir, {"beta": (0.3, 0.3)}, _sir_summary, obs, 40, 6)
+    with pytest.raises(ValueError, match="finite"):
+        sbi_batch_calibrate(sir, {"beta": (0.1, 0.5)}, _sir_summary, [np.nan] * 9, 40, 6)
+    with pytest.raises(ValueError, match="finite"):
+        sbi_batch_calibrate(sir, {"beta": (0.1, 0.5)}, _sir_summary, [np.inf] * 9, 40, 6)
+    with pytest.raises(ValueError, match="expected 4"):
+        sbi_batch_calibrate(
+            sir,
+            {"beta": (0.1, 0.5)},
+            _sir_summary,
+            np.zeros(4, dtype=np.float32),
+            40,
+            6,
+            num_simulations=8,
+            batch_size=8,
+            fixed_params={"gamma": 0.1, "i0_frac": 0.02},
+            training_kwargs={"max_num_epochs": 1},
+        )
+    for bad_val in (np.nan, np.inf):
+        with pytest.raises(ValueError, match="non-finite"):
+            sbi_batch_calibrate(
+                sir,
+                {"beta": (0.1, 0.5)},
+                lambda tr, _v=bad_val: np.full((len(tr["I_frac"]), 9), _v, dtype=np.float32),
+                obs,
+                40,
+                6,
+                num_simulations=8,
+                batch_size=8,
+                fixed_params={"gamma": 0.1, "i0_frac": 0.02},
+                training_kwargs={"max_num_epochs": 1},
+            )
+
+    obs_real = batch_simulate(
+        sir, [0.30, 0.10], ["beta", "gamma"], _sir_summary,
+        n_agents=120, steps=12, fixed_params={"i0_frac": 0.02}, seed=9,
+    )
+    for n_sim, bs in ((12, 1), (40, 17), (20, 64)):
+        res = sbi_batch_calibrate(
+            sir,
+            {"beta": (0.10, 0.55), "gamma": (0.04, 0.25)},
+            _sir_summary,
+            obs_real,
+            n_agents=120,
+            steps=12,
+            num_simulations=n_sim,
+            batch_size=bs,
+            fixed_params={"i0_frac": 0.02},
+            num_posterior_samples=20,
+            training_kwargs={"max_num_epochs": 2},
+            seed=4,
+        )
+        assert res.theta.shape == (n_sim, 2) and res.x.shape == (n_sim, 9)
+
+
+def test_sbi_dimensionality_determinism_and_estimator_configs():
+    import warnings
+
+    pytest.importorskip("torch")
+    pytest.importorskip("sbi")
+    from sbi.neural_nets import NSFConfig
+
+    sir = BatchedWellMixedSIR()
+
+    def _s1(traj):
+        return am.to_host(traj["I_frac"]).max(axis=1).astype(np.float32)
+
+    cases = [
+        ({"beta": (0.10, 0.55)}, {"gamma": 0.10, "i0_frac": 0.02}, _sir_summary, [0.30], 9),
+        ({"beta": (0.10, 0.55), "gamma": (0.04, 0.25)}, {"i0_frac": 0.02}, _s1, [0.30, 0.10], 1),
+        ({"beta": (0.10, 0.55)}, {"gamma": 0.10, "i0_frac": 0.02}, _s1, [0.30], 1),
+        ({"beta": (0.10, 0.55), "gamma": (0.04, 0.25), "i0_frac": (0.005, 0.05)}, {}, _sir_summary, [0.30, 0.10, 0.02], 9),
+    ]
+    for bounds, fixed, sfn, truth, k_exp in cases:
+        obs = batch_simulate(sir, truth, list(bounds), sfn, 120, 12, fixed_params=fixed, seed=3)
+        assert obs.shape == (k_exp,)
+        res = sbi_batch_calibrate(
+            sir, bounds, sfn, obs, 120, 12,
+            num_simulations=32, batch_size=16, fixed_params=fixed,
+            num_posterior_samples=20, training_kwargs={"max_num_epochs": 2}, seed=5,
+        )
+        assert res.samples_array.shape == (20, len(bounds))
+        assert res.x.shape == (32, k_exp) and np.all(np.isfinite(res.samples_array))
+
+    obs_det = batch_simulate(
+        sir, [0.30, 0.10], ["beta", "gamma"], _sir_summary,
+        120, 12, fixed_params={"i0_frac": 0.02}, seed=7,
+    )
+    r1 = sbi_batch_calibrate(
+        sir, {"beta": (0.10, 0.55), "gamma": (0.04, 0.25)}, _sir_summary, obs_det,
+        120, 12, num_simulations=32, batch_size=16, fixed_params={"i0_frac": 0.02},
+        num_posterior_samples=20, training_kwargs={"max_num_epochs": 2}, seed=77,
+    )
+    r2 = sbi_batch_calibrate(
+        sir, {"beta": (0.10, 0.55), "gamma": (0.04, 0.25)}, _sir_summary, obs_det,
+        120, 12, num_simulations=32, batch_size=16, fixed_params={"i0_frac": 0.02},
+        num_posterior_samples=20, training_kwargs={"max_num_epochs": 2}, seed=77,
+    )
+    assert np.array_equal(r1.theta, r2.theta)
+    assert np.array_equal(r1.x, r2.x)
+
+    for spec in ("nsf", "maf", "zuko_nsf", "zuko_maf", NSFConfig()):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = sbi_batch_calibrate(
+                sir, {"beta": (0.10, 0.55), "gamma": (0.04, 0.25)}, _sir_summary, obs_det,
+                120, 12, num_simulations=32, batch_size=16, fixed_params={"i0_frac": 0.02},
+                num_posterior_samples=20, density_estimator=spec,
+                training_kwargs={"max_num_epochs": 2}, seed=2,
+            )
+        assert out.samples_array.shape == (20, 2)
+        assert not [
+            w for w in caught
+            if issubclass(w.category, FutureWarning) and "Passing a string" in str(w.message)
+        ]
+
+
+def test_sbi_cuda_device_coexistence():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("sbi")
+    if not (am.GPU_AVAILABLE and torch.cuda.is_available()):
+        pytest.skip("requires CUDA CuPy and CUDA PyTorch")
+
+    sir = BatchedWellMixedSIR()
+    obs = batch_simulate(
+        sir, [0.30, 0.10], ["beta", "gamma"], _sir_summary,
+        n_agents=200, steps=16, fixed_params={"i0_frac": 0.02}, seed=11,
+    )
+    for rounds in (1, 2):
+        res = sbi_batch_calibrate(
+            sir,
+            {"beta": (0.10, 0.55), "gamma": (0.04, 0.25)},
+            _sir_summary,
+            obs,
+            n_agents=200,
+            steps=16,
+            num_simulations=40,
+            rounds=rounds,
+            batch_size=20,
+            fixed_params={"i0_frac": 0.02},
+            num_posterior_samples=30,
+            training_kwargs={"max_num_epochs": 2},
+            seed=7,
+            prefer_gpu=True,
+            sbi_device="cuda",
+        )
+        assert res.device == "gpu" and res.samples_array.shape == (30, 2)
+        s_cpu = res.posterior.sample((10,), x=torch.tensor(obs, dtype=torch.float32), show_progress_bars=False)
+        s_cuda = res.posterior.sample((10,), x=torch.tensor(obs, dtype=torch.float32, device="cuda"), show_progress_bars=False)
+        assert s_cpu.shape == (10, 2) and s_cuda.shape == (10, 2)
+
+
+def test_sbi_custom_batched_seir_model():
+    pytest.importorskip("torch")
+    pytest.importorskip("sbi")
+
+    class _BatchedSEIR:
+        S, E, I, R = 0, 1, 2, 3
+
+        def setup(self, B, N, params, rng):
+            xp = np if getattr(type(params["beta"]), "__module__", "").split(".")[0] != "cupy" else __import__("cupy")
+            idx = xp.arange(N, dtype=xp.float32).reshape(1, N)
+            return {"status": xp.where(idx < (0.01 * N), xp.int8(self.I), xp.int8(self.S))}
+
+        def step(self, state, params, rng):
+            xp = np if getattr(type(state["status"]), "__module__", "").split(".")[0] != "cupy" else __import__("cupy")
+            st = state["status"]
+            i_frac = (st == self.I).mean(axis=1, keepdims=True)
+            to_e = (st == self.S) & (rng.random(st.shape, dtype=xp.float32) < params["beta"] * i_frac)
+            to_i = (st == self.E) & (rng.random(st.shape, dtype=xp.float32) < params["sigma"])
+            to_r = (st == self.I) & (rng.random(st.shape, dtype=xp.float32) < params["gamma"])
+            st = xp.where(to_e, xp.int8(self.E), st)
+            st = xp.where(to_i, xp.int8(self.I), st)
+            st = xp.where(to_r, xp.int8(self.R), st)
+            return {"status": st}
+
+        def record(self, state):
+            return {"I_frac": (state["status"] == self.I).mean(axis=1)}
+
+    seir = _BatchedSEIR()
+    bounds = {"beta": (0.15, 0.60), "sigma": (0.10, 0.50), "gamma": (0.05, 0.25)}
+    obs = batch_simulate(seir, [0.35, 0.25, 0.10], list(bounds), _sir_summary, 200, 20, seed=12)
+    res = sbi_batch_calibrate(
+        seir, bounds, _sir_summary, obs, 200, 20,
+        num_simulations=48, batch_size=24, num_posterior_samples=40,
+        training_kwargs={"max_num_epochs": 3}, seed=13,
+    )
+    assert res.samples_array.shape == (40, 3) and np.all(np.isfinite(res.samples_array))
+
