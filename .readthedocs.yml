@@ -21,6 +21,7 @@ python:
       path: .
       extra_requirements:
         - dev
+        - mesa
 
 # htmlzip is built with the HTML. PDF is omitted. The latex builder
 # fails while reading docs/_static/logo/README.md, and Read the Docs

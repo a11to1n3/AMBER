@@ -217,6 +217,42 @@ POLARS_MAX_THREADS=4 PYTHONPATH=src python benchmarks/run_schelling_examples.py 
     --out benchmarks/results/schelling_examples.json
 ```
 
+### Mesa models with one step in columns
+
+[`run_mesa_columns.py`](run_mesa_columns.py) times two examples that ship with
+Mesa 3, the Game of Life and Schelling's model, and the same Mesa models with
+one step in an `ambr.mesa.columns` block
+([`examples/mesa_with_columns.py`](../examples/mesa_with_columns.py)). In the
+Game of Life the block replaces the whole step. In Schelling's model it
+replaces the check of the neighbours, and the households still move one after
+another.
+
+Each case times the 20 calls of `model.step()` of a run, in five timed runs
+with seeds 2 to 6 after one warm-up, with the order of the two versions
+alternated. Building the model is not timed. Both versions ended in the same
+state in every run. The runs used an Apple M2 Pro with Python 3.13.14, Polars
+2.2.0, Mesa 3.5.4 and AMBER at commit `ee96cd8`.
+
+Median milliseconds per step:
+
+| Model | Grid | Agents | Mesa | Mesa with `columns` |
+|---|---:|---:|---:|---:|
+| Game of Life | 10 × 10 | 100 | 0.11 | 0.27 |
+| Game of Life | 30 × 30 | 900 | 0.92 | 0.34 |
+| Game of Life | 100 × 100 | 10,000 | 11 | 0.77 |
+| Game of Life | 300 × 300 | 90,000 | 110 | 5.2 |
+| Schelling | 10 × 10 | 78 | 0.11 | 0.48 |
+| Schelling | 30 × 30 | 717 | 1.1 | 1.1 |
+| Schelling | 100 × 100 | 7,974 | 14 | 8.1 |
+| Schelling | 300 × 300 | 72,012 | 200 | 98 |
+
+[Timing samples and environment](results/mesa_columns.json)
+
+```bash
+PYTHONPATH=src python benchmarks/run_mesa_columns.py \
+    --out benchmarks/results/mesa_columns.json
+```
+
 ### Column and GPU modes next to Mesa
 
 These runs time AMBER 0.9.2 (source at tag `v0.9.2`) in its column mode

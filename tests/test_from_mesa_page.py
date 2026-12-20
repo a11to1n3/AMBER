@@ -140,7 +140,8 @@ def test_the_column_model_keeps_every_coin():
 
 
 def _table() -> list[tuple[str, str]]:
-    body = PAGE[PAGE.index(".. list-table::"):PAGE.index(".. _from-mesa-differences:")]
+    calls = PAGE[PAGE.index("Mesa calls and their AMBER counterparts"):PAGE.index(".. _from-mesa-differences:")]
+    body = calls[calls.index(".. list-table::"):]
     rows = []
     for row in re.split(r"\n   \* - ", body)[1:]:
         left, right = row.split("\n     - ", 1)
@@ -322,6 +323,10 @@ def test_every_mesa_call_in_the_table_runs():
         }
         if literal == "mesa.batch_run(MoneyModel, parameters)":
             literal = "mesa.batch_run(MoneyModel, parameters, max_steps=3, display_progress=False)"
+        if literal == "model.running = False":
+            exec(literal, names)
+            assert model.running is False
+            continue
         eval(literal, names)
         if literal in ("self.random", "self.rng"):
             eval(literal, {**names, "self": names["agent"]})
@@ -756,6 +761,39 @@ def test_the_same_code_timings_are_the_benchmark_record():
     assert all(seconds[(workload, "amber-loop", n)] > seconds[(workload, "mesa", n)]
                for workload in ("decay", "exchange") for n in report["protocol"]["agents"])
     assert all(check["same_final_state"] for check in report["checks"])
+
+
+def test_the_table_at_the_top_follows_from_the_records():
+    start = PAGE.index(".. list-table:: Time for the same work")
+    table = " ".join(PAGE[start:PAGE.index("There are three ways to start")].split())
+    report, seconds = _mesa_style()
+    sizes = [n for n in report["protocol"]["agents"] if n >= 10_000]
+    batched = [seconds[(w, "mesa", n)] / seconds[(w, "amber", n)] for w in ("decay", "exchange") for n in sizes]
+    assert f"{min(batched):.1f} to {max(batched):.1f} times faster from 10,000 agents" in table
+    _, cells = _schelling()
+    times = {key: cell["median_ms_per_step"] for key, cell in cells.items()}
+    smallest, *larger = sorted({side for _, side in cells})
+    households = cells[("amber-columns", larger[0])]["households"]
+    columns = [times[("mesa", side)] / times[("amber-columns", side)] for side in larger]
+    assert (f"{_whole(min(columns))} to {_whole(max(columns))} times faster for Schelling's model "
+            f"from {households} households") in table
+    # One Python call per agent: both rules of the same-code record and Schelling's model.
+    loop = [seconds[(w, "amber-loop", n)] / seconds[(w, "mesa", n)]
+            for w in ("decay", "exchange") for n in report["protocol"]["agents"]]
+    loop += [times[("amber-households", side)] / times[("mesa", side)] for side in larger]
+    assert min(report["protocol"]["agents"]) > households
+    assert f"{min(loop):.1f} to {max(loop):.1f} times slower from {households} agents" in table
+    _, cells = _column_gpu()
+    gpu = _column_gpu_ratios(cells, GPU, 100_000)
+    assert len(gpu) == 4
+    assert f"{_times(min(gpu.values()))} to {_times(max(gpu.values()))} times faster for four models with 100,000 agents" in table
+    # The smallest cases, with and without one step in columns.
+    report = json.loads((ROOT / "benchmarks/results/mesa_columns.json").read_text())
+    smallest_cells = {(c["model"], c["lane"]): c for c in report["cells"] if c["side"] == 10}
+    assert all(smallest_cells[(m, "mesa")]["median_ms_per_step"]
+               < smallest_cells[(m, "mesa-with-columns")]["median_ms_per_step"] for m in ("life", "schelling"))
+    assert times[("mesa", smallest)] < min(times[("amber-columns", smallest)], times[("amber-households", smallest)])
+    assert "with about 100 agents, Mesa is faster than AMBER" in FLAT
 
 
 def test_the_readme_speed_table_is_the_benchmark_record():

@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## v0.11.0 - 2026-12-20
+
+- `ambr.mesa` is rebuilt. It was a second implementation of a part of Mesa, on
+  which one of the 32 example models of Mesa 3.5.4 and mesa-examples ran. It is
+  now Mesa itself, so every Mesa model runs under `import ambr.mesa as mesa`,
+  with Mesa's results and in Mesa's time. Two things make it useful:
+  - `ambr.mesa.columns(self.agents, "wealth")` gives the agents of a Mesa model
+    as AMBER columns for a `with` block and assigns the changes to the agents.
+    With its step in such a block, Mesa's Game of Life runs 14 to 20 times
+    faster from 10,000 cells, and Mesa's Schelling example 1.7 to 2.1 times
+    faster from about 8,000 households, with the same states.
+  - `am.animate(model)` records any Mesa model whose agents have a place on a
+    cell grid, a network or a continuous space.
+- The extra `ambr[mesa]` installs Mesa 3.2 or later, which `ambr.mesa` now
+  needs. Code written for the earlier `ambr.mesa` can need a change: a model
+  from `ambr.mesa` is a Mesa model without AMBER methods such as
+  `model.run()`. Call `model.step()` in a loop and read the results from
+  Mesa's `DataCollector`, or write the model with `am.Model`.
+- "Coming from Mesa" starts with a table of when AMBER is faster than Mesa and
+  when it is slower.
+- The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",
+  "Release gates", "Versioning policy" and "Public API surface". The release
+  steps are in the contributing guide. The benchmarks page leaves out the
+  measurements of releases before 0.9, which stay in `benchmarks/README.md`.
+- The warning of an older name, such as `model.record`, names the replacement
+  and no longer announces a removal in 1.0. All older names still work. The
+  module `ambr.deprecation_inventory`, a list for that removal, is gone.
 
 ## v0.10.0 - 2026-12-19
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 import ambr as am
-import ambr.mesa as mesa
 from ambr import GPU_AVAILABLE, compare_modes
 
 
@@ -204,17 +203,6 @@ def test_compare_modes_reports_a_different_stop(oop, vectorized, step, text):
     assert not report.agree
     assert found.differing_steps == [step] and found.first_difference.step == step
     assert f"first difference after step {step}: {text}" in found.describe()
-
-
-def test_stop_ends_run_model_of_the_mesa_adapter():
-    class Clock(mesa.Model):
-        def step(self):
-            if self.steps == 4:
-                self.stop()
-
-    clock = Clock(seed=1)
-    clock.run_model()
-    assert clock.steps == 4 and clock.running is False
 
 
 @pytest.mark.parametrize("name", ["copy", "items"])

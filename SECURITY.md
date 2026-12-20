@@ -2,13 +2,7 @@
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 0.5.x   | Yes       |
-| 0.4.x   | Security fixes only (best-effort) |
-| < 0.4   | No        |
-
-Security fixes ship on the latest **0.5.x** line until 1.0.
+Security fixes go into the latest release on PyPI. Older releases get no fixes.
 
 ## Reporting a vulnerability
 

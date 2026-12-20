@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ambr"
-version = "0.10.0"
+version = "0.11.0"
 description = "AMBER ABM: agent-based modeling in Python on Polars columns, with optional GPU execution"
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.10"
@@ -93,6 +93,11 @@ viz = [
 pandas = [
     "pandas>=1.3.5",
     "pyarrow>=7.0.0",
+]
+# Columns and the browser player for models written with Mesa (ambr.mesa).
+# Mesa 3.2 is the oldest release on which the tests pass; it needs Python 3.11.
+mesa = [
+    "mesa>=3.2.0; python_version >= '3.11'",
 ]
 docs = [
     "sphinx>=4.0.0",

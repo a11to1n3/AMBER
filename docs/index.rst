@@ -134,10 +134,6 @@ Table of Contents
    environments_schelling
    tutorial
    reproducibility
-   versioning
-   public_api
-   roadmap_1_0
-   release_gates
    benchmarks
    examples/index
 
@@ -158,7 +154,6 @@ Table of Contents
    :caption: Development
 
    contributing
-   deprecations
    changelog
 
 Indices and tables

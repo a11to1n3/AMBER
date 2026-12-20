@@ -138,45 +138,44 @@ To see what this machine can use::
    am.print_status()
    print(am.recommend(100_000))
 
-Canonical verbs (learn these)
------------------------------
-
-Prefer this small surface; everything else is a legacy alias or an internal
-helper scheduled for removal in 1.0.
+The main operations
+-------------------
 
 .. list-table::
    :header-rows: 1
    :widths: 22 38 40
 
-   * - Role
-     - Canonical
-     - Avoid / deprecated
-   * - Device / mode
+   * - Task
+     - Use
+     - Instead of
+   * - Choose the device
      - ``model.cpu(mode=...).run()`` / ``model.gpu().run()``
-     - ``run(backend=...)`` (use ``device=`` or fluent placement)
-   * - Select
-     - ``agents`` / ``.where`` / ``.at``
-     - ``agents.select`` (use ``where`` / ``at`` / ``[mask]``)
-   * - Write
-     - ``view.col = …`` / ``view.set(…)``
+     - ``run(backend=...)``
+   * - Select agents
+     - ``agents.where(...)`` / ``agents.at[ids]`` / ``agents[mask]``
+     - ``agents.select``
+   * - Write columns
+     - ``view.col = ...`` / ``view.set(...)``
      - ``update_agent_data``, ``batch_update_agents``, ``Population.batch_*``
-   * - Accumulate
-     - ``view.scatter_add(…)``
-     - double-assigning the same cell/column in one step
-   * - Array kernels
+   * - Add up amounts
+     - ``view.scatter_add(...)``
+     - writing the same column twice in one step
+   * - Compute with arrays
      - ``agents.borrow`` / ``agents.commit``
-     - maintaining a parallel NumPy buffer by hand
-   * - Create
+     - a second copy of the columns in NumPy arrays
+   * - Create agents
      - ``add_agents(n, **cols)``
-     - per-agent ``Agent`` + ``add_agent`` loops (unless you need OOP)
-   * - Metrics
+     - ``Agent`` and ``add_agent`` in a loop
+   * - Record values
      - ``record_model`` / ``model_reporters``
-     - ``model.record`` (alias of ``record_model``)
+     - ``model.record``
 
-**Efficiency note.** Batch performance comes from using these verbs (one
-columnar write per step), not from extra public ``batch_*`` methods. Subset
-``set`` / ``scatter_add`` / tensor ``commit`` are the hot paths that stay
-optimized; aliases only forward to the same seams.
+The older names in the last column still work. They give a
+``DeprecationWarning`` that says what to use. To turn these warnings off, set
+the environment variable ``AMBER_SUPPRESS_DEPRECATIONS=1``.
+
+A model runs fastest when each step writes a column once, for all its agents,
+and not once for each agent.
 
 Understanding the results
 -------------------------
@@ -340,8 +339,7 @@ Key concepts
   deterministic updates; use ``scatter_add`` when ids may repeat and you
   want the deltas to sum.
 * **Place with** ``cpu()`` / ``gpu()`` **before** ``run()`` (or pass
-  ``device=`` / ``mode=`` to ``run``). Prefer fluent placement over legacy
-  ``backend=``.
+  ``device=`` / ``mode=`` to ``run``).
 * **Reproducibility** comes from ``self.rng`` and ``self.random``,
   both seeded from ``parameters['seed']``. Use them in ``setup()`` too: a
   generator of your own with the same seed, such as
