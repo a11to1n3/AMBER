@@ -32,7 +32,8 @@ Display it in a notebook cell or save it:
 
 ``animate`` runs the model itself: give it a model that has not run yet. It
 passes ``steps`` and any further keyword arguments (``mode=``, ``device=``,
-``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`.
+``auto_batch=``, ``contract=``) to :meth:`ambr.Model.run`. For a model written
+with Mesa it calls the model's ``step()`` and takes no such arguments.
 
 Placing agents
 --------------

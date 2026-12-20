@@ -27,7 +27,8 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
   needs. Code written for the earlier ``ambr.mesa`` can need a change: a model
   from ``ambr.mesa`` is a Mesa model without AMBER methods such as
   ``model.run()``. Call ``model.step()`` in a loop and read the results from
-  Mesa's ``DataCollector``, or write the model with ``am.Model``.
+  Mesa's ``DataCollector``, or write the model with ``am.Model``. Models
+  written with ``am.Model`` keep ``run()`` and ``record_model()``.
 * :doc:`from_mesa` starts with a table of when AMBER is faster than Mesa and
   when it is slower.
 * The documentation no longer has the pages "Roadmap to 1.0", "Deprecations",

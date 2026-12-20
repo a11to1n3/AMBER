@@ -38,6 +38,9 @@ Spatial & parallel
 .. autoclass:: ambr.performance.ParallelRunner
    :members:
 
+.. autoclass:: ambr.performance.RunOutcome
+   :no-members:
+
 **Parallelism is opt-in.** ``model.run()`` always executes **one** simulation
 on the calling process. Use:
 
