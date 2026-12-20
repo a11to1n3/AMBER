@@ -38,6 +38,9 @@ DOC_PATHS = [
     "docs/going_faster.rst",
     "docs/from_agentpy.rst",
     "docs/from_mesa.rst",
+    "docs/mesa_adapter.rst",
+    "docs/environments_schelling.rst",
+    "docs/reproducibility.rst",
     "docs/viewer.rst",
     "docs/index.rst",
     "docs/api/agent.rst",
@@ -49,11 +52,18 @@ DOC_PATHS = [
     "docs/api/experiment.rst",
     "docs/api/gpu.rst",
     "docs/api/gpu_ensemble.rst",
+    "docs/api/lanes.rst",
     "docs/api/memory.rst",
     "docs/api/model.rst",
     "docs/api/optimization.rst",
     "docs/api/performance.rst",
+    "docs/api/population.rst",
     "docs/api/results.rst",
+    "docs/api/scheduling.rst",
+    "docs/api/sequences.rst",
+    "docs/api/tensor_lane.rst",
+    "docs/api/viewer.rst",
+    "docs/api/viz.rst",
 ]
 
 # Fence ids that are intentional fragments or multi-cell continuations.
@@ -341,6 +351,8 @@ def test_doc_fences_print_dataframes_via_to_dicts():
                 continue
             if compact.endswith((".shape", ".columns", ".height", ".width", ".schema", ".dtypes")):
                 continue
+            if re.match(r"^(?:sum|len|int|float|bool|round)\(", compact):
+                continue
             if arg in ("results.info", "res.info") or arg.endswith("['info']") or arg.endswith('["info"]'):
                 continue
             if arg.startswith("results.info") or arg.startswith("res.info"):
@@ -396,6 +408,8 @@ def test_doc_fence_runs(fence_id: str, code: str):
         pytest.importorskip("networkx")
     if re.search(r"^import agentpy\b", scaled, re.M):
         pytest.importorskip("agentpy")
+    if "ambr.mesa" in scaled or re.search(r"\bimport mesa\b|\bfrom mesa\b", scaled):
+        pytest.importorskip("mesa")
     _run_code(scaled)
 
 

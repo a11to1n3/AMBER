@@ -80,7 +80,7 @@ results, and then measures **how long an economy whose agents save different
 fractions of their wealth takes to settle, and at what inequality**.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -263,7 +263,7 @@ how variation in people's activity lowers both the final size and the herd
 immunity threshold.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -384,7 +384,7 @@ against theory, and then compares **how large the cycles are, and how long they
 keep their rhythm**, with the lynx. It runs in a few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -552,7 +552,7 @@ real market, and whether copying still matters in a market of many traders**. It
 runs in a few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import io
@@ -715,7 +715,7 @@ into one AMBER agent table, school by school, and asks **what one case of measle
 starts there**. Without a GPU it needs several minutes.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 from pathlib import Path
@@ -858,7 +858,7 @@ This notebook simulates both kinds of networks in AMBER and measures **how small
 that chance can be before the long ties lose**. It runs in a few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -954,7 +954,7 @@ the data**: some boys were immune beforehand, or some caught the flu without fal
 ill. It runs in a few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import gc
@@ -1066,7 +1066,7 @@ This notebook repeats both simulations in AMBER and finds out **who was right**.
 runs in about a minute without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -1172,7 +1172,7 @@ endless population, and shows **what a simulation with too few people misses**. 
 in a few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import math
@@ -1271,7 +1271,7 @@ This notebook simulates small flocks in AMBER with **two kinds of errors**. It r
 few minutes without a GPU.
 """),
     code("""
-%pip install -q "ambr>=0.9.2"
+%pip install -q "ambr>=0.10.0"
 """),
     code("""
 import matplotlib.pyplot as plt
