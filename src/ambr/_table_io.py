@@ -131,6 +131,17 @@ def _geopandas_to_polars(
     return df
 
 
+def _is_arrow_source(obj: Any) -> bool:
+    if hasattr(obj, "__arrow_c_stream__") or hasattr(obj, "__arrow_c_array__"):
+        return True
+    module = getattr(type(obj), "__module__", "")
+    if module.startswith("pyarrow") and hasattr(obj, "schema") and hasattr(obj, "num_rows"):
+        return True
+    if module.startswith("duckdb") and callable(getattr(obj, "pl", None)):
+        return True
+    return False
+
+
 def _arrow_to_polars(source: Any) -> pl.DataFrame:
     try:
         result = pl.from_arrow(source)
@@ -184,7 +195,7 @@ def coerce_agent_table(
         )
         if columns is not None:
             df = _select_columns(df, columns)
-    elif hasattr(source, "__arrow_c_stream__") or hasattr(source, "__arrow_c_array__"):
+    elif _is_arrow_source(source):
         df = _arrow_to_polars(source)
         if columns is not None:
             df = _select_columns(df, columns)

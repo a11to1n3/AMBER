@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 
 import ambr as am
-from ambr._table_io import coerce_agent_table
+from ambr._table_io import _is_arrow_source, coerce_agent_table
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -184,11 +184,28 @@ def test_real_pyarrow_and_duckdb_when_installed():
     assert df_pa["source_id"].to_list() == ["a", "b"]
     assert df_pa["score"].to_list() == [1.0, 2.5]
 
+    batch = pa.RecordBatch.from_pydict({"id": ["r1", "r2"], "v": [3, 4]})
+    df_batch = coerce_agent_table(batch)
+    assert df_batch["source_id"].to_list() == ["r1", "r2"]
+    assert df_batch["v"].to_list() == [3, 4]
+
     duckdb = pytest.importorskip("duckdb")
     rel = duckdb.sql("SELECT 'D-' || i AS id, (i * 10) AS val FROM range(4) t(i)")
     df_db = coerce_agent_table(rel)
     assert df_db["source_id"].to_list() == ["D-0", "D-1", "D-2", "D-3"]
     assert df_db["val"].to_list() == [0, 10, 20, 30]
+
+
+def test_pre_pycapsule_pyarrow_and_duckdb_detection():
+    LegacyTable = type("Table", (), {"__module__": "pyarrow.lib", "schema": None, "num_rows": 2})
+    LegacyArray = type("Array", (), {"__module__": "pyarrow.lib"})
+    LegacyRel = type("DuckDBPyRelation", (), {"__module__": "_duckdb", "pl": lambda self: None})
+    DuckRel = type("DuckDBPyRelation", (), {"__module__": "duckdb", "pl": lambda self: None})
+    assert _is_arrow_source(LegacyTable()) is True
+    assert _is_arrow_source(LegacyArray()) is False
+    assert _is_arrow_source(DuckRel()) is True
+    assert _is_arrow_source(LegacyRel()) is False
+    assert _is_arrow_source(object()) is False
 
 
 def test_pandas_real_and_duck_typed_fallback(monkeypatch):
