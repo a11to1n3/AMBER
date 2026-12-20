@@ -36,6 +36,7 @@ DOC_PATHS = [
     "docs/tutorial.rst",
     "docs/installation.rst",
     "docs/going_faster.rst",
+    "docs/sbi_calibration.rst",
     "docs/from_agentpy.rst",
     "docs/from_mesa.rst",
     "docs/mesa_adapter.rst",
@@ -404,6 +405,8 @@ def test_doc_fence_runs(fence_id: str, code: str):
     # Optional advanced deps: bayesian/smac may be missing on minimal installs
     if "bayesian_optimization" in scaled or "smac_batch_calibrate" in scaled:
         pytest.importorskip("smac")
+    if re.search(r"\b(?:import sbi|from sbi|sbi_batch_calibrate)\b", scaled):
+        pytest.importorskip("sbi")
     if "networkx" in scaled or "nx." in scaled:
         pytest.importorskip("networkx")
     if re.search(r"^import agentpy\b", scaled, re.M):

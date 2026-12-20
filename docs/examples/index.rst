@@ -459,6 +459,17 @@ These scripts print their results and have no picture here.
      the GPU, compares the two results and times both.
    - Host verification: ``python scripts/run_gpu_claims.py --quick``
 
+**Simulation-Based Inference (AMBER + ``sbi``)**
+   Amortized Neural Posterior Estimation (``NPE``) over ``BatchedWellMixedSIR``
+   using ``GPUEnsembleRunner`` and ``sbi_batch_calibrate`` (posterior recovery,
+   posterior predictive check, and instant inference on a second outbreak). See
+   :doc:`../sbi_calibration`.
+
+   - Script: ``examples/sbi_epidemic_calibration.py``
+   - Notebook: `examples/sbi_epidemic_calibration.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`__,
+     where it asks for a T4 GPU).
+
 **Ensemble / SMAC smoke**
    GPU/CPU ensemble always; SMAC path skipped without
    ``ambr[advanced]``.
@@ -489,6 +500,7 @@ Some of these scripts need an extra:
    pip install 'ambr[perf]'              # Numba + SciPy CPU path
    pip install 'ambr[gpu]'               # NVIDIA + CuPy only (not Metal/MPS)
    pip install 'ambr[advanced]'          # SMAC search (no plots)
+   pip install 'ambr[sbi]'               # Simulation-Based Inference (NPE with sbi)
    pip install 'ambr[advanced,viz]'      # SMAC examples with matplotlib plots
    pip install 'ambr[viz,examples]'      # notebooks / interactive extras
 

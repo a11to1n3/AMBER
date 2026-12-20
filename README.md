@@ -86,7 +86,8 @@ Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
 (pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba and SciPy),
 `ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames),
-`ambr[mesa]` (columns and the player for Mesa models), and
+`ambr[mesa]` (columns and the player for Mesa models),
+`ambr[sbi]` (Simulation-Based Inference with `sbi` and PyTorch over GPU ensembles), and
 `ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 To watch agents that have positions, `am.animate(model, steps=50)` runs the

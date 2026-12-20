@@ -131,6 +131,7 @@ Table of Contents
    mesa_adapter
    comparison
    going_faster
+   sbi_calibration
    environments_schelling
    tutorial
    reproducibility

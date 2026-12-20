@@ -75,6 +75,11 @@ advanced = [
     "ConfigSpace>=0.7.1",
     "scikit-learn>=1.6.1,<1.9",
 ]
+# Simulation-based inference (amortized/sequential NPE over GPU ensembles).
+sbi = [
+    "sbi>=0.23.0",
+    "torch>=2.0.0",
+]
 # CPU acceleration (Apple Silicon / machines without CUDA). Optional.
 perf = [
     "numba>=0.57.0",

@@ -7,6 +7,8 @@ small replicate runs.
 
 This is **not** the single-run path. For one large simulation with the
 view API, use ``model.gpu().run()`` instead (:doc:`gpu`, :doc:`../going_faster`).
+For Neural Posterior Estimation (``NPE``) with ``sbi``, see
+:doc:`../sbi_calibration`.
 
 .. code-block:: python
 

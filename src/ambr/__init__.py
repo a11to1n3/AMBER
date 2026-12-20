@@ -79,6 +79,9 @@ from .gpu import GPU_AVAILABLE, get_array_module, to_device, to_host, require_gp
 from .gpu_ensemble import (
     GPUEnsembleRunner,
     BatchedWellMixedSIR,
+    SBICalibrationResult,
+    batch_simulate,
+    sbi_batch_calibrate,
     smac_batch_calibrate,
 )
 from .results import RunResults
@@ -204,6 +207,9 @@ __all__ = [
     'scatter_add',
     'GPUEnsembleRunner',
     'BatchedWellMixedSIR',
+    'SBICalibrationResult',
+    'batch_simulate',
+    'sbi_batch_calibrate',
     'smac_batch_calibrate',
     'RunResults',
     # Progressive speed lanes

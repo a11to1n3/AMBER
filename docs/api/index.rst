@@ -121,6 +121,11 @@ Quick Reference
 * :class:`ambr.BatchedWellMixedSIR` - Reference well-mixed SIR batched model
 * :func:`ambr.smac_batch_calibrate` - SMAC over a batched ensemble
   (``ambr[advanced]``)
+* :func:`ambr.batch_simulate` - chunked batched-ensemble simulator (no extra
+  dependency)
+* :func:`ambr.sbi_batch_calibrate` / :class:`ambr.SBICalibrationResult` -
+  amortized and sequential NPE with ``sbi`` over a batched ensemble
+  (``ambr[sbi]``); see :doc:`../sbi_calibration`
 
 **Activation, viewer and plots:**
 
