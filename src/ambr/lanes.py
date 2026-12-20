@@ -218,7 +218,7 @@ class ArrayKernelModel:
                 "steps": max_steps,
                 "n": n,
                 "array_module": "cupy" if (prefer and GPU_AVAILABLE) else "numpy",
-                "device": device_name(),
+                "device": device_name() if (prefer and GPU_AVAILABLE) else "cpu",
             },
             agents=agents_df,
             model=model_df,
