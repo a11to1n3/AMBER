@@ -108,7 +108,7 @@ from .scheduling import (
 try:
     __version__ = _metadata_version('ambr')
 except _PackageNotFoundError:
-    __version__ = '0.11.0'
+    __version__ = '0.11.1'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
 _VIEWER_EXPORTS = frozenset({"animate", "Recording"})
@@ -119,7 +119,7 @@ def __getattr__(name: str):
 
     ``plot_grid``, ``plot_timeseries``, and ``HAS_MATPLOTLIB`` load
     :mod:`ambr.viz` (and matplotlib) on first access only. Install with
-    ``pip install 'ambr[viz]'``. ``view`` and ``Recording`` load
+    ``pip install 'ambr[viz]'``. ``animate`` and ``Recording`` load
     :mod:`ambr.viewer`, the three.js player, which needs no extra packages.
     """
     if name in _VIZ_EXPORTS:
@@ -224,4 +224,7 @@ __all__ = [
     'HAS_MATPLOTLIB',
     'plot_timeseries',
     'plot_grid',
+    # Browser viewer (three.js, lazy)
+    'animate',
+    'Recording',
 ]

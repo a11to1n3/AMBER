@@ -19,6 +19,20 @@ if TYPE_CHECKING:
     from .model import Model
 
 
+def _unwrap_operand(arr: Any, other: Any) -> Any:
+    """Unwrap ``DeviceColumn`` / Polars / NumPy operands to match ``arr``'s backend."""
+    if isinstance(other, DeviceColumn):
+        return other._array()
+    mod = getattr(type(arr), "__module__", "").split(".")[0]
+    if hasattr(other, "to_numpy") and not hasattr(other, "__cuda_array_interface__"):
+        other = other.to_numpy()
+    if mod == "cupy" and isinstance(other, np.ndarray):
+        import cupy as cp
+
+        return cp.asarray(other)
+    return other
+
+
 class DeviceColumn:
     """Stand-in for a Polars column backed by a device-resident array."""
 
@@ -56,17 +70,50 @@ class DeviceColumn:
         """Explicit host export (PCIe round-trip on GPU)."""
         return to_host(self._array())
 
+    def to_list(self) -> list:
+        """Export column values to a Python list (host round-trip on GPU)."""
+        return self.to_numpy().tolist()
+
     def sum(self) -> Any:
-        return to_host(self._array().sum()).item()
+        arr = self._array()
+        if arr.size == 0:
+            return 0
+        return to_host(arr.sum()).item()
 
     def mean(self) -> Any:
-        return to_host(self._array().mean()).item()
+        arr = self._array()
+        if arr.size == 0:
+            return None
+        return to_host(arr.mean()).item()
+
+    def min(self) -> Any:
+        arr = self._array()
+        if arr.size == 0:
+            return None
+        return to_host(arr.min()).item()
+
+    def max(self) -> Any:
+        arr = self._array()
+        if arr.size == 0:
+            return None
+        return to_host(arr.max()).item()
+
+    def std(self, ddof: int = 1) -> Any:
+        arr = self._array()
+        if arr.size <= ddof:
+            return None
+        return float(to_host(arr.std(ddof=ddof)).item())
 
     def __len__(self) -> int:
         return int(self._array().size)
 
+    def _binop(self, op, other, *, reverse: bool = False):
+        arr = self._array()
+        rhs = _unwrap_operand(arr, other)
+        return op(rhs, arr) if reverse else op(arr, rhs)
+
     def _compare(self, op, other):
-        return op(self._array(), other)
+        return self._binop(op, other)
 
     def __gt__(self, other):
         return self._compare(lambda a, b: a > b, other)
@@ -85,6 +132,72 @@ class DeviceColumn:
 
     def __ne__(self, other):
         return self._compare(lambda a, b: a != b, other)
+
+    def __add__(self, other):
+        return self._binop(lambda a, b: a + b, other)
+
+    def __radd__(self, other):
+        return self._binop(lambda a, b: a + b, other, reverse=True)
+
+    def __sub__(self, other):
+        return self._binop(lambda a, b: a - b, other)
+
+    def __rsub__(self, other):
+        return self._binop(lambda a, b: a - b, other, reverse=True)
+
+    def __mul__(self, other):
+        return self._binop(lambda a, b: a * b, other)
+
+    def __rmul__(self, other):
+        return self._binop(lambda a, b: a * b, other, reverse=True)
+
+    def __truediv__(self, other):
+        return self._binop(lambda a, b: a / b, other)
+
+    def __rtruediv__(self, other):
+        return self._binop(lambda a, b: a / b, other, reverse=True)
+
+    def __floordiv__(self, other):
+        return self._binop(lambda a, b: a // b, other)
+
+    def __rfloordiv__(self, other):
+        return self._binop(lambda a, b: a // b, other, reverse=True)
+
+    def __mod__(self, other):
+        return self._binop(lambda a, b: a % b, other)
+
+    def __rmod__(self, other):
+        return self._binop(lambda a, b: a % b, other, reverse=True)
+
+    def __pow__(self, other):
+        return self._binop(lambda a, b: a**b, other)
+
+    def __rpow__(self, other):
+        return self._binop(lambda a, b: a**b, other, reverse=True)
+
+    def __neg__(self):
+        return -self._array()
+
+    def __pos__(self):
+        return +self._array()
+
+    def __abs__(self):
+        return abs(self._array())
+
+    def __and__(self, other):
+        return self._binop(lambda a, b: a & b, other)
+
+    def __rand__(self, other):
+        return self._binop(lambda a, b: a & b, other, reverse=True)
+
+    def __or__(self, other):
+        return self._binop(lambda a, b: a | b, other)
+
+    def __ror__(self, other):
+        return self._binop(lambda a, b: a | b, other, reverse=True)
+
+    def __invert__(self):
+        return ~self._array()
 
 
 def model_uses_device_columns(model: "Model") -> bool:

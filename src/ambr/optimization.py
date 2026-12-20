@@ -964,7 +964,10 @@ class SMACParameterSpace:
                     choices=param['choices'],
                     default_value=param['default']
                 )
-            cs.add_hyperparameter(hp)
+            if hasattr(cs, "add"):
+                cs.add(hp)
+            else:
+                cs.add_hyperparameter(hp)
 
         # Fidelity parameters are *not* searchable hyperparameters. Their
         # bounds define SMAC multi-fidelity min_budget/max_budget only; the
@@ -974,7 +977,7 @@ class SMACParameterSpace:
         return cs
 
 class SMACOptimizer:
-    """Optimize model parameters using SMAC (supported options for AMBER 0.5.x).
+    """Optimize model parameters using SMAC.
 
     Supported strategies: ``bayesian`` (default), ``random``,
     ``algorithm_configuration``. ``strategy='random'`` and

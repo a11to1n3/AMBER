@@ -488,8 +488,6 @@ class VirusSpreadSimulation:
                 width="340px",
                 padding="20px",
                 border="1px solid #ddd",
-                border_radius="8px",
-                background_color="#fafafa",
             ),
         )
 
@@ -502,9 +500,7 @@ class VirusSpreadSimulation:
             [control_panel, plots_panel],
             layout=widgets.Layout(
                 border="2px solid #d62728",
-                border_radius="10px",
                 padding="10px",
-                background_color="white",
             ),
         )
 

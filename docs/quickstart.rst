@@ -222,29 +222,45 @@ Let's enhance the model with a 20×20 grid:
 .. code-block:: python
 
    import ambr as am
+   import numpy as np
 
    class SpatialWealthModel(am.Model):
        def setup(self):
            self.grid = am.GridEnvironment(self, size=(20, 20))
-
            n = 200
-           # Place agents randomly on the grid (sampled with replacement)
-           xs = self.rng.integers(0, 20, size=n)
-           ys = self.rng.integers(0, 20, size=n)
+           # Place agents on distinct cells of the grid.
+           cells = [(x, y) for x in range(20) for y in range(20)]
+           chosen = self.rng.choice(len(cells), size=n, replace=False)
+           xs = np.array([cells[i][0] for i in chosen])
+           ys = np.array([cells[i][1] for i in chosen])
            self.add_agents(
                n,
                wealth=self.rng.integers(1, 10, size=n),
                x=xs,
                y=ys,
            )
+           for agent_id, x, y in zip(self.agents.ids.to_list(), xs, ys):
+               self.grid.add_agent_from_id(agent_id, (int(x), int(y)))
 
        def step(self):
-           # Same "donor gives $1" idiom as before.
+           # Each donor with wealth > 0 pays $1 to a random occupied neighbor cell.
            donors = self.agents.where(self.agents.wealth > 0)
-           donors.wealth -= 1
-           ids = self.agents.ids.to_numpy()
-           recipients = self.rng.choice(ids, size=len(donors))
-           self.agents.at[recipients].scatter_add(wealth=1)
+           paid = []
+           recipients = []
+           for agent_id, x, y in zip(
+               donors.ids.to_list(), donors.x.to_list(), donors.y.to_list()
+           ):
+               neighbours = [
+                   occ
+                   for cell in self.grid.get_neighbors((int(x), int(y)), radius=1)
+                   if (occ := self.grid.get_agent_at_pos(cell)) is not None
+               ]
+               if neighbours:
+                   paid.append(agent_id)
+                   recipients.append(int(self.rng.choice(neighbours)))
+           if paid:
+               self.agents.at[paid].wealth -= 1
+               self.agents.at[recipients].scatter_add(wealth=1)
 
    spatial_model = SpatialWealthModel({'steps': 50, 'seed': 42, 'show_progress': False})
    spatial_results = spatial_model.run()

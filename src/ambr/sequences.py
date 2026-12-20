@@ -118,6 +118,37 @@ def _value_to_series(name: str, value: Any, n: int) -> pl.Series:
     return series
 
 
+def _value_items(value: Any, n: int) -> List[Any]:
+    """Return length-``n`` Python values for writing into an Object column."""
+    value = host_value(value)
+    if isinstance(value, pl.Series):
+        items = value.to_list()
+    elif isinstance(value, list):
+        items = value
+    elif isinstance(value, np.ndarray):
+        items = value.tolist()
+    else:
+        items = [value] * n
+    if len(items) != n:
+        raise ValueError(
+            f"Cannot assign values of length {len(items)} to view of length {n}"
+        )
+    return items
+
+
+def _replace_object_cells(
+    column: pl.Series, positions: Optional[np.ndarray], value: Any, n: int
+) -> pl.Series:
+    """Return an Object Series with ``positions`` replaced by ``value``."""
+    if n == 0 or positions is None:
+        return column
+    items = _value_items(value, n)
+    base = column.to_list()
+    for pos, item in zip(positions, items):
+        base[int(pos)] = item
+    return pl.Series(column.name, base, dtype=pl.Object)
+
+
 def _contains_nulls(value: Any) -> bool:
     """True when an assigned value holds ``None`` or a Polars null."""
     if value is None:
@@ -557,6 +588,17 @@ class _BaseView:
         # widen the column to a dtype that holds the old and new values.
         df = model._agents_frame()
         df = _ensure_columns(df, [name])
+        if df.schema[name] == pl.Object:
+            # Polars update-by-join fails on Object vs List/scalar supertypes;
+            # rebuild the Object column directly to preserve Python objects.
+            if full and n > 0:
+                updated = pl.Series(name, _value_items(value, n), dtype=pl.Object)
+            else:
+                updated = _replace_object_cells(df[name], positions, value, n)
+            _commit_with_columns(
+                model, df, [updated], written_columns=[name], target_ids=ids
+            )
+            return
         df, values = _widened(df, _kept_type(values, df, name), name)
         update_df = pl.DataFrame([ids.rename("id"), values.rename(name)])
         # include_nulls: a None written to a row is stored as null there.
@@ -948,7 +990,7 @@ class _BaseView:
         ids = self._ids_series()
         n = ids.len()
         df = model._agents_frame()
-        full, _ = _ordinary_targets(model, ids, df)
+        full, positions = _ordinary_targets(model, ids, df)
 
         from .device_columns import DeviceColumn
 
@@ -977,19 +1019,29 @@ class _BaseView:
                 target_ids=ids,
             )
         else:
-            # Subset: ensure columns exist, widen where needed, then update.
+            # Subset: ensure columns exist, rebuild Object columns directly,
+            # widen typed columns where needed, then update the rest.
             df = _ensure_columns(df, names)
+            object_cols: List[pl.Series] = []
+            join_names: List[str] = []
             for name in names:
-                df, series_by_name[name] = _widened(df, series_by_name[name], name)
-            update_df = pl.DataFrame(
-                [ids.rename("id")]
-                + [s.rename(name) for name, s in series_by_name.items()]
-            )
-            model._set_frame(
-                df.update(update_df, on="id", how="left", include_nulls=True),
-                written_columns=names,
-                target_ids=ids,
-            )
+                if df.schema[name] == pl.Object:
+                    raw = columns[name]
+                    if isinstance(raw, DeviceColumn):
+                        raw = raw._array()
+                    object_cols.append(_replace_object_cells(df[name], positions, raw, n))
+                else:
+                    df, series_by_name[name] = _widened(df, series_by_name[name], name)
+                    join_names.append(name)
+            if object_cols:
+                df = df.with_columns(object_cols)
+            if join_names:
+                update_df = pl.DataFrame(
+                    [ids.rename("id")]
+                    + [series_by_name[name].rename(name) for name in join_names]
+                )
+                df = df.update(update_df, on="id", how="left", include_nulls=True)
+            model._set_frame(df, written_columns=names, target_ids=ids)
         monitor = model._contract
         if monitor.active and monitor._current_activation is not None and n <= 64:
             # Lets the race check choose replays by the written values.

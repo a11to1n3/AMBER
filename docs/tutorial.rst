@@ -69,32 +69,47 @@ Now let's enhance our model with a grid environment where agents can only intera
 .. code-block:: python
 
    import ambr as am
+   import numpy as np
 
    class SpatialWealthModel(am.Model):
        def setup(self):
-           # Create grid environment
+           # Create grid environment and place agents on distinct cells.
            self.grid = am.GridEnvironment(self, size=(20, 20))
 
            n = self.p['n_agents']
-           # Columnar creation: position + wealth together, no loop.
+           cells = [(x, y) for x in range(20) for y in range(20)]
+           chosen = self.rng.choice(len(cells), size=n, replace=False)
+           xs = np.array([cells[i][0] for i in chosen])
+           ys = np.array([cells[i][1] for i in chosen])
            self.add_agents(
                n,
                wealth=self.rng.integers(1, 10, size=n),
-               x=self.rng.integers(0, 20, size=n),
-               y=self.rng.integers(0, 20, size=n),
+               x=xs,
+               y=ys,
            )
+           for agent_id, x, y in zip(self.agents.ids.to_list(), xs, ys):
+               self.grid.add_agent_from_id(agent_id, (int(x), int(y)))
 
        def step(self):
-           # Same donor-pays-$1 idiom as Part 1 — the grid only affects
-           # *who* the recipients are, not the vectorized shape of the
-           # update. Here we keep the transfer global for simplicity; see
-           # ``examples/schelling_vectorized.py`` for a model whose rule
-           # depends on the neighbours on the grid.
+           # Each agent with wealth > 0 pays $1 to a random neighbor on the grid.
+           # See ``examples/schelling_vectorized.py`` for a fully vectorized grid rule.
            donors = self.agents.where(self.agents.wealth > 0)
-           donors.wealth -= 1
-           ids = self.agents.ids.to_numpy()
-           recipients = self.rng.choice(ids, size=len(donors))
-           self.agents.at[recipients].scatter_add(wealth=1)
+           paid = []
+           recipients = []
+           for agent_id, x, y in zip(
+               donors.ids.to_list(), donors.x.to_list(), donors.y.to_list()
+           ):
+               neighbours = [
+                   occ
+                   for cell in self.grid.get_neighbors((int(x), int(y)), radius=1)
+                   if (occ := self.grid.get_agent_at_pos(cell)) is not None
+               ]
+               if neighbours:
+                   paid.append(agent_id)
+                   recipients.append(int(self.rng.choice(neighbours)))
+           if paid:
+               self.agents.at[paid].wealth -= 1
+               self.agents.at[recipients].scatter_add(wealth=1)
 
 **Step 2: Run and inspect (plot optional)**
 

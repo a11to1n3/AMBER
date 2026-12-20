@@ -1,8 +1,7 @@
 The same rule in other frameworks
 =================================
 
-Each example below implements the aging rule from the
-:doc:`quickstart <quickstart>` for one of the frameworks in the
+Each example below implements a small aging rule for one of the frameworks in the
 `benchmark runner <https://github.com/a11to1n3/AMBER/blob/main/benchmarks/run_all_frameworks.py>`_:
 1,000 people start at age zero, half of them are active, and in each of
 three steps an active person ages by one. In AMBER the rule is an ordinary
