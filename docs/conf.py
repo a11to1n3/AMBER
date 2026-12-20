@@ -30,7 +30,7 @@ author = 'a11to1n3'
 try:
     release = metadata_version('ambr')
 except PackageNotFoundError:
-    release = '0.11.1'
+    release = '0.12.0'
 version = release
 
 # -- General configuration ---------------------------------------------------
