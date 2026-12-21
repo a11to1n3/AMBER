@@ -6,6 +6,47 @@ All notable changes to AMBER will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+[0.12.0] - 2026-12-20
+---------------------
+
+* Simulation-Based Inference (``ambr[sbi]``):
+
+  * Added :func:`~ambr.batch_simulate`, :func:`~ambr.sbi_batch_calibrate`, and
+    :class:`~ambr.SBICalibrationResult` for amortized and sequential Neural
+    Posterior Estimation (``NPE``) over :class:`~ambr.GPUEnsembleRunner`
+    batches, with lazy ``torch``/``sbi`` imports and ``sbi 0.28+``
+    density-estimator config resolution.
+  * Added ``GPUEnsembleRunner.run(..., prefer_gpu=True)`` with parameter
+    length validation, and updated :class:`~ambr.BatchedWellMixedSIR` to
+    respect the input array module so CPU/GPU execution stays consistent.
+  * Added ``examples/sbi_epidemic_calibration.py``, the Colab T4 notebook
+    ``examples/sbi_epidemic_calibration.ipynb``, :doc:`sbi_calibration`, and
+    Tesla T4 throughput + 100-outbreak SBC benchmarks in
+    ``benchmarks/run_sbi_benchmark.py`` and
+    ``benchmarks/results/sbi_calibration.json``.
+
+* Data-native table ingestion:
+
+  * Added :meth:`~ambr.Model.add_agents_from_table` (backed by
+    ``src/ambr/_table_io.py``) with duck-typed support for Polars
+    ``DataFrame``/``LazyFrame``,
+    ``.parquet``/``.pq``/``.csv``/``.ipc``/``.feather``/``.ndjson``/``.jsonl``
+    files, Arrow PyCapsule sources as well as pre-PyCapsule PyArrow
+    tables/batches and DuckDB relations, pandas ``DataFrame`` (with
+    no-``pyarrow`` fallback), GeoPandas ``GeoDataFrame``
+    (``geometry="centroid" | "drop" | "wkb"``), and column mappings.
+  * Drops incoming ``"step"`` columns and renames incoming ``"id"`` to
+    ``source_id_column`` (default ``"source_id"``, or drops when ``None``),
+    making joins and ``results.agents`` round-trips straightforward.
+  * Added ``examples/parquet_census_epidemic.py`` and :doc:`data_pipelines`.
+
+* Docs and README:
+
+  * Updated ``README.md`` and :doc:`index` for ``ambr[mesa]`` Python 3.11+,
+    ``am.animate``, ``am.compare_modes``, ``am.Memory``, ``am.Network``,
+    ``sbi_batch_calibrate``, :doc:`data_pipelines`, and Mesa Schelling / viewer
+    highlights.
+
 [0.11.1] - 2026-12-20
 ---------------------
 
