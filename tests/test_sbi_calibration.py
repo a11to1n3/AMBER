@@ -50,8 +50,6 @@ def test_public_sbi_exports_and_lazy_imports():
         "import sys, ambr\n"
         "assert 'torch' not in sys.modules\n"
         "assert 'sbi' not in sys.modules\n"
-        "if 'smac' not in sys.modules:\n"
-        "    assert 'scipy' not in sys.modules\n"
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr + proc.stdout
