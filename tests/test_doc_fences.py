@@ -36,6 +36,8 @@ DOC_PATHS = [
     "docs/tutorial.rst",
     "docs/installation.rst",
     "docs/going_faster.rst",
+    "docs/sbi_calibration.rst",
+    "docs/data_pipelines.rst",
     "docs/from_agentpy.rst",
     "docs/from_mesa.rst",
     "docs/mesa_adapter.rst",
@@ -72,6 +74,8 @@ FRAGMENT_ALLOWLIST = {
     # Tutorial-style continuation / SMAC stub comments only.
     "docs/api/optimization.rst:2",  # random_search needs prior MyModel+space
     "docs/api/optimization.rst:3",  # bayesian needs advanced extra + prior
+    "docs/data_pipelines.rst:1",  # optional duckdb dependency
+    "docs/data_pipelines.rst:2",  # optional geopandas dependency
     # Method-only / predicate demos without a Model shell.
     "docs/quickstart.rst:2",
     "docs/quickstart.rst:3",
@@ -404,6 +408,8 @@ def test_doc_fence_runs(fence_id: str, code: str):
     # Optional advanced deps: bayesian/smac may be missing on minimal installs
     if "bayesian_optimization" in scaled or "smac_batch_calibrate" in scaled:
         pytest.importorskip("smac")
+    if re.search(r"\b(?:import sbi|from sbi|sbi_batch_calibrate)\b", scaled):
+        pytest.importorskip("sbi")
     if "networkx" in scaled or "nx." in scaled:
         pytest.importorskip("networkx")
     if re.search(r"^import agentpy\b", scaled, re.M):

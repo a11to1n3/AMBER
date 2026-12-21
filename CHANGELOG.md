@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.12.0 - 2026-12-20
+
+- Simulation-Based Inference (`ambr[sbi]`):
+  - Added `batch_simulate`, `sbi_batch_calibrate`, and `SBICalibrationResult`
+    for amortized and sequential Neural Posterior Estimation (`NPE`) over
+    `GPUEnsembleRunner` batches, with lazy `torch`/`sbi` imports and
+    `sbi 0.28+` density-estimator config resolution.
+  - Added `GPUEnsembleRunner.run(..., prefer_gpu=True)` with parameter length
+    validation, and updated `BatchedWellMixedSIR` to respect the input array
+    module so CPU/GPU execution stays consistent.
+  - Added `examples/sbi_epidemic_calibration.py`, the Colab T4 notebook
+    `examples/sbi_epidemic_calibration.ipynb`, `docs/sbi_calibration.rst`, and
+    Tesla T4 throughput + 100-outbreak SBC benchmarks in
+    `benchmarks/run_sbi_benchmark.py` and
+    `benchmarks/results/sbi_calibration.json`.
+- Data-native table ingestion:
+  - Added `Model.add_agents_from_table(...)` (backed by `src/ambr/_table_io.py`)
+    with duck-typed support for Polars `DataFrame`/`LazyFrame`,
+    `.parquet`/`.pq`/`.csv`/`.ipc`/`.feather`/`.ndjson`/`.jsonl` files,
+    Arrow PyCapsule sources as well as pre-PyCapsule PyArrow tables/batches and
+    DuckDB relations, pandas `DataFrame` (with no-`pyarrow` fallback),
+    GeoPandas `GeoDataFrame` (`geometry="centroid" | "drop" | "wkb"`), and
+    column mappings.
+  - Drops incoming `"step"` columns and renames incoming `"id"` to
+    `source_id_column` (default `"source_id"`, or drops when `None`), making
+    joins and `results.agents` round-trips straightforward.
+  - Added `examples/parquet_census_epidemic.py` and `docs/data_pipelines.rst`.
+- Docs and README:
+  - Updated `README.md` and `docs/index.rst` for `ambr[mesa]` Python 3.11+,
+    `am.animate`, `am.compare_modes`, `am.Memory`, `am.Network`,
+    `sbi_batch_calibrate`, `data_pipelines`, and Mesa Schelling / viewer
+    highlights.
+
 ## v0.11.1 - 2026-12-20
 
 - GPU fixes:

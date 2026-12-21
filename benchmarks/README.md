@@ -56,6 +56,19 @@ pip install -e '.[perf,gpu]'   # or cupy-cuda12x / cuda13x matching the driver
 python scripts/run_gpu_claims.py --quick
 ```
 
+### Simulation-Based Inference (`sbi`) benchmark
+
+`run_sbi_benchmark.py` measures GPU-batched simulator throughput, batch-size
+scaling, density-estimator / `sbi_device` speed, 100-outbreak SBC and empirical
+credible-interval coverage, amortized vs sequential 3-parameter NPE, and `sbi`
+vs `smac_batch_calibrate`. Recorded Tesla T4 results live in
+`results/sbi_calibration.json`.
+
+```bash
+pip install -e '.[sbi,gpu]'
+python benchmarks/run_sbi_benchmark.py --out benchmarks/results/sbi_calibration.json
+```
+
 ## Quick Start
 
 ```bash

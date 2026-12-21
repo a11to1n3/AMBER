@@ -13,10 +13,12 @@ NVIDIA GPU.**
 [Documentation](https://ambr.readthedocs.io/) ·
 [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html) ·
 [Examples](https://ambr.readthedocs.io/en/latest/examples/index.html) ·
+[Browser viewer](https://ambr.readthedocs.io/en/latest/viewer.html) ·
 [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html) ·
 [Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html) ·
 [Speeding up a Mesa model](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
 [Coming from AgentPy](https://ambr.readthedocs.io/en/latest/from_agentpy.html) ·
+[SBI calibration](https://ambr.readthedocs.io/en/latest/sbi_calibration.html) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
@@ -73,8 +75,9 @@ row ([protocol](https://ambr.readthedocs.io/en/latest/benchmarks.html#mesa-style
 
 **A Mesa model** can stay a Mesa model and run one step in AMBER's columns.
 With that step replaced, Mesa's Game of Life runs 14 to 20 times faster from
-10,000 cells, with the same results
-([how to](https://ambr.readthedocs.io/en/latest/mesa_adapter.html)).
+10,000 cells and Schelling's model 1.7 to 2.1 times faster from about 8,000
+households, with the same results, and `am.animate(model)` records Mesa models
+directly ([how to](https://ambr.readthedocs.io/en/latest/mesa_adapter.html)).
 
 ## Install
 
@@ -86,7 +89,8 @@ Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
 (pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba and SciPy),
 `ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames),
-`ambr[mesa]` (columns and the player for Mesa models), and
+`ambr[mesa]` (columns and the player for Mesa models; Python 3.11 or later),
+`ambr[sbi]` (Simulation-Based Inference with `sbi` and PyTorch over GPU ensembles), and
 `ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 To watch agents that have positions, `am.animate(model, steps=50)` runs the
@@ -107,6 +111,7 @@ More interactive notebooks:
 
 - [From Mesa to AMBER](https://ambr.readthedocs.io/en/latest/from_mesa.html), one step at a time: [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/from_mesa.ipynb)
 - [Spatial SEIR showcase](https://ambr.readthedocs.io/en/latest/examples/spatial_seir.html) (100k agents & sweep): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb)
+- [GPU calibration with `sbi`](https://ambr.readthedocs.io/en/latest/sbi_calibration.html) (batched GPU simulations & amortized posteriors): [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb)
 - [Case studies](https://ambr.readthedocs.io/en/latest/science/index.html), each with a notebook for Colab:
   [how big does an epidemic get?](https://ambr.readthedocs.io/en/latest/science/epidemic_size.html),
   [where would measles spread?](https://ambr.readthedocs.io/en/latest/science/measles_schools.html),
@@ -188,6 +193,9 @@ The run call chooses how a model executes:
 | `model.gpu().run()` | NVIDIA GPU through CuPy; batched columns stay on the device between steps |
 | `model.run(auto_batch=False)` | One Python call per agent, as a reference run |
 | `model.run(contract="check")` | Monitors reads and writes for activation-order effects |
+| `am.compare_modes(Model, params)` | Checks step-by-step parity across loop, vectorized CPU, and GPU modes |
+
+Call `self.stop()` inside `setup()`, `step()`, `update()`, or an agent method to end a run early.
 
 ## Features
 
@@ -206,9 +214,19 @@ The run call chooses how a model executes:
   `self.draw("event")` values that do not depend on activation order. The four
   timed GPU benchmark models use a counter-based generator internally
   ([keyed GPU draws](https://ambr.readthedocs.io/en/latest/api/gpu.html#keyed-random-draws)).
-- **Many runs**: `Experiment`, `ParallelRunner`, grid, random and SMAC search,
-  and `GPUEnsembleRunner` for many small runs in one GPU pass.
-- **Spaces**: grid, continuous and network environments.
+- **Many runs and calibration**: `Experiment`, `ParallelRunner`, grid,
+  random and SMAC search, `GPUEnsembleRunner` for many runs in one GPU
+  pass, `smac_batch_calibrate`, and Simulation-Based Inference with
+  `batch_simulate` / `sbi_batch_calibrate`
+  ([SBI guide](https://ambr.readthedocs.io/en/latest/sbi_calibration.html)).
+- **Spaces, networks and memory**: grid, continuous and network
+  environments, CSR `am.Network` for fast neighbor operations, and
+  fixed-window per-agent `am.Memory`.
+- **Mode parity**: `am.compare_modes(Model, params)` checks step-by-step
+  agreement across Python loop, vectorized CPU, and GPU runs.
+- **Browser viewer**: `am.animate(model, steps=...)` records AMBER or
+  Mesa models and plays them in Jupyter or a saved HTML file (three.js;
+  [viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html)).
 
 ## Performance
 

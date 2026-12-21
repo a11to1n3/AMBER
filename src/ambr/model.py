@@ -15,7 +15,7 @@ but filled by :mod:`ambr._id_index`; :meth:`_bump_id_version` invalidates them.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, NamedTuple, Type, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Type, Optional, Tuple, TYPE_CHECKING
 from collections import Counter, OrderedDict, defaultdict, deque
 from contextlib import contextmanager
 import abc
@@ -50,6 +50,7 @@ from .population import Population
 from ._deprecation import warn_deprecated
 from ._id_index import resolve_position, resolve_positions
 from ._dtypes import written_series
+from ._table_io import coerce_agent_table
 from .gpu import DeviceRNG, _is_cupy_array, to_host
 from .contract import (
     ContractCertificate,
@@ -4980,6 +4981,58 @@ class Model(BaseModel):
         null for the others.
         """
         return self._add_agents(n, agent_class, columns, None)
+
+    def add_agents_from_table(
+        self,
+        source: Any,
+        *,
+        agent_class: Optional[Type] = None,
+        columns: Optional[Sequence[str]] = None,
+        geometry: str = "centroid",
+        x_column: str = "x",
+        y_column: str = "y",
+        source_id_column: Optional[str] = "source_id",
+        **extra_columns: Any,
+    ):
+        """Bulk-create agents from an external table without manual row loops.
+
+        Accepted sources (all optional integrations are duck-typed with no new
+        hard dependencies):
+
+        - **Polars** ``DataFrame`` or ``LazyFrame`` (projection pushdown on
+          ``columns``).
+        - **File path** (``str`` or ``PathLike``): ``.parquet`` / ``.pq``,
+          ``.csv``, ``.ipc`` / ``.feather``, ``.ndjson`` / ``.jsonl``.
+        - **Arrow PyCapsule** source (``__arrow_c_stream__`` or
+          ``__arrow_c_array__``), including DuckDB relations and PyArrow tables.
+        - **pandas** ``DataFrame`` (falls back cleanly if ``pyarrow`` is absent).
+        - **GeoPandas** ``GeoDataFrame``: ``geometry="centroid"`` extracts
+          Point coordinates or Polygon centroids into ``x_column`` /
+          ``y_column``; ``"wkb"`` stores binary WKB; ``"drop"`` removes the
+          geometry column.
+        - **Column mapping** (``dict[str, sequence]``).
+
+        AMBER always assigns internal integer agent IDs and stamps ``self.t``
+        into ``step``: any incoming ``"step"`` column is dropped, and any
+        incoming ``"id"`` column is renamed to ``source_id_column`` (default
+        ``"source_id"``, or dropped when ``None``), which also round-trips
+        ``results.agents`` tables cleanly.
+
+        Extra keyword arguments are merged onto the loaded columns (scalars
+        broadcast; sequences must match the table height) and override any
+        same-named source column.
+        """
+        df = coerce_agent_table(
+            source,
+            columns=columns,
+            geometry=geometry,
+            x_column=x_column,
+            y_column=y_column,
+            source_id_column=source_id_column,
+        )
+        col_dict: Dict[str, Any] = {name: df[name] for name in df.columns}
+        col_dict.update(extra_columns)
+        return self._add_agents(df.height, agent_class, col_dict, None)
 
     def _add_agents(self, n: int, agent_class: Optional[Type], columns: Dict[str, Any], into: Any):
         """:meth:`add_agents`, with the new agents joining the agent list ``into``.

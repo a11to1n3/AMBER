@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ambr"
-version = "0.11.1"
+version = "0.12.0"
 description = "AMBER ABM: agent-based modeling in Python on Polars columns, with optional GPU execution"
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.10"
@@ -74,6 +74,11 @@ advanced = [
     "smac>=2.0.0,<3",
     "ConfigSpace>=0.7.1",
     "scikit-learn>=1.6.1,<1.9",
+]
+# Simulation-based inference (amortized/sequential NPE over GPU ensembles).
+sbi = [
+    "sbi>=0.23.0",
+    "torch>=2.0.0",
 ]
 # CPU acceleration (Apple Silicon / machines without CUDA). Optional.
 perf = [
@@ -182,4 +187,5 @@ files = [
     "src/ambr/tensor_lane.py",
     "src/ambr/network.py",
     "src/ambr/viewer.py",
+    "src/ambr/_table_io.py",
 ]
