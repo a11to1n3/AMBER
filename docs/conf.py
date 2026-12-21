@@ -133,8 +133,43 @@ def _link_public_name(app, env, node, contnode):
         env, node["refdoc"], app.builder, node["reftype"], target, node, contnode)
 
 
+def _write_llms_files(app, exception):
+    """Emit ``llms.txt`` and concatenated ``llms-full.txt`` for Read the Docs / LLMs."""
+    if exception is not None or app.builder.format != "html":
+        return
+    docs_dir = os.path.dirname(os.path.abspath(__file__))
+    llms_src = os.path.join(docs_dir, "llms.txt")
+    if not os.path.isfile(llms_src):
+        return
+    with open(llms_src, encoding="utf-8") as fh:
+        llms_text = fh.read().rstrip() + "\n"
+    with open(os.path.join(app.outdir, "llms.txt"), "w", encoding="utf-8") as fh:
+        fh.write(llms_text)
+
+    parts = [llms_text]
+    for name in (
+        "quickstart.rst",
+        "going_faster.rst",
+        "data_pipelines.rst",
+        "sbi_calibration.rst",
+        "hybrid_llm.rst",
+        "from_mesa.rst",
+        "mesa_adapter.rst",
+        "viewer.rst",
+        "reproducibility.rst",
+    ):
+        guide_path = os.path.join(docs_dir, name)
+        if os.path.isfile(guide_path):
+            with open(guide_path, encoding="utf-8") as fh:
+                content = fh.read().rstrip()
+            parts.append(f"\n---\n<!-- source: docs/{name} -->\n\n{content}\n")
+    with open(os.path.join(app.outdir, "llms-full.txt"), "w", encoding="utf-8") as fh:
+        fh.write("".join(parts))
+
+
 def setup(app):
     app.connect("build-finished", _record_viewer_example)
+    app.connect("build-finished", _write_llms_files)
     app.connect("missing-reference", _link_public_name)
 
 # -- Extension configuration -------------------------------------------------

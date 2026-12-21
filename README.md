@@ -241,6 +241,16 @@ fastest on all four workloads.
 [Protocol and other benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [the same rule in each framework](https://ambr.readthedocs.io/en/latest/comparison.html)
 
+## Using AMBER with AI coding assistants
+
+Give Claude Code, Cursor, Codex, or Gemini CLI accurate AMBER patterns with
+[`llms.txt`](https://ambr.readthedocs.io/en/latest/llms.txt)
+([`llms-full.txt`](https://ambr.readthedocs.io/en/latest/llms-full.txt)) or the
+cross-tool Agent Skill (`npx skills add a11to1n3/AMBER`, defined in
+[`skills/ambr/SKILL.md`](https://github.com/a11to1n3/AMBER/blob/main/skills/ambr/SKILL.md)).
+See also [Data pipelines](https://ambr.readthedocs.io/en/latest/data_pipelines.html)
+and [Hybrid LLM + ABM](https://ambr.readthedocs.io/en/latest/hybrid_llm.html).
+
 ## Citation
 
 ```bibtex
