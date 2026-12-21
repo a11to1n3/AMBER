@@ -79,6 +79,8 @@ from .gpu import GPU_AVAILABLE, get_array_module, to_device, to_host, require_gp
 from .gpu_ensemble import (
     GPUEnsembleRunner,
     BatchedWellMixedSIR,
+    BatchedNetworkSIR,
+    BatchedSpatialSEIR,
     SBICalibrationResult,
     batch_simulate,
     sbi_batch_calibrate,
@@ -111,7 +113,7 @@ from .scheduling import (
 try:
     __version__ = _metadata_version('ambr')
 except _PackageNotFoundError:
-    __version__ = '0.12.0'
+    __version__ = '0.13.0'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
 _VIEWER_EXPORTS = frozenset({"animate", "Recording"})
@@ -207,6 +209,8 @@ __all__ = [
     'scatter_add',
     'GPUEnsembleRunner',
     'BatchedWellMixedSIR',
+    'BatchedNetworkSIR',
+    'BatchedSpatialSEIR',
     'SBICalibrationResult',
     'batch_simulate',
     'sbi_batch_calibrate',

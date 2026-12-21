@@ -1,0 +1,21 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "AMBER ABM (ambr)",
+  "description": "Agent-based modeling in Python on a Polars columnar store, with automatic batching, CuPy GPU execution, Mesa 3 column acceleration, tabular population ingestion, and sbi calibration.",
+  "folders": [
+    "docs",
+    "skills/ambr"
+  ],
+  "excludeFolders": [
+    "docs/_build",
+    "docs/_static"
+  ],
+  "rules": [
+    "Use self.record_model(name, value) inside update(), not the deprecated self.record(...).",
+    "agents.array(col) is read-only on CPU; write back with self.agents.col = arr or self.agents.at[ids].set(...).",
+    "Create numeric agent columns in setup() for model.gpu().run(), use 0/1 integer flags instead of nullable Booleans, and call am.to_host(...) before passing device arrays to NumPy, Polars, or matplotlib.",
+    "ambr.mesa is Mesa 3 itself: call model.step() and use Mesa's DataCollector, not model.run() or record_model().",
+    "Use self.add_agents_from_table(...) to load Polars, Parquet, DuckDB, PyArrow, pandas, or GeoPandas populations; incoming 'step' is dropped and 'id' is renamed to source_id_column (default 'source_id').",
+    "Use am.batch_simulate and am.sbi_batch_calibrate (pip install 'ambr[sbi]') for Simulation-Based Inference on either batched GPU models (BatchedWellMixedSIR, BatchedNetworkSIR, BatchedSpatialSEIR) or ordinary am.Model subclasses."
+  ]
+}

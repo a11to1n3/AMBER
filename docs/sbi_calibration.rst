@@ -260,6 +260,91 @@ with ``|beta err| = 0.0050`` and ``|gamma err| = 0.0004``, while SMAC
 (512 sims, single point estimate, 8 × 64) took ``111.7s`` with
 ``|beta err| = 0.0123`` and ``|gamma err| = 0.0016``.
 
+Calibrating any ``am.Model`` subclass
+-------------------------------------
+
+Pass any :class:`~ambr.Model` subclass (not an instance) directly to
+:func:`~ambr.batch_simulate` or :func:`~ambr.sbi_batch_calibrate` to calibrate
+ordinary AMBER models without rewriting them into ``(B, N)`` tensor form.
+Set ``n_workers > 1`` to parallelize across CPU processes (the model class and
+``summary_fn`` must be defined at module scope), or ``model_device="gpu"`` for
+large single-run GPU models:
+
+.. code-block:: python
+
+   import numpy as np
+   import ambr as am
+
+   class SimpleSIR(am.Model):
+       def setup(self):
+           n = int(self.p.n)
+           status = np.zeros(n, dtype=np.int8)
+           status[: max(1, int(0.05 * n))] = 1
+           self.add_agents(n, status=status)
+
+       def step_vectorized(self):
+           st = self.agents.numpy("status").copy()
+           p_inf = float(self.p.beta) * float((st == 1).mean())
+           st[(st == 0) & (self.rng.random(len(st)) < p_inf)] = 1
+           st[(st == 1) & (self.rng.random(len(st)) < float(self.p.gamma))] = 2
+           self.agents.set(status=st)
+
+       def update(self):
+           st = self.agents.numpy("status")
+           self.record_model("i_frac", float((st == 1).mean()))
+
+   def summarize_run(results):
+       curve = results.model["i_frac"].to_numpy()
+       return np.array([curve.max(), curve.mean()], dtype=np.float32)
+
+   x = am.batch_simulate(
+       SimpleSIR,
+       np.array([[0.30, 0.10], [0.45, 0.08]], dtype=np.float32),
+       ["beta", "gamma"],
+       summarize_run,
+       n_agents=200,
+       steps=20,
+       seed=0,
+   )
+   print({"shape": x.shape})
+
+Network and spatial GPU templates
+---------------------------------
+
+In addition to :class:`~ambr.BatchedWellMixedSIR`, AMBER ships two ready-made
+``(B, N)`` templates that run on CuPy (GPU) or NumPy (CPU):
+
+* :class:`~ambr.BatchedNetworkSIR` — SIR contagion on a static sparse network
+  built from an :class:`~ambr.Network`, :class:`~ambr.NetworkEnvironment`,
+  NetworkX graph, ``(src, dst)`` tuple, ``(E, 2)`` edge list, or classmethods
+  ``erdos_renyi``, ``watts_strogatz``, and ``barabasi_albert``. Uses
+  ``scipy.sparse`` on CPU (with a pure-NumPy fallback) and
+  ``cupyx.scipy.sparse`` on GPU.
+* :class:`~ambr.BatchedSpatialSEIR` — cell-binned 2D torus SEIR epidemic with
+  Gaussian movement and optional per-run ``vax_rate`` and ``move_sigma``.
+
+.. code-block:: python
+
+   import numpy as np
+   import ambr as am
+
+   theta = np.array([[0.15, 0.10], [0.35, 0.08]], dtype=np.float32)
+   net_model = am.BatchedNetworkSIR.erdos_renyi(500, avg_degree=6.0, seed=0)
+   x_net = am.batch_simulate(
+       net_model, theta, ["beta", "gamma"],
+       lambda tr: np.column_stack([am.to_host(tr["I_frac"]).max(axis=1)]),
+       n_agents=500, steps=25, fixed_params={"i0_frac": 0.02}, seed=0,
+   )
+
+   spatial_model = am.BatchedSpatialSEIR(world=50.0, cells=20)
+   theta_seir = np.array([[0.35, 0.25, 0.10], [0.50, 0.25, 0.10]], dtype=np.float32)
+   x_spatial = am.batch_simulate(
+       spatial_model, theta_seir, ["beta", "sigma", "gamma"],
+       lambda tr: np.column_stack([am.to_host(tr["I_frac"]).max(axis=1)]),
+       n_agents=1_000, steps=25, fixed_params={"i0_frac": 0.02}, seed=0,
+   )
+   print({"net_shape": x_net.shape, "spatial_shape": x_spatial.shape})
+
 Interactive notebook
 --------------------
 

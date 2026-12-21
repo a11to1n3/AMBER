@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.13.0 - 2026-12-21
+
+- Simulation-Based Inference (`ambr[sbi]`):
+  - `batch_simulate` and `sbi_batch_calibrate` now accept any `am.Model`
+    subclass directly (not an instance), without rewriting it into `(B, N)`
+    tensor form. Supports in-process execution (`n_workers=1`), spawned
+    multiprocessing (`n_workers > 1` with picklability checks), custom
+    `n_agents_param`, `model_device` (`"cpu"` or `"gpu"`), and `run_kwargs`.
+  - Added `BatchedNetworkSIR` for SIR contagion on static sparse networks
+    (`am.Network`, `am.NetworkEnvironment`, NetworkX graphs, `(src, dst)`
+    tuples, `(E, 2)` edge lists, and `erdos_renyi`, `watts_strogatz`, and
+    `barabasi_albert` constructors), using `scipy.sparse` on CPU (with a
+    pure-NumPy fallback) and `cupyx.scipy.sparse` on GPU.
+  - Added `BatchedSpatialSEIR` for cell-binned 2D torus spatial SEIR with
+    Gaussian movement and optional per-run `vax_rate` and `move_sigma`.
+- AI coding assistants & hybrid LLM adoption:
+  - Added `docs/llms.txt` and an HTML-build hook generating `llms-full.txt`
+    for Read the Docs / LLMs.
+  - Added the cross-tool Agent Skill (`skills/ambr/SKILL.md` and
+    `skills/ambr/references/recipes.md`, installable via
+    `npx skills add a11to1n3/AMBER`).
+  - Added `examples/hybrid_llm_policy.py` and `docs/hybrid_llm.rst` showing
+    100k+ columnar agents steered periodically by a vendor-agnostic LLM
+    policymaker callback with deterministic fallback.
+  - Added `context7.json` and expanded the README introduction for the Agent
+    Skill and `llms.txt`.
+- Packaging:
+  - Bumped the `packaging/conda-forge/` recipe to `0.12.0` and excluded
+    `skills/` and `context7.json` from the sdist.
+
 ## v0.12.0 - 2026-12-20
 
 - Simulation-Based Inference (`ambr[sbi]`):

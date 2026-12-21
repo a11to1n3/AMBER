@@ -17,6 +17,7 @@ prune paper
 prune skills
 prune tests
 prune smac3_output
+exclude context7.json
 exclude paper.zip
 exclude PR_DESCRIPTIONS.md
 exclude architecture_diagram.png

@@ -23,12 +23,16 @@ tensor op over all B candidates at once.
 """
 
 from dataclasses import dataclass
+import concurrent.futures
 import inspect
+import multiprocessing
+import pickle
 import time
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as _np
 
+from .base import BaseModel
 from .gpu import GPU_AVAILABLE, get_array_module, to_host
 
 
@@ -133,35 +137,468 @@ class BatchedWellMixedSIR:
         return {"I_frac": (state["status"] == self.INFECTED).mean(axis=1)}
 
 
+def _is_ambr_model_class(model: Any) -> bool:
+    """Return True when ``model`` is an ``am.Model`` / ``BaseModel`` subclass."""
+    return isinstance(model, type) and issubclass(model, BaseModel)
+
+
+def _run_single_ambr_model(
+    task: Tuple[type, Dict[str, Any], Callable[[Any], Any], str, Optional[Dict[str, Any]]],
+) -> _np.ndarray:
+    """Top-level picklable worker that evaluates one ``am.Model`` run."""
+    model_cls, run_params, summary_fn, model_device, run_kwargs = task
+    instance = model_cls(run_params)
+    if model_device == "gpu":
+        instance = instance.gpu()
+    results = instance.run(**(run_kwargs or {}))
+    summary = _to_numpy_float32(summary_fn(results))
+    if summary.ndim == 0:
+        return summary.reshape(1)
+    if summary.ndim == 1:
+        return summary
+    if summary.ndim == 2 and summary.shape[0] == 1:
+        return summary[0]
+    raise ValueError(
+        "summary_fn must return a scalar, (K,), or (1, K) array for am.Model runs, "
+        f"got shape {summary.shape}"
+    )
+
+
+def _batch_simulate_ambr_model(
+    model_cls: type,
+    arr: _np.ndarray,
+    names: list[str],
+    summary_fn: Callable[[Any], Any],
+    n_agents: Optional[int],
+    steps: Optional[int],
+    *,
+    fixed_params: Optional[Dict[str, Any]],
+    seed: int,
+    n_workers: int,
+    n_agents_param: str,
+    model_device: str,
+    run_kwargs: Optional[Dict[str, Any]],
+    single: bool,
+) -> _np.ndarray:
+    """Evaluate an ordinary ``am.Model`` subclass over parameter matrix ``arr``."""
+    if n_workers < 1:
+        raise ValueError(f"n_workers must be >= 1, got {n_workers}")
+    if model_device not in ("cpu", "gpu"):
+        raise ValueError(f"model_device must be 'cpu' or 'gpu', got {model_device!r}")
+
+    fixed = dict(fixed_params or {})
+    tasks: list[Tuple[type, Dict[str, Any], Callable[[Any], Any], str, Optional[Dict[str, Any]]]] = []
+    for i in range(arr.shape[0]):
+        run_params: Dict[str, Any] = dict(fixed)
+        if n_agents is not None and n_agents_param not in run_params and n_agents_param not in names:
+            run_params[n_agents_param] = int(n_agents)
+        if steps is not None and "steps" not in names:
+            run_params["steps"] = int(steps)
+        for j, nm in enumerate(names):
+            run_params[nm] = float(arr[i, j])
+        run_params["seed"] = int(seed) + i
+        run_params.setdefault("show_progress", False)
+        tasks.append((model_cls, run_params, summary_fn, model_device, run_kwargs))
+
+    if n_workers == 1:
+        rows = [_run_single_ambr_model(task) for task in tasks]
+    else:
+        try:
+            pickle.dumps((model_cls, summary_fn, fixed, run_kwargs))
+        except (pickle.PicklingError, AttributeError, TypeError) as exc:
+            raise TypeError(
+                "Parallel am.Model simulation (n_workers > 1) requires the model class, "
+                "summary_fn, fixed_params, and run_kwargs to be picklable (defined at module "
+                "top level). Define them at module scope or pass n_workers=1."
+            ) from exc
+        ctx = multiprocessing.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=n_workers, mp_context=ctx
+        ) as pool:
+            rows = list(pool.map(_run_single_ambr_model, tasks))
+
+    n_features = int(rows[0].shape[0])
+    for row in rows[1:]:
+        if row.shape[0] != n_features:
+            raise ValueError(
+                f"summary_fn returned inconsistent feature count: {row.shape[0]} vs {n_features}"
+            )
+    out = _np.stack(rows, axis=0).astype(_np.float32, copy=False)
+    return out[0] if single else out
+
+
+def _normalize_network_edges(
+    edges: Any,
+    *,
+    n_nodes: Optional[int] = None,
+    directed: Optional[bool] = None,
+) -> Tuple[int, bool, _np.ndarray, _np.ndarray]:
+    """Normalize AMBER, NetworkX, or edge-list inputs into deduplicated ``int32`` CSR edges."""
+    if hasattr(edges, "graph") and hasattr(edges.graph, "edges") and hasattr(edges.graph, "nodes"):
+        edges = edges.graph
+
+    if hasattr(edges, "_rows") and hasattr(edges, "_directed"):
+        row_data = edges._rows("out")
+        src = _np.asarray(row_data["rows"], dtype=_np.int64)
+        dst = _np.asarray(row_data["indices"], dtype=_np.int64)
+        inferred_n = len(row_data["ids"])
+        is_dir = bool(edges._directed) if directed is None else bool(directed)
+        resolved_n = inferred_n if n_nodes is None else int(n_nodes)
+    elif hasattr(edges, "nodes") and hasattr(edges, "edges") and hasattr(edges, "is_directed"):
+        nodes = list(edges.nodes())
+        node_map = {node: idx for idx, node in enumerate(nodes)}
+        raw_pairs = [(node_map[u], node_map[v]) for u, v in edges.edges()]
+        if raw_pairs:
+            pair_arr = _np.asarray(raw_pairs, dtype=_np.int64)
+            src, dst = pair_arr[:, 0], pair_arr[:, 1]
+        else:
+            src = _np.empty(0, dtype=_np.int64)
+            dst = _np.empty(0, dtype=_np.int64)
+        is_dir = bool(edges.is_directed()) if directed is None else bool(directed)
+        resolved_n = len(nodes) if n_nodes is None else int(n_nodes)
+    elif isinstance(edges, tuple) and len(edges) == 2:
+        src = _np.asarray(edges[0], dtype=_np.int64).reshape(-1)
+        dst = _np.asarray(edges[1], dtype=_np.int64).reshape(-1)
+        if src.shape != dst.shape:
+            raise ValueError(
+                f"edge source and target arrays must have the same length, got {src.shape} and {dst.shape}"
+            )
+        is_dir = False if directed is None else bool(directed)
+        if n_nodes is not None:
+            resolved_n = int(n_nodes)
+        elif src.size:
+            resolved_n = int(max(int(src.max()), int(dst.max()))) + 1
+        else:
+            raise ValueError("n_nodes must be provided when constructing from an empty edge list")
+    else:
+        pair_arr = _np.asarray(edges, dtype=_np.int64)
+        if pair_arr.size == 0:
+            src = _np.empty(0, dtype=_np.int64)
+            dst = _np.empty(0, dtype=_np.int64)
+        elif pair_arr.ndim == 2 and pair_arr.shape[1] == 2:
+            src, dst = pair_arr[:, 0], pair_arr[:, 1]
+        else:
+            raise ValueError(
+                "edges must be an am.Network, NetworkEnvironment, NetworkX graph, "
+                "(src, dst) 2-tuple, or shape (E, 2) sequence of pairs"
+            )
+        is_dir = False if directed is None else bool(directed)
+        if n_nodes is not None:
+            resolved_n = int(n_nodes)
+        elif src.size:
+            resolved_n = int(max(int(src.max()), int(dst.max()))) + 1
+        else:
+            raise ValueError("n_nodes must be provided when constructing from an empty edge list")
+
+    if resolved_n < 1:
+        raise ValueError(f"n_nodes must be >= 1, got {resolved_n}")
+    if src.size:
+        if int(src.min()) < 0 or int(dst.min()) < 0:
+            raise ValueError("edge endpoints must be non-negative")
+        if int(src.max()) >= resolved_n or int(dst.max()) >= resolved_n:
+            raise ValueError(f"edge endpoints must lie in [0, {resolved_n})")
+        keep = src != dst
+        src, dst = src[keep], dst[keep]
+    if src.size and not is_dir:
+        src, dst = _np.concatenate([src, dst]), _np.concatenate([dst, src])
+    if src.size:
+        keys = src * resolved_n + dst
+        uniq = _np.unique(keys)
+        src_i32 = (uniq // resolved_n).astype(_np.int32)
+        dst_i32 = (uniq % resolved_n).astype(_np.int32)
+    else:
+        src_i32 = _np.empty(0, dtype=_np.int32)
+        dst_i32 = _np.empty(0, dtype=_np.int32)
+    return resolved_n, is_dir, src_i32, dst_i32
+
+
+class BatchedNetworkSIR:
+    """Reference batched model: SIR contagion on a static sparse network.
+
+    Accepts an :class:`~ambr.Network`, :class:`~ambr.NetworkEnvironment`,
+    NetworkX graph, ``(src, dst)`` tuple of 1D arrays, or ``(E, 2)`` edge list.
+    Uses ``scipy.sparse`` on CPU (with pure-NumPy fallback when SciPy is absent)
+    and ``cupyx.scipy.sparse`` on GPU to count infected neighbors across all
+    ``B`` simulations in one sparse matrix multiply per step.
+    """
+
+    S = 0
+    INFECTED = 1
+    R = 2
+
+    def __init__(
+        self,
+        edges: Any,
+        *,
+        n_nodes: Optional[int] = None,
+        directed: Optional[bool] = None,
+    ):
+        self.n_nodes, self.directed, self._src, self._dst = _normalize_network_edges(
+            edges, n_nodes=n_nodes, directed=directed
+        )
+        self._cpu_csr: Any = None
+        self._gpu_csr: Any = None
+
+    @classmethod
+    def erdos_renyi(
+        cls, n_nodes: int, avg_degree: float = 6.0, *, seed: int = 0
+    ) -> "BatchedNetworkSIR":
+        """Build a batched SIR model on an Erdos-Renyi random graph."""
+        import networkx as nx
+
+        p = min(max(float(avg_degree) / max(n_nodes - 1, 1), 0.0), 1.0)
+        return cls(nx.erdos_renyi_graph(n_nodes, p, seed=seed), n_nodes=n_nodes)
+
+    @classmethod
+    def watts_strogatz(
+        cls, n_nodes: int, k: int = 6, p: float = 0.1, *, seed: int = 0
+    ) -> "BatchedNetworkSIR":
+        """Build a batched SIR model on a Watts-Strogatz small-world graph."""
+        import networkx as nx
+
+        return cls(nx.watts_strogatz_graph(n_nodes, k, p, seed=seed), n_nodes=n_nodes)
+
+    @classmethod
+    def barabasi_albert(
+        cls, n_nodes: int, m: int = 3, *, seed: int = 0
+    ) -> "BatchedNetworkSIR":
+        """Build a batched SIR model on a Barabasi-Albert preferential-attachment graph."""
+        import networkx as nx
+
+        return cls(nx.barabasi_albert_graph(n_nodes, m, seed=seed), n_nodes=n_nodes)
+
+    def _infected_neighbor_counts(self, xp: Any, infected_mask: Any) -> Any:
+        B, N = infected_mask.shape
+        if self._src.size == 0:
+            return xp.zeros((B, N), dtype=xp.float32)
+
+        infected_f = infected_mask.astype(xp.float32)
+        if getattr(xp, "__name__", "") == "cupy":
+            import cupyx.scipy.sparse as cpsp
+
+            if self._gpu_csr is None:
+                ones = xp.ones(self._src.size, dtype=xp.float32)
+                self._gpu_csr = cpsp.csr_matrix(
+                    (ones, (xp.asarray(self._dst), xp.asarray(self._src))),
+                    shape=(N, N),
+                    dtype=xp.float32,
+                )
+            return (self._gpu_csr @ infected_f.T).T
+
+        if self._cpu_csr is None:
+            try:
+                from scipy.sparse import csr_matrix
+
+                ones_np = _np.ones(self._src.size, dtype=_np.float32)
+                self._cpu_csr = csr_matrix(
+                    (ones_np, (self._dst, self._src)),
+                    shape=(N, N),
+                    dtype=_np.float32,
+                )
+            except ImportError:
+                self._cpu_csr = False
+
+        if self._cpu_csr is not False:
+            return _np.asarray((self._cpu_csr @ infected_f.T).T, dtype=_np.float32)
+
+        counts = _np.empty((B, N), dtype=_np.float32)
+        for b in range(B):
+            counts[b] = _np.bincount(self._dst[infected_mask[b, self._src]], minlength=N)
+        return counts
+
+    def setup(self, B, N, params, rng):
+        if int(N) != self.n_nodes:
+            raise ValueError(
+                f"BatchedNetworkSIR expects n_agents={self.n_nodes} matching the graph, got {N}"
+            )
+        xp = _module_for(params["i0_frac"])
+        i0 = xp.clip(params["i0_frac"], xp.float32(0.0), xp.float32(1.0))
+        seeded = rng.random((B, N), dtype=xp.float32) < i0
+        empty = (i0.reshape(B) > 0) & (seeded.sum(axis=1) == 0)
+        if bool(empty.any()):
+            fallback_idx = rng.integers(0, N, size=B)
+            rows = xp.arange(B)
+            seeded = seeded.copy()
+            seeded[rows[empty], fallback_idx[empty]] = True
+        return {
+            "status": xp.where(seeded, xp.int8(self.INFECTED), xp.int8(self.S)),
+            "N": N,
+        }
+
+    def step(self, state, params, rng):
+        xp = _module_for(state["status"])
+        status = state["status"]
+        counts = self._infected_neighbor_counts(xp, status == self.INFECTED)
+        one = xp.float32(1.0)
+        beta = xp.clip(params["beta"], xp.float32(0.0), one)
+        p_inf = xp.where(counts > 0, one - xp.power(one - beta, counts), xp.float32(0.0))
+        new_inf = (status == self.S) & (rng.random(status.shape, dtype=xp.float32) < p_inf)
+        new_rec = (status == self.INFECTED) & (
+            rng.random(status.shape, dtype=xp.float32) < params["gamma"]
+        )
+        status = xp.where(new_inf, xp.int8(self.INFECTED), status)
+        status = xp.where(new_rec, xp.int8(self.R), status)
+        return {"status": status, "N": state["N"]}
+
+    def record(self, state):
+        st = state["status"]
+        return {
+            "S_frac": (st == self.S).mean(axis=1),
+            "I_frac": (st == self.INFECTED).mean(axis=1),
+            "R_frac": (st == self.R).mean(axis=1),
+        }
+
+
+class BatchedSpatialSEIR:
+    """Reference batched model: cell-binned 2D torus spatial SEIR with vaccination.
+
+    Agents move with Gaussian steps on a periodic ``world × world`` square and
+    face infection from all infected agents sharing the same grid cell. Per-run
+    ``beta``, ``sigma``, ``gamma``, ``i0_frac`` are required; ``vax_rate`` and
+    ``move_sigma`` may be supplied per run or set on the constructor.
+    """
+
+    S = 0
+    EXPOSED = 1
+    INFECTED = 2
+    RECOVERED = 3
+
+    def __init__(
+        self,
+        *,
+        world: float = 100.0,
+        cells: int = 50,
+        move_sigma: float = 0.8,
+        vax_rate: float = 0.0,
+    ):
+        if float(world) <= 0.0:
+            raise ValueError(f"world must be > 0, got {world}")
+        if int(cells) < 1:
+            raise ValueError(f"cells must be >= 1, got {cells}")
+        if float(move_sigma) < 0.0:
+            raise ValueError(f"move_sigma must be >= 0, got {move_sigma}")
+        if not (0.0 <= float(vax_rate) <= 1.0):
+            raise ValueError(f"vax_rate must lie in [0, 1], got {vax_rate}")
+        self.world = float(world)
+        self.cells = int(cells)
+        self.move_sigma = float(move_sigma)
+        self.vax_rate = float(vax_rate)
+
+    def setup(self, B, N, params, rng):
+        xp = _module_for(params["i0_frac"])
+        vax = (
+            xp.clip(params["vax_rate"], xp.float32(0.0), xp.float32(1.0))
+            if "vax_rate" in params
+            else xp.full((B, 1), self.vax_rate, dtype=xp.float32)
+        )
+        i0 = xp.clip(params["i0_frac"], xp.float32(0.0), xp.float32(1.0))
+        u = rng.random((B, N), dtype=xp.float32)
+        is_vax = u < vax
+        is_inf = (~is_vax) & (u < (vax + i0))
+        need_seed = (i0.reshape(B) > 0) & (vax.reshape(B) < 1.0) & (is_inf.sum(axis=1) == 0)
+        if bool(need_seed.any()):
+            masked_u = xp.where(is_vax, xp.float32(2.0), u)
+            best = xp.argmin(masked_u, axis=1)
+            idx = xp.arange(N, dtype=xp.int64).reshape(1, N)
+            is_inf = is_inf | (need_seed.reshape(B, 1) & (idx == best.reshape(B, 1)))
+        status = xp.where(
+            is_vax,
+            xp.int8(self.RECOVERED),
+            xp.where(is_inf, xp.int8(self.INFECTED), xp.int8(self.S)),
+        )
+        x = rng.random((B, N), dtype=xp.float32) * xp.float32(self.world)
+        y = rng.random((B, N), dtype=xp.float32) * xp.float32(self.world)
+        return {"status": status, "x": x, "y": y, "N": N}
+
+    def step(self, state, params, rng):
+        xp = _module_for(state["status"])
+        status = state["status"]
+        B, N = status.shape
+        world = xp.float32(self.world)
+        move_sigma = (
+            params["move_sigma"] if "move_sigma" in params else xp.float32(self.move_sigma)
+        )
+        x = (state["x"] + rng.standard_normal((B, N), dtype=xp.float32) * move_sigma) % world
+        y = (state["y"] + rng.standard_normal((B, N), dtype=xp.float32) * move_sigma) % world
+
+        scale = xp.float32(self.cells / self.world)
+        cx = xp.clip((x * scale).astype(xp.int32), 0, self.cells - 1)
+        cy = xp.clip((y * scale).astype(xp.int32), 0, self.cells - 1)
+        cell_idx = cx * self.cells + cy
+        num_cells = self.cells * self.cells
+        offsets = (xp.arange(B, dtype=xp.int32) * num_cells).reshape(B, 1)
+        flat_cells = (cell_idx + offsets).ravel()
+        inf_mask = (status == self.INFECTED).ravel()
+        infected_per_cell = xp.bincount(flat_cells[inf_mask], minlength=B * num_cells)
+        local_infected = infected_per_cell[flat_cells].reshape(B, N).astype(xp.float32)
+
+        one = xp.float32(1.0)
+        beta = xp.clip(params["beta"], xp.float32(0.0), one)
+        p_inf = xp.where(
+            local_infected > 0, one - xp.power(one - beta, local_infected), xp.float32(0.0)
+        )
+        d = rng.random((B, N), dtype=xp.float32)
+        new_e = (status == self.S) & (d < p_inf)
+        new_i = (status == self.EXPOSED) & (d < params["sigma"])
+        new_r = (status == self.INFECTED) & (d < params["gamma"])
+        next_status = xp.where(new_e, xp.int8(self.EXPOSED), status)
+        next_status = xp.where(new_i, xp.int8(self.INFECTED), next_status)
+        next_status = xp.where(new_r, xp.int8(self.RECOVERED), next_status)
+        return {"status": next_status, "x": x, "y": y, "N": state["N"]}
+
+    def record(self, state):
+        st = state["status"]
+        return {
+            "S_frac": (st == self.S).mean(axis=1),
+            "E_frac": (st == self.EXPOSED).mean(axis=1),
+            "I_frac": (st == self.INFECTED).mean(axis=1),
+            "R_frac": (st == self.RECOVERED).mean(axis=1),
+        }
+
+
 def batch_simulate(
     model,
     theta: Any,
     param_names: Sequence[str],
-    summary_fn: Callable[[Dict], Any],
-    n_agents: int,
-    steps: int,
+    summary_fn: Callable[[Any], Any],
+    n_agents: Optional[int] = None,
+    steps: Optional[int] = None,
     *,
     batch_size: int = 256,
-    fixed_params: Optional[Dict[str, float]] = None,
+    fixed_params: Optional[Dict[str, Any]] = None,
     seed: int = 0,
     prefer_gpu: bool = True,
+    n_workers: int = 1,
+    n_agents_param: str = "n",
+    model_device: str = "cpu",
+    run_kwargs: Optional[Dict[str, Any]] = None,
 ) -> _np.ndarray:
-    """Evaluate a batched model on parameter matrix ``theta`` in GPU-sized chunks.
+    """Evaluate a batched model or an ``am.Model`` subclass on parameter matrix ``theta``.
 
     Works with NumPy arrays, Python sequences, CuPy arrays, or PyTorch tensors
     without requiring ``torch`` or ``sbi`` to be installed.
 
     Args:
-        model: a batched model implementing ``setup``, ``step``, and ``record``.
+        model: either a batched model implementing ``setup``, ``step``, and
+            ``record`` (run via :class:`GPUEnsembleRunner`), or an
+            :class:`~ambr.Model` subclass (run per parameter vector with
+            optional multiprocessing via ``n_workers``).
         theta: 1D ``(D,)`` or 2D ``(M, D)`` array-like of parameter vectors.
         param_names: names corresponding to the ``D`` columns of ``theta``.
-        summary_fn: ``trajectories -> (B, K)`` (or ``(B,)``) summary statistics.
-        n_agents: number of agents per simulation.
-        steps: number of time steps per simulation.
-        batch_size: maximum number of simulations per device pass.
+        summary_fn: for batched models, ``trajectories -> (B, K)`` (or ``(B,)``);
+            for ``am.Model`` subclasses, ``results -> (K,)`` / scalar / ``(1, K)``.
+        n_agents: number of agents per simulation (required for batched models;
+            optional for ``am.Model`` subclasses).
+        steps: number of time steps per simulation (required for batched models;
+            optional for ``am.Model`` subclasses).
+        batch_size: maximum number of simulations per device pass (batched models).
         fixed_params: parameters held constant across all simulations.
-        seed: base RNG seed; chunk ``i`` runs with ``seed + i``.
-        prefer_gpu: use CuPy when available if ``True``, else force NumPy.
+        seed: base RNG seed; chunk ``i`` (or run ``i``) uses ``seed + i``.
+        prefer_gpu: use CuPy when available if ``True``, else force NumPy (batched models).
+        n_workers: worker processes for ``am.Model`` subclasses (``1`` runs in-process).
+        n_agents_param: parameter key receiving ``n_agents`` for ``am.Model`` subclasses.
+        model_device: ``"cpu"`` or ``"gpu"`` for ``am.Model`` subclasses.
+        run_kwargs: extra keyword arguments forwarded to ``model.run(...)``.
 
     Returns:
         ``float32`` NumPy array of shape ``(K,)`` for 1D ``theta`` or ``(M, K)``
@@ -186,6 +623,33 @@ def batch_simulate(
     if arr.shape[0] == 0:
         raise ValueError("theta must contain at least one parameter vector")
 
+    if isinstance(model, BaseModel):
+        raise TypeError(
+            "Pass the am.Model subclass itself (e.g. MyModel), not an instance, "
+            "to batch_simulate / sbi_batch_calibrate."
+        )
+    if _is_ambr_model_class(model):
+        return _batch_simulate_ambr_model(
+            model,
+            arr,
+            names,
+            summary_fn,
+            n_agents,
+            steps,
+            fixed_params=fixed_params,
+            seed=seed,
+            n_workers=n_workers,
+            n_agents_param=n_agents_param,
+            model_device=model_device,
+            run_kwargs=run_kwargs,
+            single=single,
+        )
+
+    if n_agents is None or int(n_agents) < 1:
+        raise ValueError(f"n_agents must be >= 1 for batched models, got {n_agents}")
+    if steps is None or int(steps) < 1:
+        raise ValueError(f"steps must be >= 1 for batched models, got {steps}")
+
     runner = GPUEnsembleRunner(model)
     fixed = fixed_params or {}
     chunks: list[_np.ndarray] = []
@@ -199,7 +663,7 @@ def batch_simulate(
             params[k] = _np.full(size, v, dtype=_np.float32)
 
         trajectories = runner.run(
-            n_agents, steps, params, seed=seed + chunk_idx, prefer_gpu=prefer_gpu
+            int(n_agents), int(steps), params, seed=seed + chunk_idx, prefer_gpu=prefer_gpu
         )
         summary = _to_numpy_float32(summary_fn(trajectories))
         if summary.ndim == 1:
@@ -281,15 +745,15 @@ def _resolve_sbi_density_estimator(spec: Any) -> Any:
 def sbi_batch_calibrate(
     model,
     param_bounds: Dict[str, Tuple[float, float]],
-    summary_fn: Callable[[Dict], Any],
+    summary_fn: Callable[[Any], Any],
     observed: Any,
-    n_agents: int,
-    steps: int,
+    n_agents: Optional[int] = None,
+    steps: Optional[int] = None,
     *,
     num_simulations: int = 2000,
     rounds: int = 1,
     batch_size: int = 256,
-    fixed_params: Optional[Dict[str, float]] = None,
+    fixed_params: Optional[Dict[str, Any]] = None,
     num_posterior_samples: int = 2000,
     density_estimator: Any = "nsf",
     training_kwargs: Optional[Dict[str, Any]] = None,
@@ -297,15 +761,21 @@ def sbi_batch_calibrate(
     prefer_gpu: bool = True,
     sbi_device: str = "cpu",
     quiet: bool = True,
+    n_workers: int = 1,
+    n_agents_param: str = "n",
+    model_device: str = "cpu",
+    run_kwargs: Optional[Dict[str, Any]] = None,
 ) -> SBICalibrationResult:
-    """Calibrate a batched AMBER model using Simulation-Based Inference (NPE).
+    """Calibrate a batched or ordinary AMBER model using Simulation-Based Inference (NPE).
 
-    Uses ``sbi``'s Neural Posterior Estimation (``NPE``) with AMBER's
-    :class:`GPUEnsembleRunner` supplying batched ``(batch_size, n_agents)``
-    simulations. With ``rounds=1``, the resulting posterior is amortized and can
-    be re-queried on new observations with zero additional simulations via
-    ``result.posterior.sample((n,), x=new_obs)``. With ``rounds > 1``, it runs
-    sequential NPE focused around ``observed``.
+    Uses ``sbi``'s Neural Posterior Estimation (``NPE``) with either AMBER's
+    :class:`GPUEnsembleRunner` (for batched models such as
+    :class:`BatchedWellMixedSIR`, :class:`BatchedNetworkSIR`, or
+    :class:`BatchedSpatialSEIR`) or any :class:`~ambr.Model` subclass (run via
+    ``n_workers`` processes). With ``rounds=1``, the resulting posterior is
+    amortized and can be re-queried on new observations with zero additional
+    simulations via ``result.posterior.sample((n,), x=new_obs)``. With
+    ``rounds > 1``, it runs sequential NPE focused around ``observed``.
 
     Requires the optional ``sbi`` extra: ``pip install 'ambr[sbi]'``.
     """
@@ -398,6 +868,10 @@ def sbi_batch_calibrate(
             fixed_params=fixed_params,
             seed=seed + round_idx * 1_000_003,
             prefer_gpu=prefer_gpu,
+            n_workers=n_workers,
+            n_agents_param=n_agents_param,
+            model_device=model_device,
+            run_kwargs=run_kwargs,
         )
         sim_seconds += time.perf_counter() - t0
 
@@ -442,6 +916,11 @@ def sbi_batch_calibrate(
     theta_all = _np.concatenate(all_theta, axis=0)
     x_all = _np.concatenate(all_x, axis=0)
 
+    sim_device = (
+        ("gpu" if (model_device == "gpu" and GPU_AVAILABLE) else "cpu")
+        if _is_ambr_model_class(model)
+        else ("gpu" if (prefer_gpu and GPU_AVAILABLE) else "cpu")
+    )
     return SBICalibrationResult(
         param_names=names,
         samples=samples,
@@ -456,7 +935,7 @@ def sbi_batch_calibrate(
         rounds=rounds,
         simulation_seconds=sim_seconds,
         training_seconds=train_seconds,
-        device="gpu" if (prefer_gpu and GPU_AVAILABLE) else "cpu",
+        device=sim_device,
     )
 
 
