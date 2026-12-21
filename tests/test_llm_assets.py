@@ -132,3 +132,15 @@ def test_skill_dir_is_excluded_from_sdist():
 @pytest.mark.parametrize("name", ["llms.txt", "hybrid_llm.rst"])
 def test_docs_files_present(name: str):
     assert (ROOT / "docs" / name).is_file()
+
+
+def test_readme_introduces_agent_skill_and_llms_txt():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for needle in (
+        "npx skills add a11to1n3/AMBER",
+        "skills/ambr/SKILL.md",
+        "https://ambr.readthedocs.io/en/latest/llms.txt",
+        "https://ambr.readthedocs.io/en/latest/llms-full.txt",
+        "#using-amber-with-ai-coding-assistants",
+    ):
+        assert needle in readme, needle
