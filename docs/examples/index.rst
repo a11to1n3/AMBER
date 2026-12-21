@@ -478,6 +478,13 @@ These scripts print their results and have no picture here.
 
    - Script: ``examples/parquet_census_epidemic.py``
 
+**Hybrid LLM policymaker**
+   Simulates 100,000 households in vectorized AMBER columns steered every
+   7 days by a vendor-agnostic ``policy_fn`` callback (deterministic fallback
+   included; zero LLM SDK dependencies). See :doc:`../hybrid_llm`.
+
+   - Script: ``examples/hybrid_llm_policy.py``
+
 **Ensemble / SMAC smoke**
    GPU/CPU ensemble always; SMAC path skipped without
    ``ambr[advanced]``.

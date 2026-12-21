@@ -141,6 +141,7 @@ Table of Contents
    going_faster
    sbi_calibration
    data_pipelines
+   hybrid_llm
    environments_schelling
    tutorial
    reproducibility
