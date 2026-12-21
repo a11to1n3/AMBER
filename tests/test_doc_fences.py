@@ -38,6 +38,7 @@ DOC_PATHS = [
     "docs/going_faster.rst",
     "docs/sbi_calibration.rst",
     "docs/data_pipelines.rst",
+    "docs/hybrid_llm.rst",
     "docs/from_agentpy.rst",
     "docs/from_mesa.rst",
     "docs/mesa_adapter.rst",
@@ -76,6 +77,7 @@ FRAGMENT_ALLOWLIST = {
     "docs/api/optimization.rst:3",  # bayesian needs advanced extra + prior
     "docs/data_pipelines.rst:1",  # optional duckdb dependency
     "docs/data_pipelines.rst:2",  # optional geopandas dependency
+    "docs/hybrid_llm.rst:1",  # optional openai SDK snippet
     # Method-only / predicate demos without a Model shell.
     "docs/quickstart.rst:2",
     "docs/quickstart.rst:3",

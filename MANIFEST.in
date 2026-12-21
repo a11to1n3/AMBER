@@ -14,6 +14,7 @@ prune docs
 prune examples
 prune packaging
 prune paper
+prune skills
 prune tests
 prune smac3_output
 exclude paper.zip

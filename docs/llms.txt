@@ -1,0 +1,43 @@
+# AMBER ABM
+
+> Agent-based modeling in Python on a Polars columnar store. Write ordinary
+> agent methods or whole-column operations; run on CPU (loop or vectorized
+> Polars), on an NVIDIA GPU (CuPy), or accelerate individual steps inside
+> existing Mesa 3 models. Unrelated to the Amber molecular dynamics package.
+
+## Install & Extras
+
+- Core: `pip install ambr` (Python 3.10–3.14; installs Polars >=1.18, NumPy >=1.21, NetworkX >=2.6)
+- NVIDIA GPU: `pip install 'ambr[gpu]'` (CuPy; or CUDA-matched wheel such as `cupy-cuda13x`)
+- CPU JIT acceleration (Mac / no-CUDA): `pip install 'ambr[perf]'` (Numba + SciPy)
+- Mesa 3 bridge: `pip install 'ambr[mesa]'` (Mesa >=3.2; Python 3.11+)
+- Simulation-Based Inference: `pip install 'ambr[sbi]'` (`sbi` + PyTorch)
+- Data / plots / SMAC: `ambr[pandas]`, `ambr[viz]`, `ambr[advanced]` (SMAC + RandomForest)
+
+## Core Mental Model & Gotchas
+
+- **Single Polars table:** Every agent is a row; write vectorized updates in `step_vectorized()` (preferred automatically by `run()`) or `step()` using `self.agents.where(...)`, `self.agents.at[ids].scatter_add(...)`, and `self.agents.set(...)`.
+- **Read-only CPU arrays:** `self.agents.array(col)` returns a read-only NumPy snapshot on CPU. Never mutate it in place on CPU; write back with `self.agents.col = new_array` or `.at[ids].set(...)`.
+- **Recording:** Call `self.record_model("name", value)` inside `update()` (not the older `self.record(...)` alias).
+- **GPU execution:** `model.gpu().run()` keeps numeric columns created in `setup()` device-resident in CuPy. Store GPU flags as `0`/`1` integers (not nullable Booleans), and call `am.to_host(x)` before passing device arrays to NumPy, Polars, or matplotlib.
+- **Mesa 3 bridge:** `ambr.mesa` IS Mesa 3 itself. Models imported from `ambr.mesa` use `model.step()` and Mesa's `DataCollector` — NOT `model.run()` or `self.record_model()`. Accelerate synchronous bottleneck steps with `with ambr.mesa.columns(self.agents, "state") as a:`.
+- **Tabular data ingestion:** Load Polars `DataFrame`/`LazyFrame`, Parquet/CSV/IPC/NDJSON files, Arrow PyCapsule or pre-PyCapsule PyArrow tables/batches, DuckDB relations, pandas DataFrames, or GeoPandas GeoDataFrames directly via `self.add_agents_from_table(source, ...)`. Incoming `"step"` is dropped and `"id"` is renamed to `source_id_column` (default `"source_id"`).
+- **Calibration (`sbi`):** Use `am.batch_simulate(...)` (no `torch`/`sbi` needed) and `am.sbi_batch_calibrate(...)` for amortized (`rounds=1`) or sequential (`rounds>=2`) NPE over `GPUEnsembleRunner`. For small flows on T4 GPUs, `density_estimator="zuko_maf", sbi_device="cpu"` trains much faster than `nsf` on CUDA.
+- **Verification & order checks:** Use `am.compare_modes(Model, params)` to check step-by-step parity across Python loop, vectorized CPU, and GPU runs, and `model.run(contract="check")` to detect activation-order races.
+- **Early stop & browser viewer:** Call `self.stop()` inside `setup()`, `step()`, `update()`, or an agent method to end a run early. Use `am.animate(model, steps=...).save("run.html")` to export an inline Three.js player for any AMBER or Mesa model (no server or CDN).
+- **Hybrid LLM + ABM:** Keep 100k–1M background agents in AMBER columns and call an LLM policymaker every K steps via a plain Python callback (`examples/hybrid_llm_policy.py`), with deterministic fallback.
+
+## Documentation
+
+- [Full concatenated reference (llms-full.txt)](https://ambr.readthedocs.io/en/latest/llms-full.txt): Single-file guide combining the pages below.
+- [Quickstart](https://ambr.readthedocs.io/en/latest/quickstart.html): First model in OOP and vectorized column style.
+- [Going faster (lanes)](https://ambr.readthedocs.io/en/latest/going_faster.html): Automatic batching, Numba, vectorized columns, and GPU lane.
+- [Data-native pipelines](https://ambr.readthedocs.io/en/latest/data_pipelines.html): Polars, Parquet, DuckDB Arrow PyCapsule, pandas, and GeoPandas via `add_agents_from_table`.
+- [SBI calibration](https://ambr.readthedocs.io/en/latest/sbi_calibration.html): `batch_simulate`, `sbi_batch_calibrate`, and Tesla T4 throughput + SBC benchmarks.
+- [Hybrid LLM + ABM](https://ambr.readthedocs.io/en/latest/hybrid_llm.html): Steering 100k–1M columnar agents with periodic LLM policymaker callbacks.
+- [Coming from Mesa](https://ambr.readthedocs.io/en/latest/from_mesa.html): Feature mapping and honest speed comparisons vs Mesa 3.5.4.
+- [Speeding up a Mesa model](https://ambr.readthedocs.io/en/latest/mesa_adapter.html): `ambr.mesa.columns` and zero-change `am.animate` on Mesa models.
+- [Browser viewer](https://ambr.readthedocs.io/en/latest/viewer.html): Inline Three.js recordings for Jupyter and standalone HTML.
+- [Reproducibility](https://ambr.readthedocs.io/en/latest/reproducibility.html): Seeded RNG and keyed activation-order-independent draws.
+- [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html): Multi-framework scaling protocol and recorded hardware results.
+- [API Reference](https://ambr.readthedocs.io/en/latest/api/index.html): Full public module and class documentation.

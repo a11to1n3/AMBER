@@ -19,6 +19,7 @@ NVIDIA GPU.**
 [Speeding up a Mesa model](https://ambr.readthedocs.io/en/latest/mesa_adapter.html) ·
 [Coming from AgentPy](https://ambr.readthedocs.io/en/latest/from_agentpy.html) ·
 [SBI calibration](https://ambr.readthedocs.io/en/latest/sbi_calibration.html) ·
+[AI skill & llms.txt](#using-amber-with-ai-coding-assistants) ·
 [Benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
@@ -97,6 +98,10 @@ To watch agents that have positions, `am.animate(model, steps=50)` runs the
 model and plays the run in Jupyter, and `.save("run.html")` writes the player
 to one file (three.js, no extra packages; see the
 [viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html)).
+
+Using Claude Code, Cursor, Codex, or Gemini CLI? Install the
+[AMBER Agent Skill](#using-amber-with-ai-coding-assistants)
+(`npx skills add a11to1n3/AMBER`).
 
 ## Example
 
@@ -240,6 +245,41 @@ with 1,000 and 10,000 agents; from 100,000 agents AMBER on the GPU was the
 fastest on all four workloads.
 [Protocol and other benchmarks](https://ambr.readthedocs.io/en/latest/benchmarks.html) ·
 [the same rule in each framework](https://ambr.readthedocs.io/en/latest/comparison.html)
+
+## Using AMBER with AI coding assistants
+
+AMBER ships a cross-tool
+[Agent Skill](https://github.com/a11to1n3/AMBER/blob/main/skills/ambr/SKILL.md)
+(Claude Code, Cursor, Codex, Gemini CLI) and machine-readable docs so coding
+assistants write idiomatic, vectorized AMBER instead of slow per-agent loops
+or deprecated APIs.
+
+Install the skill with the open Agent Skills CLI:
+
+```bash
+npx skills add a11to1n3/AMBER
+```
+
+Without Node.js, copy
+[`skills/ambr/`](https://github.com/a11to1n3/AMBER/tree/main/skills/ambr)
+into your tool's skills folder (for example `.claude/skills/ambr/` or
+`.cursor/skills/ambr/`), or point your assistant directly at
+[`llms.txt`](https://ambr.readthedocs.io/en/latest/llms.txt) (compact index)
+or [`llms-full.txt`](https://ambr.readthedocs.io/en/latest/llms-full.txt)
+(concatenated guides).
+
+What the skill covers:
+
+- Choosing the right execution lane (`am.Model`, `step_vectorized()`,
+  `model.gpu().run()`, `ambr.mesa.columns`, `am.sbi_batch_calibrate`) and
+  avoiding common pitfalls (read-only `agents.array()`, `record_model()`,
+  GPU `0`/`1` flags, and `am.to_host()`).
+- Ingesting real populations from Polars, Parquet, DuckDB, PyArrow, pandas,
+  or GeoPandas with `add_agents_from_table()`
+  ([data pipelines guide](https://ambr.readthedocs.io/en/latest/data_pipelines.html)).
+- Running hybrid LLM + large-population models where a few LLM calls steer
+  100k+ columnar agents
+  ([hybrid LLM guide](https://ambr.readthedocs.io/en/latest/hybrid_llm.html)).
 
 ## Citation
 
