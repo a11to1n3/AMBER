@@ -17,7 +17,7 @@ need API details beyond this skill.
 | Existing Mesa 3 model with one slow synchronous step | `with ambr.mesa.columns(self.agents, ...) as a:` (`pip install 'ambr[mesa]'`, Python 3.11+) |
 | New model, 10k–1M agents on CPU (Mac / Linux / Windows) | `am.Model` with `step_vectorized()` (`agents.where`, `.at[ids].scatter_add`) |
 | Single large run, 100k–10M agents on NVIDIA GPU | `model.gpu().run()` (`pip install 'ambr[gpu]'`) |
-| Thousands of runs for Bayesian calibration | `am.batch_simulate` + `am.sbi_batch_calibrate` (`pip install 'ambr[sbi]'`) |
+| Thousands of runs for Bayesian calibration | `am.batch_simulate` + `am.sbi_batch_calibrate` (`pip install 'ambr[sbi]'`) on `BatchedWellMixedSIR`, `BatchedNetworkSIR`, `BatchedSpatialSEIR`, or any `am.Model` subclass (`n_workers`) |
 | Real population from Parquet / DuckDB / GeoPandas | `self.add_agents_from_table(source, ...)` |
 | 100k+ agents steered by 1–10 strategic LLM agents | Columnar background model + periodic `policy_fn(summary_dict)` callback |
 

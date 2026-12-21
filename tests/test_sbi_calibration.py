@@ -12,6 +12,8 @@ import pytest
 
 import ambr as am
 from ambr.gpu_ensemble import (
+    BatchedNetworkSIR,
+    BatchedSpatialSEIR,
     BatchedWellMixedSIR,
     GPUEnsembleRunner,
     SBICalibrationResult,
@@ -34,7 +36,13 @@ def _sir_summary(traj):
 
 
 def test_public_sbi_exports_and_lazy_imports():
-    for name in ("batch_simulate", "SBICalibrationResult", "sbi_batch_calibrate"):
+    for name in (
+        "batch_simulate",
+        "SBICalibrationResult",
+        "sbi_batch_calibrate",
+        "BatchedNetworkSIR",
+        "BatchedSpatialSEIR",
+    ):
         assert name in am.__all__
         assert hasattr(am, name)
 
@@ -42,6 +50,8 @@ def test_public_sbi_exports_and_lazy_imports():
         "import sys, ambr\n"
         "assert 'torch' not in sys.modules\n"
         "assert 'sbi' not in sys.modules\n"
+        "if 'smac' not in sys.modules:\n"
+        "    assert 'scipy' not in sys.modules\n"
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr + proc.stdout
@@ -539,4 +549,319 @@ def test_sbi_custom_batched_seir_model():
         training_kwargs={"max_num_epochs": 3}, seed=13,
     )
     assert res.samples_array.shape == (40, 3) and np.all(np.isfinite(res.samples_array))
+
+
+class _TestSIRModel(am.Model):
+    """Module-level am.Model subclass for picklable multiprocessing tests."""
+
+    def setup(self):
+        n = int(self.p.get("population", self.p.get("n", 60)))
+        status = np.zeros(n, dtype=np.int8)
+        status[: max(1, int(round(n * float(self.p.get("i0_frac", 0.1)))))] = 1
+        self.add_agents(n, status=status)
+
+    def step_vectorized(self):
+        st = self.agents.numpy("status").copy()
+        i_frac = float((st == 1).mean())
+        p_inf = float(self.p["beta"]) * i_frac
+        new_inf = (st == 0) & (self.rng.random(len(st)) < p_inf)
+        new_rec = (st == 1) & (self.rng.random(len(st)) < float(self.p["gamma"]))
+        st[new_inf] = 1
+        st[new_rec] = 2
+        self.agents.set(status=st)
+
+    def update(self):
+        st = self.agents.numpy("status")
+        self.record_model("i_frac", float((st == 1).mean()))
+
+
+def _model_sir_summary(results):
+    vals = results.model["i_frac"].to_numpy()
+    return np.array([vals.max(), vals.mean(), vals[-1]], dtype=np.float32)
+
+
+def test_batch_simulate_ambr_model_subclass_and_workers():
+    theta = np.array([[0.30, 0.10], [0.50, 0.08], [0.15, 0.20]], dtype=np.float32)
+    out_serial = batch_simulate(
+        _TestSIRModel,
+        theta,
+        ["beta", "gamma"],
+        _model_sir_summary,
+        n_agents=60,
+        steps=10,
+        fixed_params={"i0_frac": 0.1, "label": "smoke"},
+        seed=5,
+        n_workers=1,
+    )
+    out_parallel = batch_simulate(
+        _TestSIRModel,
+        theta,
+        ["beta", "gamma"],
+        _model_sir_summary,
+        n_agents=60,
+        steps=10,
+        fixed_params={"i0_frac": 0.1, "label": "smoke"},
+        seed=5,
+        n_workers=2,
+    )
+    assert out_serial.shape == (3, 3) and out_serial.dtype == np.float32
+    np.testing.assert_allclose(out_serial, out_parallel)
+
+    # 1D theta + custom n_agents_param + n_agents=None
+    out_1d = batch_simulate(
+        _TestSIRModel,
+        theta[0],
+        ["beta", "gamma"],
+        lambda res: float(res.model["i_frac"].max()),
+        steps=10,
+        fixed_params={"population": 40, "i0_frac": 0.1},
+        seed=5,
+    )
+    assert out_1d.shape == (1,) and out_1d.dtype == np.float32
+
+    out_custom_key = batch_simulate(
+        _TestSIRModel,
+        theta[:1],
+        ["beta", "gamma"],
+        lambda res: np.array([[float(res.model["i_frac"].max())]], dtype=np.float32),
+        n_agents=40,
+        steps=10,
+        n_agents_param="population",
+        seed=5,
+    )
+    assert out_custom_key.shape == (1, 1)
+
+    with pytest.raises(TypeError, match="subclass itself"):
+        batch_simulate(_TestSIRModel({"steps": 2}), theta[:1], ["beta", "gamma"], _model_sir_summary)
+    with pytest.raises(ValueError, match="n_workers"):
+        batch_simulate(_TestSIRModel, theta[:1], ["beta", "gamma"], _model_sir_summary, n_workers=0)
+    with pytest.raises(ValueError, match="model_device"):
+        batch_simulate(
+            _TestSIRModel, theta[:1], ["beta", "gamma"], _model_sir_summary, model_device="tpu"
+        )
+    with pytest.raises(TypeError, match="picklable"):
+        batch_simulate(
+            _TestSIRModel,
+            theta[:2],
+            ["beta", "gamma"],
+            lambda res: float(res.model["i_frac"].max()),
+            n_agents=40,
+            steps=6,
+            n_workers=2,
+        )
+
+
+def test_sbi_batch_calibrate_ambr_model_mocked(monkeypatch):
+    import types
+
+    torch = pytest.importorskip("torch")
+
+    class _FakeBoxUniform:
+        def __init__(self, low, high):
+            self.low = low
+            self.high = high
+
+        def sample(self, shape, **_kw):
+            u = torch.rand(shape + self.low.shape, device=self.low.device)
+            return self.low + u * (self.high - self.low)
+
+    class _FakePosterior:
+        def __init__(self, low, high):
+            self.low = low
+            self.high = high
+
+        def sample(self, shape, x=None, **_kw):
+            assert x is not None
+            u = torch.rand(shape + self.low.shape, device=self.low.device)
+            return self.low + u * (self.high - self.low)
+
+        def set_default_x(self, _x):
+            return self
+
+    class _FakeNPE:
+        def __init__(self, prior, density_estimator="nsf", device="cpu"):
+            self.prior = prior
+            self.recorded_shapes = []
+
+        def append_simulations(self, theta, x, **_kw):
+            self.recorded_shapes.append((tuple(theta.shape), tuple(x.shape)))
+            return self
+
+        def train(self, **_kw):
+            return "fake-estimator"
+
+        def build_posterior(self, _est):
+            return _FakePosterior(self.prior.low, self.prior.high)
+
+    fake_sbi = types.ModuleType("sbi")
+    fake_utils = types.ModuleType("sbi.utils")
+    fake_utils.BoxUniform = _FakeBoxUniform
+    fake_inf = types.ModuleType("sbi.inference")
+    fake_inf.NPE = _FakeNPE
+    monkeypatch.setitem(sys.modules, "sbi", fake_sbi)
+    monkeypatch.setitem(sys.modules, "sbi.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "sbi.inference", fake_inf)
+
+    obs = batch_simulate(
+        _TestSIRModel,
+        [0.35, 0.10],
+        ["beta", "gamma"],
+        _model_sir_summary,
+        n_agents=40,
+        steps=8,
+        seed=1,
+    )
+    res = sbi_batch_calibrate(
+        _TestSIRModel,
+        {"beta": (0.10, 0.60), "gamma": (0.05, 0.25)},
+        _model_sir_summary,
+        obs,
+        n_agents=40,
+        steps=8,
+        num_simulations=6,
+        num_posterior_samples=12,
+        n_workers=1,
+        seed=2,
+    )
+    assert res.samples_array.shape == (12, 2)
+    assert res.theta.shape == (6, 2) and res.x.shape == (6, 3)
+    assert res.device == "cpu"
+
+
+def test_sbi_batch_calibrate_ambr_model_real_sbi():
+    pytest.importorskip("torch")
+    pytest.importorskip("sbi")
+
+    obs = batch_simulate(
+        _TestSIRModel,
+        [0.35, 0.10],
+        ["beta", "gamma"],
+        _model_sir_summary,
+        n_agents=60,
+        steps=10,
+        seed=11,
+    )
+    res = sbi_batch_calibrate(
+        _TestSIRModel,
+        {"beta": (0.10, 0.60), "gamma": (0.05, 0.25)},
+        _model_sir_summary,
+        obs,
+        n_agents=60,
+        steps=10,
+        num_simulations=24,
+        num_posterior_samples=20,
+        training_kwargs={"max_num_epochs": 2},
+        seed=12,
+    )
+    assert res.samples_array.shape == (20, 2) and np.all(np.isfinite(res.samples_array))
+
+
+def test_batched_network_sir_constructors_and_parity(monkeypatch):
+    import networkx as nx
+
+    # Verify all input representations construct cleanly.
+    g = nx.erdos_renyi_graph(30, 0.15, seed=3)
+    dg = nx.DiGraph([(0, 1), (1, 2), (2, 0)])
+    host = _TestSIRModel({"n": 5, "steps": 1, "seed": 0, "show_progress": False})
+    host.setup()
+    net = am.Network(host, [0, 1, 2], [1, 2, 3])
+    net_env = am.NetworkEnvironment(host, nx.path_graph(5))
+
+    for obj, expected_n in (
+        (BatchedNetworkSIR(([0, 1], [1, 2]), n_nodes=4), 4),
+        (BatchedNetworkSIR([(0, 1), (1, 2)], n_nodes=4), 4),
+        (BatchedNetworkSIR(g), 30),
+        (BatchedNetworkSIR(dg), 3),
+        (BatchedNetworkSIR(net), 5),
+        (BatchedNetworkSIR(net_env), 5),
+        (BatchedNetworkSIR.erdos_renyi(25, 4.0, seed=1), 25),
+        (BatchedNetworkSIR.watts_strogatz(25, 4, 0.2, seed=1), 25),
+        (BatchedNetworkSIR.barabasi_albert(25, 2, seed=1), 25),
+        (BatchedNetworkSIR([], n_nodes=6), 6),
+    ):
+        assert obj.n_nodes == expected_n
+
+    # SciPy CSR path vs pure-NumPy bincount fallback must agree exactly.
+    model_scipy = BatchedNetworkSIR.erdos_renyi(60, 6.0, seed=9)
+    model_numpy = BatchedNetworkSIR.erdos_renyi(60, 6.0, seed=9)
+    model_numpy._cpu_csr = False
+
+    params = {
+        "beta": np.array([0.0, 0.35], dtype=np.float32),
+        "gamma": np.array([0.1, 0.1], dtype=np.float32),
+        "i0_frac": np.array([0.1, 0.1], dtype=np.float32),
+    }
+    tr_sp = GPUEnsembleRunner(model_scipy).run(60, 15, params, seed=4, prefer_gpu=False)
+    tr_np = GPUEnsembleRunner(model_numpy).run(60, 15, params, seed=4, prefer_gpu=False)
+    for k in ("S_frac", "I_frac", "R_frac"):
+        np.testing.assert_allclose(tr_sp[k], tr_np[k])
+    np.testing.assert_allclose(tr_sp["S_frac"] + tr_sp["I_frac"] + tr_sp["R_frac"], 1.0, atol=1e-5)
+
+    # beta=0 causes zero new infections; gamma=1 clears everyone in 1 step.
+    clear = GPUEnsembleRunner(model_scipy).run(
+        60,
+        3,
+        {
+            "beta": np.array([0.0], dtype=np.float32),
+            "gamma": np.array([1.0], dtype=np.float32),
+            "i0_frac": np.array([0.1], dtype=np.float32),
+        },
+        seed=4,
+        prefer_gpu=False,
+    )
+    assert float(clear["I_frac"][0, 0]) == 0.0
+    assert float(clear["R_frac"][0, 0]) > 0.0
+
+    # Higher beta produces a higher peak on average across a batch.
+    hi_lo = batch_simulate(
+        model_scipy,
+        [[0.05, 0.1], [0.55, 0.1]],
+        ["beta", "gamma"],
+        lambda tr: tr["I_frac"].max(axis=1),
+        n_agents=60,
+        steps=20,
+        fixed_params={"i0_frac": 0.1},
+        seed=7,
+        prefer_gpu=False,
+    )
+    assert float(hi_lo[1, 0]) > float(hi_lo[0, 0])
+
+    with pytest.raises(ValueError, match="matching the graph"):
+        GPUEnsembleRunner(model_scipy).run(10, 5, params, seed=0, prefer_gpu=False)
+
+
+def test_batched_spatial_seir_conservation_and_controls():
+    model = BatchedSpatialSEIR(world=40.0, cells=10, move_sigma=0.6, vax_rate=0.0)
+    params = {
+        "beta": np.array([0.0, 0.5, 0.5], dtype=np.float32),
+        "sigma": np.array([0.3, 0.3, 0.3], dtype=np.float32),
+        "gamma": np.array([0.1, 0.1, 0.1], dtype=np.float32),
+        "i0_frac": np.array([0.05, 0.05, 0.05], dtype=np.float32),
+        "vax_rate": np.array([0.0, 0.0, 0.7], dtype=np.float32),
+        "move_sigma": np.array([0.4, 0.8, 0.8], dtype=np.float32),
+    }
+    tr_a = GPUEnsembleRunner(model).run(300, 20, params, seed=5, prefer_gpu=False)
+    tr_b = GPUEnsembleRunner(model).run(300, 20, params, seed=5, prefer_gpu=False)
+    for k in ("S_frac", "E_frac", "I_frac", "R_frac"):
+        np.testing.assert_allclose(tr_a[k], tr_b[k])
+
+    total = tr_a["S_frac"] + tr_a["E_frac"] + tr_a["I_frac"] + tr_a["R_frac"]
+    np.testing.assert_allclose(total, 1.0, atol=1e-5)
+    # beta=0 creates zero exposed agents.
+    assert float(tr_a["E_frac"][0].max()) == 0.0
+    # 70% vaccination lowers peak infected compared to 0% vaccination.
+    assert float(tr_a["I_frac"][2].max()) < float(tr_a["I_frac"][1].max())
+
+    x = batch_simulate(
+        model,
+        [[0.4, 0.25, 0.1], [0.2, 0.25, 0.1]],
+        ["beta", "sigma", "gamma"],
+        lambda tr: np.column_stack([tr["I_frac"].max(axis=1), tr["R_frac"][:, -1]]),
+        n_agents=200,
+        steps=15,
+        fixed_params={"i0_frac": 0.05},
+        seed=3,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
 

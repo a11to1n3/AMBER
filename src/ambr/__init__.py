@@ -79,6 +79,8 @@ from .gpu import GPU_AVAILABLE, get_array_module, to_device, to_host, require_gp
 from .gpu_ensemble import (
     GPUEnsembleRunner,
     BatchedWellMixedSIR,
+    BatchedNetworkSIR,
+    BatchedSpatialSEIR,
     SBICalibrationResult,
     batch_simulate,
     sbi_batch_calibrate,
@@ -207,6 +209,8 @@ __all__ = [
     'scatter_add',
     'GPUEnsembleRunner',
     'BatchedWellMixedSIR',
+    'BatchedNetworkSIR',
+    'BatchedSpatialSEIR',
     'SBICalibrationResult',
     'batch_simulate',
     'sbi_batch_calibrate',

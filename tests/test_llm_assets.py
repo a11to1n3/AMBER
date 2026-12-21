@@ -144,3 +144,16 @@ def test_readme_introduces_agent_skill_and_llms_txt():
         "#using-amber-with-ai-coding-assistants",
     ):
         assert needle in readme, needle
+
+
+def test_context7_json_valid_and_excluded_from_sdist():
+    import json
+
+    cfg_path = ROOT / "context7.json"
+    assert cfg_path.is_file()
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "docs" in cfg["folders"]
+    assert "skills/ambr" in cfg["folders"]
+    assert cfg["rules"]
+    manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+    assert "exclude context7.json" in manifest
