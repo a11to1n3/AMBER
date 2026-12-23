@@ -189,6 +189,12 @@ and ``5,112 sims/s`` (``batch_size=1024``, 140.5 MB).
      - 9.6
      - 0.0037
      - 0.0004
+   * - ``zuko_maf``
+     - ``cuda``
+     - 26.9
+     - 7.3
+     - 0.0043
+     - 0.0001
    * - ``zuko_nsf``
      - ``cuda``
      - 38.0
@@ -214,9 +220,14 @@ and ``5,112 sims/s`` (``batch_size=1024``, 140.5 MB).
      - 0.0049
      - 0.0004
 
-For small normalizing flows, keeping ``sbi_device="cpu"`` is often faster than
-``"cuda"``; pass ``density_estimator="zuko_maf"`` when training speed matters
-most.
+Per estimator on Colab T4, CPU and CUDA are within ~20% (with ``maf`` and
+``zuko_nsf`` slightly faster on CUDA); most of the ~5.7× gap between
+``zuko_maf`` (16.5 s) and ``nsf`` (94.6 s) comes from spline flows (``nsf``)
+being slower to train than ``maf``. Because default flows are small neural
+networks, GPU training only beats a fast desktop CPU with large batches,
+high-dimensional inputs, or larger embedding networks. Pass
+``density_estimator="zuko_maf"`` or ``"maf"`` for fast compact summaries, and
+``"nsf"`` when posteriors are skewed or bimodal.
 
 **Empirical calibration (100 held-out prior draws, 4,000 × 10,000-agent sims):**
 Simulation took ``0.98s``; all 100 amortized posteriors (1,000 draws each) were
@@ -344,6 +355,69 @@ In addition to :class:`~ambr.BatchedWellMixedSIR`, AMBER ships two ready-made
        n_agents=1_000, steps=25, fixed_params={"i0_frac": 0.02}, seed=0,
    )
    print({"net_shape": x_net.shape, "spatial_shape": x_spatial.shape})
+
+Stochastic extinction and time-series embeddings
+------------------------------------------------
+
+When initial seeding is small, outbreaks can randomly die out early even when
+``R0 > 1``, creating skewed or bimodal posteriors. Two complementary options
+work well with :func:`~ambr.sbi_batch_calibrate`:
+
+1. **Include final outbreak size and an extinction flag:** All three batched
+   epidemic templates (:class:`~ambr.BatchedWellMixedSIR`,
+   :class:`~ambr.BatchedNetworkSIR`, and :class:`~ambr.BatchedSpatialSEIR`)
+   record ``S_frac``, ``I_frac``, and ``R_frac`` uniformly, so
+   ``final_size = 1.0 - S_frac[:, -1]`` and
+   ``is_extinct = (final_size < 0.01).astype(np.float32)`` cleanly separate
+   early die-outs from epidemic waves. Pair these summaries with
+   ``density_estimator="nsf"`` for better uncertainty coverage on extinct runs.
+2. **Pass the raw time series with an embedding network:** Any
+   ``sbi.neural_nets`` config object passed to ``density_estimator`` goes
+   straight through to ``sbi``'s ``NPE`` trainer, so you can train a
+   ``CausalCNNEmbedding`` jointly with the flow on the full ``I_frac`` curve:
+
+.. code-block:: python
+
+   import numpy as np
+   import ambr as am
+   from sbi.neural_nets import NSFConfig, embedding_nets
+
+   def raw_curve(traj):
+       return am.to_host(traj["I_frac"]).astype(np.float32)
+
+   model = am.BatchedNetworkSIR.erdos_renyi(400, avg_degree=6.0, seed=0)
+   observed = am.batch_simulate(
+       model, [0.06, 0.12], ["beta", "gamma"], raw_curve,
+       n_agents=400, steps=20, fixed_params={"i0_frac": 0.01}, seed=7,
+   )
+   emb = embedding_nets.CausalCNNEmbedding(
+       input_shape=(20,), num_conv_layers=2, pool_kernel_size=2, output_dim=8,
+   )
+   result = am.sbi_batch_calibrate(
+       model,
+       {"beta": (0.02, 0.10), "gamma": (0.06, 0.24)},
+       raw_curve,
+       observed,
+       n_agents=400,
+       steps=20,
+       num_simulations=40,
+       batch_size=40,
+       fixed_params={"i0_frac": 0.01},
+       num_posterior_samples=100,
+       density_estimator=NSFConfig(embedding_net=emb, z_score_condition="none"),
+       training_kwargs={"max_num_epochs": 3},
+       seed=42,
+   )
+   print(result.posterior_mean)
+
+On a 5,000-node ``BatchedNetworkSIR`` regime with ~35% early extinctions
+(4,000 training sims in 0.62 s on an RTX 3090, 200 held-out draws,
+``sbi`` 0.28.1), adding ``final_outbreak_size`` and ``is_extinct`` to the 9
+hand-crafted summaries cut epidemic RMSE by ~40% with ``NSF`` (``beta``:
+0.00431 → 0.00259; ``gamma``: 0.01733 → 0.00930) and kept extinction-subset
+95% CI coverage at 0.913/0.913 (vs. 0.870/0.884 for ``MAF``), while default
+``CausalCNNEmbedding`` hit the 150-epoch cap and likely benefits from more
+simulations or training epochs.
 
 Interactive notebook
 --------------------

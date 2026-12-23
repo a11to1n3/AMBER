@@ -863,3 +863,29 @@ def test_batched_spatial_seir_conservation_and_controls():
     )
     assert x.shape == (2, 2) and x.dtype == np.float32
 
+
+def test_batched_well_mixed_sir_exports_all_compartments():
+    model = BatchedWellMixedSIR()
+    runner = GPUEnsembleRunner(model)
+    params = {
+        "beta": np.array([0.2, 0.4], dtype=np.float32),
+        "gamma": np.array([0.1, 0.1], dtype=np.float32),
+        "i0_frac": np.array([0.05, 0.05], dtype=np.float32),
+    }
+    tr = runner.run(100, 10, params, seed=0, prefer_gpu=False)
+    assert set(tr) == {"S_frac", "I_frac", "R_frac"}
+    for key in ("S_frac", "I_frac", "R_frac"):
+        assert tr[key].shape == (2, 10)
+    total = tr["S_frac"] + tr["I_frac"] + tr["R_frac"]
+    np.testing.assert_allclose(total, 1.0, atol=1e-5)
+    # Final outbreak size works identically across all three batched SIR/SEIR templates.
+    final_size = 1.0 - tr["S_frac"][:, -1]
+    assert np.all((final_size >= 0.0) & (final_size <= 1.0))
+
+
+def test_resolve_sbi_density_estimator_passthrough():
+    from ambr.gpu_ensemble import _resolve_sbi_density_estimator
+
+    custom_cfg = object()
+    assert _resolve_sbi_density_estimator(custom_cfg) is custom_cfg
+

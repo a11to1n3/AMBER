@@ -34,11 +34,16 @@ def test_ensemble_runner_shapes_and_invariants():
     }
     traj = runner.run(n_agents=N, steps=steps, params=params, seed=1)
 
-    assert set(traj) == {"I_frac"}
+    assert set(traj) == {"S_frac", "I_frac", "R_frac"}
+    s_frac = to_host(traj["S_frac"])
     i_frac = to_host(traj["I_frac"])
+    r_frac = to_host(traj["R_frac"])
+    assert s_frac.shape == (B, steps)
     assert i_frac.shape == (B, steps)
+    assert r_frac.shape == (B, steps)
     assert np.all(np.isfinite(i_frac))
     assert np.all(i_frac >= 0.0) and np.all(i_frac <= 1.0)
+    np.testing.assert_allclose(s_frac + i_frac + r_frac, 1.0, atol=1e-5)
     # With a seed and i0_frac > 0, prevalence should move for at least one run.
     assert i_frac.max() > 0.0
 
