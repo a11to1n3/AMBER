@@ -134,7 +134,12 @@ class BatchedWellMixedSIR:
         return {"status": status, "N": state["N"]}
 
     def record(self, state):
-        return {"I_frac": (state["status"] == self.INFECTED).mean(axis=1)}
+        st = state["status"]
+        return {
+            "S_frac": (st == self.S).mean(axis=1),
+            "I_frac": (st == self.INFECTED).mean(axis=1),
+            "R_frac": (st == self.R).mean(axis=1),
+        }
 
 
 def _is_ambr_model_class(model: Any) -> bool:
