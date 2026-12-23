@@ -16,8 +16,8 @@ authors:
 repository-code: "https://github.com/a11to1n3/AMBER"
 url: "https://github.com/a11to1n3/AMBER"
 license: BSD-3-Clause
-version: "0.12.0"
-date-released: "2026-12-20"
+version: "0.13.0"
+date-released: "2026-12-21"
 keywords:
   - agent-based modeling
   - multi-agent systems
