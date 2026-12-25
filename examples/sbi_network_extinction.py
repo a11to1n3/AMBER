@@ -458,7 +458,12 @@ def run_experiment(
                     num_posterior_samples=num_posterior_samples,
                     show_progress_bar=False,
                 )
-                atc_val, _ = diagnostics.check_tarp(ecp, alpha_grid)
+                try:
+                    atc_val, _ = diagnostics.check_tarp(
+                        ecp, alpha_grid, num_tarp_samples=n_eval
+                    )
+                except TypeError:
+                    atc_val, _ = diagnostics.check_tarp(ecp, alpha_grid)
                 tarp_atc = float(atc_val)
             except Exception:
                 tarp_atc = None
