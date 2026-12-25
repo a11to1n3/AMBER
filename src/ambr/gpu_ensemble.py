@@ -45,6 +45,13 @@ def _module_for(arr: Any):
     return _np
 
 
+def _first_param_array(params: Dict[str, Any]) -> Any:
+    """Return the first parameter array so array-module detection works on any subset."""
+    if not params:
+        raise ValueError("params must contain at least one parameter array")
+    return next(iter(params.values()))
+
+
 def _to_numpy_float32(value: Any) -> _np.ndarray:
     """Convert a NumPy array, list, CuPy array, or PyTorch tensor to float32 ndarray."""
     if hasattr(value, "detach") and hasattr(value, "cpu") and hasattr(value, "numpy"):
@@ -564,6 +571,323 @@ class BatchedSpatialSEIR:
             "I_frac": (st == self.INFECTED).mean(axis=1),
             "R_frac": (st == self.RECOVERED).mean(axis=1),
         }
+
+
+class BatchedWealth:
+    """Reference batched model: wealth-conserving kinetic exchange (Boltzmann wealth).
+
+    Each step, every agent transfers ``(1 - saving_propensity) * transfer_fraction * wealth``
+    to a uniformly random partner simultaneously (staged exchange, exact total wealth
+    conservation). Per-run ``saving_propensity``, ``transfer_fraction``, and
+    ``initial_wealth`` may be supplied in ``params`` or set on the constructor.
+    """
+
+    def __init__(
+        self,
+        *,
+        initial_wealth: float = 1.0,
+        saving_propensity: float = 0.0,
+        transfer_fraction: float = 0.25,
+    ):
+        if float(initial_wealth) <= 0.0:
+            raise ValueError(f"initial_wealth must be > 0, got {initial_wealth}")
+        if not (0.0 <= float(saving_propensity) < 1.0):
+            raise ValueError(
+                f"saving_propensity must lie in [0, 1), got {saving_propensity}"
+            )
+        if not (0.0 < float(transfer_fraction) <= 1.0):
+            raise ValueError(
+                f"transfer_fraction must lie in (0, 1], got {transfer_fraction}"
+            )
+        self.initial_wealth = float(initial_wealth)
+        self.saving_propensity = float(saving_propensity)
+        self.transfer_fraction = float(transfer_fraction)
+
+    def setup(self, B, N, params, rng):
+        xp = _module_for(_first_param_array(params))
+        if "initial_wealth" in params:
+            w0 = xp.clip(params["initial_wealth"], xp.float32(1e-6), xp.float32(1e12))
+            wealth = xp.broadcast_to(xp.asarray(w0, dtype=xp.float32), (B, N)).copy()
+        else:
+            wealth = xp.full((B, N), self.initial_wealth, dtype=xp.float32)
+        return {"wealth": wealth, "N": N}
+
+    def step(self, state, params, rng):
+        xp = _module_for(state["wealth"])
+        wealth = state["wealth"]
+        B, N = wealth.shape
+        lam = (
+            xp.clip(params["saving_propensity"], xp.float32(0.0), xp.float32(1.0))
+            if "saving_propensity" in params
+            else xp.float32(self.saving_propensity)
+        )
+        tf = (
+            xp.clip(params["transfer_fraction"], xp.float32(0.0), xp.float32(1.0))
+            if "transfer_fraction" in params
+            else xp.float32(self.transfer_fraction)
+        )
+        give = (xp.float32(1.0) - lam) * tf * wealth
+        partners = rng.integers(0, N, size=(B, N))
+        offsets = (xp.arange(B, dtype=xp.int64) * N).reshape(B, 1)
+        flat_partners = (partners + offsets).ravel()
+        received = (
+            xp.bincount(flat_partners, weights=give.ravel(), minlength=B * N)
+            .astype(xp.float32)
+            .reshape(B, N)
+        )
+        return {"wealth": wealth - give + received, "N": state["N"]}
+
+    def record(self, state):
+        xp = _module_for(state["wealth"])
+        wealth = state["wealth"]
+        _, N = wealth.shape
+        w_sorted = xp.sort(wealth, axis=1)
+        total = w_sorted.sum(axis=1)
+        safe_total = xp.where(total > 0, total, xp.float32(1.0))
+        ranks = xp.arange(1, N + 1, dtype=xp.float32).reshape(1, N)
+        gini = (xp.float32(2.0) * (ranks * w_sorted).sum(axis=1)) / (
+            xp.float32(N) * safe_total
+        ) - xp.float32((N + 1) / N)
+        gini = xp.where(
+            total > 0, xp.clip(gini, xp.float32(0.0), xp.float32(1.0)), xp.float32(0.0)
+        )
+        k10 = max(1, N // 10)
+        k50 = max(1, N // 2)
+        top10 = xp.where(
+            total > 0, w_sorted[:, -k10:].sum(axis=1) / safe_total, xp.float32(0.0)
+        )
+        bottom50 = xp.where(
+            total > 0, w_sorted[:, :k50].sum(axis=1) / safe_total, xp.float32(0.0)
+        )
+        return {
+            "gini": gini,
+            "mean_wealth": wealth.mean(axis=1),
+            "top10_share": top10,
+            "bottom50_share": bottom50,
+        }
+
+
+class BatchedOpinion:
+    """Reference batched model: Deffuant-Weisbuch bounded-confidence opinion dynamics.
+
+    Each step randomly pairs agents into ``N // 2`` disjoint pairs; pairs whose
+    opinions differ by less than ``epsilon`` move symmetrically toward each other
+    by ``mu * (o_j - o_i)``, conserving mean opinion when ``noise_sigma == 0``.
+    Per-run ``epsilon``, ``mu``, and ``noise_sigma`` may be supplied in ``params``
+    or set on the constructor.
+    """
+
+    def __init__(
+        self,
+        *,
+        epsilon: float = 0.25,
+        mu: float = 0.5,
+        noise_sigma: float = 0.0,
+    ):
+        if not (0.0 <= float(epsilon) <= 1.0):
+            raise ValueError(f"epsilon must lie in [0, 1], got {epsilon}")
+        if not (0.0 <= float(mu) <= 0.5):
+            raise ValueError(f"mu must lie in [0, 0.5], got {mu}")
+        if float(noise_sigma) < 0.0:
+            raise ValueError(f"noise_sigma must be >= 0, got {noise_sigma}")
+        self.epsilon = float(epsilon)
+        self.mu = float(mu)
+        self.noise_sigma = float(noise_sigma)
+
+    def setup(self, B, N, params, rng):
+        xp = _module_for(_first_param_array(params))
+        opinion = rng.random((B, N), dtype=xp.float32)
+        return {"opinion": opinion, "N": N}
+
+    def step(self, state, params, rng):
+        xp = _module_for(state["opinion"])
+        op = state["opinion"]
+        B, N = op.shape
+        m_pairs = N // 2
+        next_op = op.copy()
+        if m_pairs > 0:
+            eps = (
+                xp.clip(params["epsilon"], xp.float32(0.0), xp.float32(1.0))
+                if "epsilon" in params
+                else xp.float32(self.epsilon)
+            )
+            mu = (
+                xp.clip(params["mu"], xp.float32(0.0), xp.float32(0.5))
+                if "mu" in params
+                else xp.float32(self.mu)
+            )
+            perm = xp.argsort(rng.random((B, N), dtype=xp.float32), axis=1)
+            i_idx = perm[:, :m_pairs]
+            j_idx = perm[:, m_pairs : 2 * m_pairs]
+            rows = xp.arange(B, dtype=xp.int64).reshape(B, 1)
+            oi = op[rows, i_idx]
+            oj = op[rows, j_idx]
+            diff = oj - oi
+            delta = xp.where(xp.abs(diff) < eps, mu * diff, xp.float32(0.0))
+            next_op[rows, i_idx] = oi + delta
+            next_op[rows, j_idx] = oj - delta
+
+        noise_sigma = (
+            params["noise_sigma"] if "noise_sigma" in params else xp.float32(self.noise_sigma)
+        )
+        if bool(xp.any(xp.asarray(noise_sigma) > 0)):
+            sigma = xp.maximum(xp.asarray(noise_sigma, dtype=xp.float32), xp.float32(0.0))
+            next_op = xp.clip(
+                next_op + rng.standard_normal((B, N), dtype=xp.float32) * sigma,
+                xp.float32(0.0),
+                xp.float32(1.0),
+            )
+        return {"opinion": next_op, "N": state["N"]}
+
+    def record(self, state):
+        xp = _module_for(state["opinion"])
+        op = state["opinion"]
+        op_sorted = xp.sort(op, axis=1)
+        n_clusters = xp.float32(1.0) + (
+            xp.diff(op_sorted, axis=1) > xp.float32(0.05)
+        ).sum(axis=1).astype(xp.float32)
+        return {
+            "opinion_std": op.std(axis=1),
+            "opinion_mean": op.mean(axis=1),
+            "opinion_range": op_sorted[:, -1] - op_sorted[:, 0],
+            "n_clusters": n_clusters,
+        }
+
+
+class BatchedSchelling:
+    """Reference batched model: 2D torus Schelling segregation on a ``grid_size × grid_size`` lattice.
+
+    Requires ``n_agents == grid_size * grid_size``. Each step computes 8-neighbor
+    Moore similarity and relocates ``min(n_unsatisfied, n_empty)`` unsatisfied
+    agents into distinct randomly chosen empty cells, preserving group counts
+    exactly. Per-run ``threshold``, ``density``, and ``minority_frac`` may be
+    supplied in ``params`` or set on the constructor.
+    """
+
+    def __init__(
+        self,
+        *,
+        grid_size: int = 32,
+        density: float = 0.85,
+        threshold: float = 0.5,
+        minority_frac: float = 0.5,
+    ):
+        if int(grid_size) < 3:
+            raise ValueError(f"grid_size must be >= 3, got {grid_size}")
+        if not (0.0 < float(density) < 1.0):
+            raise ValueError(f"density must lie in (0, 1), got {density}")
+        if not (0.0 <= float(threshold) <= 1.0):
+            raise ValueError(f"threshold must lie in [0, 1], got {threshold}")
+        if not (0.0 < float(minority_frac) < 1.0):
+            raise ValueError(f"minority_frac must lie in (0, 1), got {minority_frac}")
+        self.grid_size = int(grid_size)
+        self.n_cells = self.grid_size * self.grid_size
+        self.density = float(density)
+        self.threshold = float(threshold)
+        self.minority_frac = float(minority_frac)
+
+    @staticmethod
+    def _neighborhood_stats(xp: Any, grid: Any, threshold: Any) -> Tuple[Any, Any, Any]:
+        occ_nb = xp.zeros(grid.shape, dtype=xp.int8)
+        same_nb = xp.zeros(grid.shape, dtype=xp.int8)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy == 0 and dx == 0:
+                    continue
+                nb = xp.roll(xp.roll(grid, dy, axis=1), dx, axis=2)
+                occ_nb = occ_nb + (nb > 0).astype(xp.int8)
+                same_nb = same_nb + ((nb == grid) & (grid > 0)).astype(xp.int8)
+        safe_occ = xp.where(occ_nb > 0, occ_nb.astype(xp.float32), xp.float32(1.0))
+        same_frac = xp.where(
+            occ_nb > 0, same_nb.astype(xp.float32) / safe_occ, xp.float32(1.0)
+        )
+        unsatisfied = (grid > 0) & (same_frac < threshold)
+        return occ_nb, same_frac, unsatisfied
+
+    def setup(self, B, N, params, rng):
+        if int(N) != self.n_cells:
+            raise ValueError(
+                f"BatchedSchelling expects n_agents={self.n_cells} (grid_size^2), got {N}"
+            )
+        xp = _module_for(_first_param_array(params))
+        density = (
+            xp.clip(params["density"], xp.float32(1e-4), xp.float32(1.0 - 1e-4))
+            if "density" in params
+            else xp.full((B, 1), self.density, dtype=xp.float32)
+        )
+        minority = (
+            xp.clip(params["minority_frac"], xp.float32(1e-4), xp.float32(1.0 - 1e-4))
+            if "minority_frac" in params
+            else xp.full((B, 1), self.minority_frac, dtype=xp.float32)
+        )
+        threshold = (
+            xp.clip(params["threshold"], xp.float32(0.0), xp.float32(1.0)).reshape(B, 1, 1)
+            if "threshold" in params
+            else xp.full((B, 1, 1), self.threshold, dtype=xp.float32)
+        )
+        u = rng.random((B, N), dtype=xp.float32)
+        occ = u < density
+        is_min = u < (density * minority)
+        grid = xp.where(
+            occ, xp.where(is_min, xp.int8(1), xp.int8(2)), xp.int8(0)
+        ).reshape(B, self.grid_size, self.grid_size)
+        return {"grid": grid, "threshold": threshold, "N": N}
+
+    def step(self, state, params, rng):
+        xp = _module_for(state["grid"])
+        grid = state["grid"]
+        B, H, W = grid.shape
+        C = H * W
+        threshold = (
+            xp.clip(params["threshold"], xp.float32(0.0), xp.float32(1.0)).reshape(B, 1, 1)
+            if "threshold" in params
+            else state["threshold"]
+        )
+        _, _, unsat = self._neighborhood_stats(xp, grid, threshold)
+        flat = grid.reshape(B, C).copy()
+        unsat_flat = unsat.reshape(B, C)
+        empty_flat = flat == 0
+
+        src_key = xp.where(unsat_flat, rng.random((B, C), dtype=xp.float32), xp.float32(2.0))
+        dst_key = xp.where(empty_flat, rng.random((B, C), dtype=xp.float32), xp.float32(2.0))
+        src_order = xp.argsort(src_key, axis=1)
+        dst_order = xp.argsort(dst_key, axis=1)
+        k_per_row = xp.minimum(unsat_flat.sum(axis=1), empty_flat.sum(axis=1))
+        k_max = int(k_per_row.max())
+        if k_max > 0:
+            src_sel = src_order[:, :k_max]
+            dst_sel = dst_order[:, :k_max]
+            active = xp.arange(k_max, dtype=xp.int64).reshape(1, k_max) < k_per_row.reshape(
+                B, 1
+            )
+            rows = xp.arange(B, dtype=xp.int64).reshape(B, 1)
+            moving_vals = flat[rows, src_sel]
+            orig_dst_vals = flat[rows, dst_sel]
+            flat[rows, dst_sel] = xp.where(active, moving_vals, orig_dst_vals)
+            flat[rows, src_sel] = xp.where(active, xp.int8(0), moving_vals)
+        return {"grid": flat.reshape(B, H, W), "threshold": threshold, "N": state["N"]}
+
+    def record(self, state):
+        xp = _module_for(state["grid"])
+        grid = state["grid"]
+        occ_nb, same_frac, unsat = self._neighborhood_stats(xp, grid, state["threshold"])
+        occ = grid > 0
+        has_nb = occ & (occ_nb > 0)
+        occ_cnt = occ.sum(axis=(1, 2)).astype(xp.float32)
+        nb_cnt = has_nb.sum(axis=(1, 2)).astype(xp.float32)
+        sim_sum = xp.where(has_nb, same_frac, xp.float32(0.0)).sum(axis=(1, 2))
+        similarity = xp.where(
+            nb_cnt > 0,
+            sim_sum / xp.where(nb_cnt > 0, nb_cnt, xp.float32(1.0)),
+            xp.float32(1.0),
+        )
+        unsat_frac = xp.where(
+            occ_cnt > 0,
+            unsat.sum(axis=(1, 2)).astype(xp.float32)
+            / xp.where(occ_cnt > 0, occ_cnt, xp.float32(1.0)),
+            xp.float32(0.0),
+        )
+        return {"similarity": similarity, "unsatisfied_frac": unsat_frac}
 
 
 def batch_simulate(

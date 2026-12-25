@@ -13,7 +13,10 @@ import pytest
 import ambr as am
 from ambr.gpu_ensemble import (
     BatchedNetworkSIR,
+    BatchedOpinion,
+    BatchedSchelling,
     BatchedSpatialSEIR,
+    BatchedWealth,
     BatchedWellMixedSIR,
     GPUEnsembleRunner,
     SBICalibrationResult,
@@ -42,6 +45,9 @@ def test_public_sbi_exports_and_lazy_imports():
         "sbi_batch_calibrate",
         "BatchedNetworkSIR",
         "BatchedSpatialSEIR",
+        "BatchedWealth",
+        "BatchedOpinion",
+        "BatchedSchelling",
     ):
         assert name in am.__all__
         assert hasattr(am, name)
@@ -1203,4 +1209,124 @@ def test_sbi_batch_calibrate_multichannel_causal_cnn():
     )
     assert res.x.shape == (24, 2, 20)
     assert np.all(np.isfinite(res.samples_array))
+
+
+def test_batched_wealth_conservation_and_saving_propensity():
+    with pytest.raises(ValueError, match="initial_wealth"):
+        BatchedWealth(initial_wealth=0.0)
+    with pytest.raises(ValueError, match="saving_propensity"):
+        BatchedWealth(saving_propensity=1.0)
+    with pytest.raises(ValueError, match="transfer_fraction"):
+        BatchedWealth(transfer_fraction=0.0)
+
+    model = BatchedWealth(initial_wealth=2.0, transfer_fraction=0.25)
+    params = {
+        "saving_propensity": np.array([0.0, 0.8], dtype=np.float32),
+    }
+    tr_a = GPUEnsembleRunner(model).run(200, 30, params, seed=3, prefer_gpu=False)
+    tr_b = GPUEnsembleRunner(model).run(200, 30, params, seed=3, prefer_gpu=False)
+    for key in ("gini", "mean_wealth", "top10_share", "bottom50_share"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    np.testing.assert_allclose(tr_a["mean_wealth"], 2.0, atol=1e-4)
+    assert np.all((tr_a["gini"] >= 0.0) & (tr_a["gini"] <= 1.0))
+    assert float(tr_a["gini"][1, -1]) < float(tr_a["gini"][0, -1])
+
+    x = batch_simulate(
+        model,
+        [[0.0], [0.7]],
+        ["saving_propensity"],
+        lambda tr: np.column_stack([tr["gini"][:, -1], tr["top10_share"][:, -1]]),
+        n_agents=120,
+        steps=20,
+        seed=5,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_batched_opinion_conservation_and_bounded_confidence():
+    with pytest.raises(ValueError, match="epsilon"):
+        BatchedOpinion(epsilon=1.5)
+    with pytest.raises(ValueError, match="mu"):
+        BatchedOpinion(mu=0.8)
+    with pytest.raises(ValueError, match="noise_sigma"):
+        BatchedOpinion(noise_sigma=-0.1)
+
+    model = BatchedOpinion(mu=0.5, noise_sigma=0.0)
+    params = {"epsilon": np.array([0.10, 0.45], dtype=np.float32)}
+    tr_a = GPUEnsembleRunner(model).run(200, 40, params, seed=7, prefer_gpu=False)
+    tr_b = GPUEnsembleRunner(model).run(200, 40, params, seed=7, prefer_gpu=False)
+    for key in ("opinion_std", "opinion_mean", "opinion_range", "n_clusters"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    assert np.all((tr_a["opinion_mean"] >= 0.0) & (tr_a["opinion_mean"] <= 1.0))
+    assert np.all(tr_a["opinion_range"] <= 1.0 + 1e-5)
+    np.testing.assert_allclose(
+        tr_a["opinion_mean"],
+        np.broadcast_to(tr_a["opinion_mean"][:, :1], tr_a["opinion_mean"].shape),
+        atol=1e-5,
+    )
+    assert float(tr_a["opinion_std"][1, -1]) < float(tr_a["opinion_std"][0, -1])
+    assert float(tr_a["n_clusters"][1, -1]) < float(tr_a["n_clusters"][0, -1])
+
+    x = batch_simulate(
+        model,
+        [[0.15], [0.40]],
+        ["epsilon"],
+        lambda tr: np.column_stack([tr["opinion_std"][:, -1], tr["n_clusters"][:, -1]]),
+        n_agents=120,
+        steps=20,
+        seed=2,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_batched_schelling_conservation_and_segregation():
+    with pytest.raises(ValueError, match="grid_size"):
+        BatchedSchelling(grid_size=2)
+    with pytest.raises(ValueError, match="density"):
+        BatchedSchelling(density=1.0)
+    with pytest.raises(ValueError, match="threshold"):
+        BatchedSchelling(threshold=1.2)
+    with pytest.raises(ValueError, match="minority_frac"):
+        BatchedSchelling(minority_frac=0.0)
+
+    model = BatchedSchelling(grid_size=16, density=0.85, minority_frac=0.5)
+    runner = GPUEnsembleRunner(model)
+    with pytest.raises(ValueError, match="grid_size\\^2"):
+        runner.run(100, 5, {"threshold": np.array([0.5], dtype=np.float32)}, prefer_gpu=False)
+
+    params = {"threshold": np.array([0.0, 0.5], dtype=np.float32)}
+    tr_a = runner.run(256, 30, params, seed=4, prefer_gpu=False)
+    tr_b = runner.run(256, 30, params, seed=4, prefer_gpu=False)
+    for key in ("similarity", "unsatisfied_frac"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    assert float(tr_a["unsatisfied_frac"][0, -1]) == 0.0
+    assert float(tr_a["similarity"][1, -1]) > 0.70
+
+    # Verify exact Type 1, Type 2, and Empty cell count conservation across steps.
+    rng = np.random.default_rng(11)
+    pb = {"threshold": np.array([[0.0], [0.5]], dtype=np.float32)}
+    st = model.setup(2, 256, pb, rng)
+    counts_0 = [(st["grid"] == v).sum(axis=(1, 2)).copy() for v in (0, 1, 2)]
+    for _ in range(15):
+        st = model.step(st, pb, rng)
+    counts_1 = [(st["grid"] == v).sum(axis=(1, 2)) for v in (0, 1, 2)]
+    for c0, c1 in zip(counts_0, counts_1):
+        np.testing.assert_array_equal(c0, c1)
+
+    x = batch_simulate(
+        model,
+        [[0.25], [0.50]],
+        ["threshold"],
+        lambda tr: np.column_stack([tr["similarity"][:, -1], tr["unsatisfied_frac"][:, -1]]),
+        n_agents=256,
+        steps=15,
+        seed=6,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
 
