@@ -122,6 +122,23 @@ def _join_polars(zones_df: pl.DataFrame, residents_df: pl.DataFrame) -> pl.DataF
     )
 
 
+class _ArrowStream:
+    """Expose only ``__arrow_c_stream__`` so DuckDB scans Polars without ``pyarrow``."""
+
+    def __init__(self, frame: pl.DataFrame) -> None:
+        self._frame = frame
+
+    def __arrow_c_stream__(self, requested_schema: Any = None) -> Any:
+        return self._frame.__arrow_c_stream__(requested_schema=requested_schema)
+
+
+def _relation_to_polars(rel: Any) -> pl.DataFrame:
+    out = pl.from_arrow(rel)
+    if isinstance(out, pl.Series):
+        return out.struct.unnest()
+    return out
+
+
 def _join_duckdb(zones_df: pl.DataFrame, residents_df: pl.DataFrame) -> Any:
     try:
         import duckdb
@@ -131,14 +148,17 @@ def _join_duckdb(zones_df: pl.DataFrame, residents_df: pl.DataFrame) -> Any:
             "Install with: pip install duckdb"
         ) from exc
 
+    # Referenced by DuckDB replacement scan in the SQL string below.
+    zones_stream = _ArrowStream(zones_df)  # noqa: F841
+    residents_stream = _ArrowStream(residents_df)  # noqa: F841
     return duckdb.sql(
         """
         SELECT
             r.*,
             z.district_name,
             z.baseline_risk
-        FROM residents_df AS r
-        LEFT JOIN zones_df AS z
+        FROM residents_stream AS r
+        LEFT JOIN zones_stream AS z
             ON r.district_id = z.district_id
         """
     )
@@ -188,7 +208,11 @@ def prepare_agent_source(
 
     # backend == "auto"
     if has_gpd:
-        joined = _join_duckdb(zones_df, residents_df).pl() if has_duckdb else _join_polars(zones_df, residents_df)
+        joined = (
+            _relation_to_polars(_join_duckdb(zones_df, residents_df))
+            if has_duckdb
+            else _join_polars(zones_df, residents_df)
+        )
         return _build_geodataframe(joined), "geopandas"
     if has_duckdb:
         return _join_duckdb(zones_df, residents_df), "duckdb"
