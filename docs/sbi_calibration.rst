@@ -220,10 +220,11 @@ and ``5,112 sims/s`` (``batch_size=1024``, 140.5 MB).
      - 0.0049
      - 0.0004
 
-Per estimator on Colab T4, CPU and CUDA are within ~20% (with ``maf`` and
-``zuko_nsf`` slightly faster on CUDA); most of the ~5.7× gap between
-``zuko_maf`` (16.5 s) and ``nsf`` (94.6 s) comes from spline flows (``nsf``)
-being slower to train than ``maf``. Because default flows are small neural
+On Colab T4, CPU and CUDA are within ~20% for ``maf``, ``zuko_nsf``, and
+``nsf`` (with ``maf`` and ``zuko_nsf`` slightly faster on CUDA), while
+``zuko_maf`` is ~60% slower on CUDA (26.9 s vs. 16.5 s); most of the ~5.7×
+gap between ``zuko_maf`` (16.5 s) and ``nsf`` (94.6 s) comes from spline
+flows (``nsf``) being slower to train than ``maf``. Because default flows are small neural
 networks, GPU training only beats a fast desktop CPU with large batches,
 high-dimensional inputs, or larger embedding networks. Pass
 ``density_estimator="zuko_maf"`` or ``"maf"`` for fast compact summaries, and
