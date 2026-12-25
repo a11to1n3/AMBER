@@ -478,6 +478,15 @@ These scripts print their results and have no picture here.
 
    - Script: ``examples/parquet_census_epidemic.py``
 
+**City-scale geospatial pipeline & Three.js replay**
+   Offline urban mobility and cell-binned contagion pipeline connecting
+   GeoPandas / DuckDB ingestion (with automatic Polars fallback),
+   ``add_agents_from_table``, ``source_id`` outcome join-back, and standalone
+   HTML replay export via ``am.animate(...).save(...)``. See
+   :doc:`../data_pipelines` and :doc:`../viewer`.
+
+   - Script: ``examples/city_geospatial_pipeline.py``
+
 **Hybrid LLM policymaker**
    Simulates 100,000 households in vectorized AMBER columns steered every
    7 days by a vendor-agnostic ``policy_fn`` callback (deterministic fallback
