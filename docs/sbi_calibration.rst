@@ -420,6 +420,12 @@ hand-crafted summaries cut epidemic RMSE by ~40% with ``NSF`` (``beta``:
 ``CausalCNNEmbedding`` hit the 150-epoch cap and likely benefits from more
 simulations or training epochs.
 
+Multi-channel trajectories such as ``(B, C, T)`` are also preserved end to end:
+return ``np.stack([am.to_host(traj["I_frac"]), am.to_host(traj["R_frac"])], axis=1)``
+from ``summary_fn`` and pass a channel-first embedding such as
+``CausalCNNEmbedding(input_shape=(T,), in_channels=2, ...)`` directly into
+:func:`~ambr.sbi_batch_calibrate`.
+
 Interactive notebook
 --------------------
 
