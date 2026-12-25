@@ -1330,3 +1330,63 @@ def test_batched_schelling_conservation_and_segregation():
     )
     assert x.shape == (2, 2) and x.dtype == np.float32
 
+
+def test_sbi_network_extinction_example_helpers_and_notebook():
+    import ast
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script_path = root / "examples" / "sbi_network_extinction.py"
+    spec = importlib.util.spec_from_file_location("sbi_network_extinction", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    net_model = am.BatchedNetworkSIR.erdos_renyi(100, avg_degree=4.0, seed=0)
+    theta = np.array(
+        [[0.03, 0.20], [0.08, 0.08], [0.05, 0.12], [0.09, 0.10],
+         [0.04, 0.18], [0.07, 0.10], [0.06, 0.14], [0.10, 0.07]],
+        dtype=np.float32,
+    )
+    sim = mod.simulate_regime(
+        net_model, theta, n_agents=100, steps=20, i0_frac=0.02, batch_size=4, seed=7, prefer_gpu=False
+    )
+    reps = sim["reps"]
+    assert reps["summaries_9"].shape == (8, 9) and reps["summaries_9"].dtype == np.float32
+    assert reps["summaries_11"].shape == (8, 11) and reps["summaries_11"].dtype == np.float32
+    assert reps["raw_i_frac"].shape == (8, 20) and reps["raw_i_frac"].dtype == np.float32
+    assert reps["two_channel_ir"].shape == (8, 2, 20) and reps["two_channel_ir"].dtype == np.float32
+    for arr in reps.values():
+        assert np.all(np.isfinite(arr))
+
+    stat, pval = mod.ks_uniform_pvalue(np.linspace(0.05, 0.95, 10))
+    assert 0.0 <= stat <= 1.0 and 0.0 <= pval <= 1.0
+
+    nb_path = root / "examples" / "sbi_network_extinction.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    assert nb["metadata"]["colab"]["gpuType"] == "T4"
+    full_text = "\n".join("".join(c["source"]) for c in nb["cells"])
+    for token in (
+        "colab-badge.svg",
+        "sbi_network_extinction.ipynb",
+        "final_outbreak_size",
+        "is_extinct",
+        "CausalCNNEmbedding",
+        "NSF",
+        "MAF",
+    ):
+        assert token in full_text, f"Missing {token!r} in {nb_path.name}"
+
+    for idx, cell in enumerate(nb["cells"]):
+        if cell.get("cell_type") != "code":
+            continue
+        cleaned = "".join(
+            line for line in cell["source"]
+            if not line.lstrip().startswith(("%", "!"))
+        )
+        if cleaned.strip():
+            ast.parse(cleaned, filename=f"{nb_path.name}:cell{idx}")
+

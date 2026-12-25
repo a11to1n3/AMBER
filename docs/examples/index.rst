@@ -470,6 +470,17 @@ These scripts print their results and have no picture here.
      (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`__,
      where it asks for a T4 GPU).
 
+**Stochastic-extinction network calibration (AMBER + ``sbi``)**
+   Low-seed ``BatchedNetworkSIR`` outbreaks with ~35% early die-outs: compares
+   9 vs. 11 summaries (``+ final_outbreak_size``, ``+ is_extinct``) and
+   ``CausalCNNEmbedding`` (plus 2-channel ``[I_frac, R_frac]``) across ``MAF``
+   and ``NSF`` with coverage and SBC diagnostics. See :doc:`../sbi_calibration`.
+
+   - Script: ``examples/sbi_network_extinction.py`` (pass ``--small`` for CPU)
+   - Notebook: `examples/sbi_network_extinction.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/sbi_network_extinction.ipynb>`_
+     (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_network_extinction.ipynb>`__,
+     where it asks for a T4 GPU).
+
 **Parquet census epidemic**
    Loads a synthetic household census directly from Parquet with
    ``add_agents_from_table``, runs a vectorized district epidemic step, joins
