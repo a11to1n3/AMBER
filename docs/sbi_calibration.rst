@@ -357,6 +357,49 @@ In addition to :class:`~ambr.BatchedWellMixedSIR`, AMBER ships two ready-made
    )
    print({"net_shape": x_net.shape, "spatial_shape": x_spatial.shape})
 
+Economics and social dynamics templates
+---------------------------------------
+
+For non-epidemic calibration and parameter sweeps, AMBER also ships three
+``(B, N)`` templates that run on CuPy (GPU) or NumPy (CPU):
+
+* :class:`~ambr.BatchedWealth` — staged wealth-conserving kinetic exchange with
+  per-run ``saving_propensity`` and ``transfer_fraction`` (records ``gini``,
+  ``mean_wealth``, ``top10_share``, ``bottom50_share``).
+* :class:`~ambr.BatchedOpinion` — symmetric Deffuant–Weisbuch
+  bounded-confidence pairwise opinion dynamics with per-run ``epsilon``, ``mu``,
+  and optional ``noise_sigma`` (records ``opinion_std``, ``opinion_mean``,
+  ``opinion_range``, ``n_clusters``).
+* :class:`~ambr.BatchedSchelling` — 2D torus Schelling segregation on a
+  ``grid_size × grid_size`` lattice with collision-free relocation and per-run
+  ``threshold``, ``density``, and ``minority_frac`` (records ``similarity``,
+  ``unsatisfied_frac``).
+
+.. code-block:: python
+
+   import numpy as np
+   import ambr as am
+
+   x_wealth = am.batch_simulate(
+       am.BatchedWealth(), np.array([[0.0], [0.6]], dtype=np.float32),
+       ["saving_propensity"],
+       lambda tr: np.column_stack([am.to_host(tr["gini"])[:, -1]]),
+       n_agents=200, steps=15, seed=0,
+   )
+   x_opinion = am.batch_simulate(
+       am.BatchedOpinion(), np.array([[0.15], [0.40]], dtype=np.float32),
+       ["epsilon"],
+       lambda tr: np.column_stack([am.to_host(tr["n_clusters"])[:, -1]]),
+       n_agents=200, steps=20, seed=0,
+   )
+   x_schelling = am.batch_simulate(
+       am.BatchedSchelling(grid_size=12), np.array([[0.25], [0.50]], dtype=np.float32),
+       ["threshold"],
+       lambda tr: np.column_stack([am.to_host(tr["similarity"])[:, -1]]),
+       n_agents=144, steps=15, seed=0,
+   )
+   print({"wealth": x_wealth.shape, "opinion": x_opinion.shape, "schelling": x_schelling.shape})
+
 Stochastic extinction and time-series embeddings
 ------------------------------------------------
 
