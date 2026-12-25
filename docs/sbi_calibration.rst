@@ -469,13 +469,22 @@ from ``summary_fn`` and pass a channel-first embedding such as
 ``CausalCNNEmbedding(input_shape=(T,), in_channels=2, ...)`` directly into
 :func:`~ambr.sbi_batch_calibrate`.
 
-Interactive notebook
---------------------
+Interactive notebooks
+---------------------
 
-* Script: ``examples/sbi_epidemic_calibration.py`` (pass ``--small`` for a quick run)
-* Notebook: `examples/sbi_epidemic_calibration.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`_
+* Well-mixed SIR quickstart: ``examples/sbi_epidemic_calibration.py`` (pass
+  ``--small`` for a quick run) and
+  `examples/sbi_epidemic_calibration.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`_
   (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_epidemic_calibration.ipynb>`__,
-  requests a T4 GPU)
+  requests a T4 GPU).
+* Stochastic-extinction network benchmark (``BatchedNetworkSIR``):
+  ``examples/sbi_network_extinction.py`` (pass ``--small`` for a quick CPU run)
+  and
+  `examples/sbi_network_extinction.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/sbi_network_extinction.ipynb>`_
+  (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/sbi_network_extinction.ipynb>`__,
+  requests a T4 GPU). Compares 9 vs. 11 summaries (``+ final_outbreak_size``,
+  ``+ is_extinct``) and ``CausalCNNEmbedding`` (including 2-channel
+  ``[I_frac, R_frac]``) across ``MAF`` and ``NSF``.
 
 API reference
 -------------
