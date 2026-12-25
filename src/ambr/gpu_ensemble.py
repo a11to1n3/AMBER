@@ -159,14 +159,15 @@ def _run_single_ambr_model(
     summary = _to_numpy_float32(summary_fn(results))
     if summary.ndim == 0:
         return summary.reshape(1)
+    if summary.size == 0:
+        raise ValueError(
+            f"summary_fn returned an empty array with shape {summary.shape}"
+        )
     if summary.ndim == 1:
         return summary
     if summary.ndim == 2 and summary.shape[0] == 1:
         return summary[0]
-    raise ValueError(
-        "summary_fn must return a scalar, (K,), or (1, K) array for am.Model runs, "
-        f"got shape {summary.shape}"
-    )
+    return summary
 
 
 def _batch_simulate_ambr_model(
@@ -222,11 +223,15 @@ def _batch_simulate_ambr_model(
         ) as pool:
             rows = list(pool.map(_run_single_ambr_model, tasks))
 
-    n_features = int(rows[0].shape[0])
+    feature_shape = rows[0].shape
     for row in rows[1:]:
-        if row.shape[0] != n_features:
+        if row.shape != feature_shape:
+            if len(feature_shape) == 1 and row.ndim == 1:
+                raise ValueError(
+                    f"summary_fn returned inconsistent feature count: {row.shape[0]} vs {feature_shape[0]}"
+                )
             raise ValueError(
-                f"summary_fn returned inconsistent feature count: {row.shape[0]} vs {n_features}"
+                f"summary_fn returned inconsistent feature shape: {row.shape} vs {feature_shape}"
             )
     out = _np.stack(rows, axis=0).astype(_np.float32, copy=False)
     return out[0] if single else out
@@ -606,8 +611,9 @@ def batch_simulate(
         run_kwargs: extra keyword arguments forwarded to ``model.run(...)``.
 
     Returns:
-        ``float32`` NumPy array of shape ``(K,)`` for 1D ``theta`` or ``(M, K)``
-        for 2D ``theta``.
+        ``float32`` NumPy array of shape ``(*feature_shape)`` for 1D ``theta`` or
+        ``(M, *feature_shape)`` for 2D ``theta`` (e.g. ``(M, K)`` summary vectors
+        or ``(M, C, T)`` multi-channel time series).
     """
     names = list(param_names)
     if not names:
@@ -658,7 +664,7 @@ def batch_simulate(
     runner = GPUEnsembleRunner(model)
     fixed = fixed_params or {}
     chunks: list[_np.ndarray] = []
-    n_features: Optional[int] = None
+    feature_shape: Optional[Tuple[int, ...]] = None
 
     for chunk_idx, start in enumerate(range(0, arr.shape[0], batch_size)):
         end = min(start + batch_size, arr.shape[0])
@@ -671,17 +677,26 @@ def batch_simulate(
             int(n_agents), int(steps), params, seed=seed + chunk_idx, prefer_gpu=prefer_gpu
         )
         summary = _to_numpy_float32(summary_fn(trajectories))
+        if summary.ndim < 1 or summary.shape[0] != size:
+            raise ValueError(
+                f"summary_fn must return shape ({size}, ...) or ({size},), got {summary.shape}"
+            )
         if summary.ndim == 1:
             summary = summary.reshape(size, 1)
-        if summary.ndim != 2 or summary.shape[0] != size:
+        if summary.size == 0:
             raise ValueError(
-                f"summary_fn must return shape ({size}, K) or ({size},), got {summary.shape}"
+                f"summary_fn returned an empty feature array with shape {summary.shape}"
             )
-        if n_features is None:
-            n_features = int(summary.shape[1])
-        elif summary.shape[1] != n_features:
+        chunk_shape = summary.shape[1:]
+        if feature_shape is None:
+            feature_shape = chunk_shape
+        elif chunk_shape != feature_shape:
+            if len(feature_shape) == 1 and len(chunk_shape) == 1:
+                raise ValueError(
+                    f"summary_fn returned inconsistent feature count: {chunk_shape[0]} vs {feature_shape[0]}"
+                )
             raise ValueError(
-                f"summary_fn returned inconsistent feature count: {summary.shape[1]} vs {n_features}"
+                f"summary_fn returned inconsistent feature shape: {chunk_shape} vs {feature_shape}"
             )
         chunks.append(summary)
 
@@ -816,7 +831,9 @@ def sbi_batch_calibrate(
             f"num_posterior_samples must be >= 1, got {num_posterior_samples}"
         )
 
-    obs_np = _to_numpy_float32(observed).reshape(-1)
+    obs_np = _to_numpy_float32(observed)
+    if obs_np.ndim == 0:
+        obs_np = obs_np.reshape(1)
     if obs_np.size == 0 or not bool(_np.all(_np.isfinite(obs_np))):
         raise ValueError("observed must be a non-empty array of finite values")
 
@@ -828,7 +845,7 @@ def sbi_batch_calibrate(
         [float(param_bounds[nm][1]) for nm in names], dtype=torch.float32, device=sbi_device
     )
     prior = BoxUniform(low=low_t, high=high_t)
-    x_o = torch.tensor(obs_np, dtype=torch.float32, device=sbi_device)
+    x_o: Any = None
 
     npe_params = inspect.signature(_NPE.__init__).parameters
     resolved_estimator = _resolve_sbi_density_estimator(density_estimator)
@@ -884,11 +901,25 @@ def sbi_batch_calibrate(
             raise ValueError(
                 f"summary_fn produced non-finite values in round {round_idx}"
             )
-        if x_np.shape[1] != obs_np.size:
+        if (
+            round_idx == 0
+            and obs_np.ndim == x_np.ndim
+            and obs_np.shape[0] == 1
+            and obs_np.shape[1:] == x_np.shape[1:]
+        ):
+            obs_np = obs_np[0]
+        if x_np.shape[1:] != obs_np.shape:
+            if x_np.ndim == 2 and obs_np.ndim == 1:
+                raise ValueError(
+                    f"summary_fn returned {x_np.shape[1]} features, "
+                    f"expected {obs_np.shape[0]} to match observed"
+                )
             raise ValueError(
-                f"summary_fn returned {x_np.shape[1]} features, "
-                f"expected {obs_np.size} to match observed"
+                f"summary_fn returned feature shape {x_np.shape[1:]}, "
+                f"expected {obs_np.shape} to match observed"
             )
+        if x_o is None:
+            x_o = torch.tensor(obs_np, dtype=torch.float32, device=sbi_device)
 
         theta_np = _to_numpy_float32(theta_t)
         all_theta.append(theta_np)
@@ -910,6 +941,7 @@ def sbi_batch_calibrate(
             proposal = posterior.set_default_x(x_o)
 
     assert posterior is not None
+    assert x_o is not None
     post_params = inspect.signature(posterior.sample).parameters
     final_sample_kw: Dict[str, Any] = {"x": x_o}
     if "show_progress_bars" in post_params:
