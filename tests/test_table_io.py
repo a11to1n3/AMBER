@@ -342,3 +342,32 @@ def test_parquet_census_epidemic_example_smoke():
     summary = mod.run_demo(n=500, steps=10, seed=7)
     assert isinstance(summary, pl.DataFrame)
     assert int(summary["households"].sum()) == 500
+
+
+def test_city_geospatial_pipeline_example_smoke(tmp_path: Path):
+    path = ROOT / "examples" / "city_geospatial_pipeline.py"
+    spec = importlib.util.spec_from_file_location("city_geospatial_pipeline", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    out_html = tmp_path / "city_abm.html"
+    res = mod.run_demo(n=400, steps=10, out_path=out_html, seed=7)
+    summary = res["summary"]
+    assert isinstance(summary, pl.DataFrame)
+    assert summary.height == 6
+    assert int(summary["residents"].sum()) == 400
+    assert out_html.is_file()
+    assert res["html_bytes"] > 10_000
+    html_head = out_html.read_text(encoding="utf-8")[:512].lower()
+    assert "<!doctype html" in html_head or "<html" in html_head
+
+    res_no_anim = mod.run_demo(n=300, steps=8, animate=False, seed=7)
+    assert res_no_anim["html_path"] is None
+    assert int(res_no_anim["summary"]["residents"].sum()) == 300
+
+    zones_df, residents_df = mod.build_synthetic_city_tables(n=20, seed=3)
+    for backend, pkg in (("duckdb", "duckdb"), ("geopandas", "geopandas")):
+        if importlib.util.find_spec(pkg) is None:
+            with pytest.raises(ImportError, match="pip install"):
+                mod.prepare_agent_source(zones_df, residents_df, backend=backend)
