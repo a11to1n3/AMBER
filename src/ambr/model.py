@@ -129,6 +129,9 @@ class _AgentLists:
     def __iter__(self) -> Any:
         return iter(tuple(self._lists))
 
+    def __bool__(self) -> bool:
+        return bool(self._lists)
+
     def __reduce__(self) -> Any:
         return (_AgentLists, (list(self._lists),))
 
@@ -811,6 +814,9 @@ class Model(BaseModel):
         # The agent lists made for this model. ``Agent.remove`` takes the
         # agent out of each list that holds it.
         self._agent_lists = _AgentLists()
+        # Weak references to attached environments / CSR networks so
+        # ``Model.remove_agents()`` can clean up spatial/edge indices.
+        self._environments = _AgentLists()
         # Ids of removed agents whose rows the next flush drops, and the ids
         # of all agents removed so far, in order: a view drops from its ids
         # those removed after it was made.
@@ -2631,6 +2637,7 @@ class Model(BaseModel):
         "_contract",
         "_current_step_data",
         "_device",
+        "_environments",
         "_execution",
         "_execution_mode",
         "_exposed_agents_frame_id",
@@ -5287,6 +5294,24 @@ class Model(BaseModel):
         self._staged_spawns = []
         return self._apply_staged_population(removals, spawns)
 
+    def _register_environment(self, env: Any) -> None:
+        """Track an environment or CSR network weakly for removal cleanup."""
+        envs = self.__dict__.get("_environments")
+        if envs is not None:
+            envs.add(env)
+
+    def _notify_environments_removed(self, removed_ids: List[Any]) -> None:
+        """Notify registered environments/networks that ``removed_ids`` left."""
+        if not removed_ids:
+            return
+        envs = self.__dict__.get("_environments")
+        if not envs:
+            return
+        for env in list(envs):
+            hook = getattr(env, "_on_agents_removed", None)
+            if callable(hook):
+                hook(removed_ids)
+
     def _detach_tracked_agents(self, removed_ids: List[Any], df: pl.DataFrame) -> None:
         """Detach tracked Python agent objects for ``removed_ids`` in one linear pass."""
         removed_set = set(removed_ids)
@@ -5445,6 +5470,7 @@ class Model(BaseModel):
                     self._detach_tracked_agents(removed_ids, df)
                     self.population.replace_frame(df.filter(pl.Series(~dead_mask)))
                     self._bump_id_version()
+                    self._notify_environments_removed(removed_ids)
                     if on_gpu:
                         refresh_tracked_device_columns(self)
                     if self._contract.active:

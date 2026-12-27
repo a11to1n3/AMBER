@@ -78,6 +78,9 @@ Keyed draws
 
 ``self.draw("earn")`` on an Agent returns a uniform value in ``[0, 1)``
 from the model seed, current step, agent ID, event name, and draw index.
+On vectorized views, ``self.agents.draw("earn", index=0)`` (or any filtered
+or scatter view) returns the exact same bit-for-bit values as a ``float64``
+NumPy array on CPU or CuPy array on ``model.gpu().run()``.
 Reusing a key gives the same value. Use different event names for separate
 decisions or pass ``index=1``, ``index=2``, and so on for multiple draws
 within an event. Pass ``seed`` in the model parameters to repeat draws across

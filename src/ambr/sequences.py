@@ -19,7 +19,7 @@ Columnar writes share helpers in this module plus:
 
 from __future__ import annotations
 
-from operator import methodcaller
+from operator import index as _operator_index, methodcaller
 from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import numpy as np
@@ -1068,6 +1068,80 @@ class _BaseView:
         """
         arrays = tuple(self._named_column(c).to_numpy() for c in columns)
         return arrays[0] if len(columns) == 1 else arrays
+
+    def draw(self, event: str, index: int = 0):
+        """Return deterministic order-independent uniform draws in ``[0, 1)``.
+
+        Aligned to this view's agent IDs and bit-for-bit identical to
+        :meth:`ambr.Agent.draw` at ``(model._keyed_seed, model.t, id, event, index)``.
+        Returns a ``float64`` NumPy array on CPU and a ``float64`` CuPy array
+        during ``model.gpu().run()``.
+        """
+        from ._keyed_rng import keyed_uniform_array
+
+        if type(event) is not str or not event:
+            raise ValueError("event must be a non-empty string")
+        if type(index) is bool:
+            raise TypeError("draw index must be an integer, not bool")
+        idx = _operator_index(index)
+        if idx < 0:
+            raise ValueError("draw index must be non-negative")
+
+        model = self.__dict__["model"]
+        seed, step = model._keyed_seed, model.t
+        monitor = model._contract
+        record_draws = monitor.active and monitor._current_activation is not None
+
+        if _is_root_gpu_view(self, model):
+            from .execution import (
+                active_execution,
+                device_column_names,
+                get_device_column,
+                reconcile_host_frame,
+            )
+
+            ex = active_execution(model)
+            if ex is not None and ex.exposed_frame is not None:
+                reconcile_host_frame(model, ex)
+            if ex is not None and "id" in device_column_names(model):
+                dev_ids = get_device_column(model, "id")
+                if int(dev_ids.size) == 0:
+                    return ex.xp.empty(0, dtype=ex.xp.float64)
+                from .gpu import to_host
+
+                host_ids = to_host(dev_ids).tolist()
+                draws_host = keyed_uniform_array(seed, step, host_ids, event, idx)
+                if record_draws:
+                    for aid, val in zip(host_ids, draws_host.tolist()):
+                        monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+                return ex.xp.asarray(draws_host, dtype=ex.xp.float64)
+
+        from .device_columns import model_uses_device_columns
+
+        device_ids = self._device_ids_array()
+        if model_uses_device_columns(model) and device_ids is not None:
+            from .execution import active_xp
+            from .gpu import to_host
+
+            xp = active_xp(model)
+            if int(device_ids.size) == 0:
+                return xp.empty(0, dtype=xp.float64)
+            host_ids = to_host(device_ids).tolist()
+            draws_host = keyed_uniform_array(seed, step, host_ids, event, idx)
+            if record_draws:
+                for aid, val in zip(host_ids, draws_host.tolist()):
+                    monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+            return xp.asarray(draws_host, dtype=xp.float64)
+
+        ids = self._ids_series()
+        if ids.len() == 0:
+            return model.xp.empty(0, dtype=model.xp.float64) if model.xp is not np else np.empty(0, dtype=np.float64)
+        id_list = ids.to_list()
+        draws_host = keyed_uniform_array(seed, step, id_list, event, idx)
+        if record_draws:
+            for aid, val in zip(id_list, draws_host.tolist()):
+                monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+        return model.xp.asarray(draws_host, dtype=model.xp.float64) if model.xp is not np else draws_host
 
     def set(self, **columns: Any) -> None:
         """Write one or more whole columns over this view's agents atomically.

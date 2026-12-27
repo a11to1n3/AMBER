@@ -640,9 +640,11 @@ def apply_population_on_device(
                 else:
                     dead_mask |= xp.isin(dev_ids, id_arr)
         keep = ~dead_mask
-        if model._contract.active:
+        has_envs = bool(model.__dict__.get("_environments"))
+        removed_host: Optional[list] = None
+        if model._contract.active or has_envs:
             removed_host = to_host(dev_ids[dead_mask]).tolist()
-            if removed_host:
+            if removed_host and model._contract.active:
                 model._contract.record_staged_removal(removed_host)
         n_removed = int(to_host(dead_mask.sum()).item())
         if n_removed > 0:
@@ -654,6 +656,8 @@ def apply_population_on_device(
             ex.device_rows_dirty = True
             ex.dirty_columns.update(ex.device_columns)
             ex.borrowed_columns.clear()
+            if removed_host and has_envs:
+                model._notify_environments_removed(removed_host)
 
     total_new = sum(n for n, _, _ in staged_spawns if n > 0)
     first_id: Optional[int] = None
