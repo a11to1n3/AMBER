@@ -20,6 +20,7 @@ Columnar writes share helpers in this module plus:
 from __future__ import annotations
 
 from operator import index as _operator_index, methodcaller
+from types import MethodType
 from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import numpy as np
@@ -350,6 +351,52 @@ def _record_expression_reads(model: Model, df: pl.DataFrame, expression: pl.Expr
         columns = df.columns if expression.meta.has_multiple_outputs() else expression.meta.root_names()
         for name in columns:
             model._contract_record_borrow(name)
+
+
+def _model_has_column_no_sync(model: Any, name: str) -> bool:
+    """True when ``model`` currently has a column named ``name``, without GPU sync."""
+    state = getattr(model, "__dict__", None)
+    if state is None:
+        return False
+    ex = state.get("_execution")
+    if ex is not None:
+        if name in (getattr(ex, "device_columns", None) or ()) or name in (
+            getattr(ex, "memory_columns", None) or ()
+        ):
+            return True
+        if getattr(ex, "device_rows_dirty", False):
+            host_schema = getattr(ex, "host_schema", None)
+            if host_schema is not None and name in host_schema:
+                return True
+        exposed = getattr(ex, "exposed_frame", None)
+        if exposed is not None:
+            frame = exposed[0] if isinstance(exposed, tuple) and exposed else exposed
+            cols = getattr(frame, "columns", None)
+            if cols is not None and name in cols:
+                return True
+    pending = state.get("_pending_writes")
+    if pending and name in pending:
+        return True
+    pop = state.get("population")
+    data = getattr(pop, "_data", None)
+    cols = getattr(data, "columns", None)
+    return cols is not None and name in cols
+
+
+class _ViewDrawDescriptor:
+    """Expose ``view.draw(event, index=0)`` unless agents have a ``draw`` column."""
+
+    def __init__(self, func: Callable[..., Any]) -> None:
+        self._func = func
+        self.__doc__ = func.__doc__
+
+    def __get__(self, obj: Optional["_BaseView"], objtype: Any = None) -> Any:
+        if obj is None:
+            return self._func
+        model = obj.__dict__.get("model")
+        if model is not None and _model_has_column_no_sync(model, "draw"):
+            return obj._get_view_attribute("draw", broadcast=False)
+        return MethodType(self._func, obj)
 
 
 class _BaseView:
@@ -1069,6 +1116,7 @@ class _BaseView:
         arrays = tuple(self._named_column(c).to_numpy() for c in columns)
         return arrays[0] if len(columns) == 1 else arrays
 
+    @_ViewDrawDescriptor
     def draw(self, event: str, index: int = 0):
         """Return deterministic order-independent uniform draws in ``[0, 1)``.
 

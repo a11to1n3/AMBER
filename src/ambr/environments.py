@@ -1479,7 +1479,10 @@ class GridEnvironment(Environment):
         return len(old_positions)
 
     def _on_agents_removed(self, removed_ids: List[Any]) -> None:
-        _INDEXES.pop(self, None)
+        try:
+            _INDEXES.pop(self, None)
+        except TypeError:
+            pass
         super()._on_agents_removed(removed_ids)
 
     def get_empty_cells_in_radius(self, pos, radius: int) -> List[Tuple]:

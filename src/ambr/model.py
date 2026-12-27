@@ -136,6 +136,61 @@ class _AgentLists:
         return (_AgentLists, (list(self._lists),))
 
 
+class _WeakRegistry:
+    """Weak references to model-attached objects, keyed by identity.
+
+    Unlike ``weakref.WeakSet``, this does not hash stored objects so
+    unhashable subclasses (such as a :class:`~ambr.GridEnvironment`
+    defining ``__hash__ = None``) can still be registered. A pickle or
+    deep copy of the model preserves the live objects.
+    """
+
+    __slots__ = ("_refs",)
+
+    def __init__(self, items: Iterable[Any] = ()) -> None:
+        self._refs: Dict[int, weakref.ReferenceType[Any]] = {}
+        for item in items:
+            self.add(item)
+
+    def add(self, item: Any) -> None:
+        key = id(item)
+        existing = self._refs.get(key)
+        if existing is not None and existing() is item:
+            return
+        refs = self._refs
+
+        def _cleanup(ref: weakref.ReferenceType[Any], k: int = key) -> None:
+            if refs.get(k) is ref:
+                refs.pop(k, None)
+
+        refs[key] = weakref.ref(item, _cleanup)
+
+    def _live(self) -> List[Any]:
+        live: List[Any] = []
+        for key, ref in list(self._refs.items()):
+            obj = ref()
+            if obj is None:
+                if self._refs.get(key) is ref:
+                    self._refs.pop(key, None)
+            else:
+                live.append(obj)
+        return live
+
+    def __iter__(self) -> Any:
+        return iter(self._live())
+
+    def __bool__(self) -> bool:
+        for key, ref in list(self._refs.items()):
+            if ref() is not None:
+                return True
+            if self._refs.get(key) is ref:
+                self._refs.pop(key, None)
+        return False
+
+    def __reduce__(self) -> Any:
+        return (_WeakRegistry, (self._live(),))
+
+
 class _RngSnapshot(NamedTuple):
     """Live stream objects, their states, and the attributes that point at them."""
 
@@ -816,7 +871,7 @@ class Model(BaseModel):
         self._agent_lists = _AgentLists()
         # Weak references to attached environments / CSR networks so
         # ``Model.remove_agents()`` can clean up spatial/edge indices.
-        self._environments = _AgentLists()
+        self._environments = _WeakRegistry()
         # Ids of removed agents whose rows the next flush drops, and the ids
         # of all agents removed so far, in order: a view drops from its ids
         # those removed after it was made.

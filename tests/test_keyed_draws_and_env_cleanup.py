@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import networkx as nx
 import numpy as np
 import polars as pl
@@ -419,3 +421,51 @@ def test_compare_modes_with_grid_and_deaths():
         state=lambda m: {"empty": sorted(m.grid.empty_positions())},
     )
     assert report.agree, report.describe()
+
+
+def test_unhashable_grid_environment_cleanup_and_deepcopy():
+    class UnhashableGrid(GridEnvironment):
+        __hash__ = None
+
+    class UnhashableModel(am.Model):
+        def setup(self):
+            self.grid = UnhashableGrid(self, size=(4, 4))
+            self.add_agents(3, energy=np.array([1, 2, 3], dtype=np.int64))
+            self.grid.add_agent_from_id(0, (0, 0))
+            self.grid.add_agent_from_id(1, (1, 1))
+            self.grid.add_agent_from_id(2, (2, 2))
+
+    m = UnhashableModel({"seed": 5, "show_progress": False})
+    m.setup()
+    copied = copy.deepcopy(m)
+
+    m.remove_agents(ids=[1])
+    assert m.agents_df["id"].to_list() == [0, 2]
+    assert m.agents_df["grid_position"].to_list() == [(0, 0), (2, 2)]
+    assert m.grid.get_agent_at_pos((1, 1)) is None
+
+    # The deep copy tracks its own unhashable environment instance.
+    copied.remove_agents(ids=[0])
+    assert copied.agents_df["id"].to_list() == [1, 2]
+    assert copied.agents_df["grid_position"].to_list() == [(1, 1), (2, 2)]
+    assert copied.grid.get_agent_at_pos((0, 0)) is None
+
+
+def test_view_draw_column_not_shadowed_by_keyed_draw():
+    m = am.Model({"seed": 11, "show_progress": False})
+    m.add_agents(3, agent_class=am.Agent, draw=[10, 20, 30])
+
+    assert m.agents.draw.to_list() == [10, 20, 30]
+    assert m.agents.where(pl.col("draw") >= 20).draw.to_list() == [20, 30]
+    assert m.agents.at[[2, 0]].draw.to_list() == [30, 10]
+    assert m.agents.numpy("draw").tolist() == [10, 20, 30]
+
+    m.agents.draw = [1, 2, 3]
+    assert m.agents.draw.to_list() == [1, 2, 3]
+
+    # A model without a ``draw`` column uses the keyed draw method.
+    plain = am.Model({"seed": 11, "show_progress": False})
+    plain.add_agents(2, agent_class=am.Agent)
+    arr = plain.agents.draw("move")
+    assert arr.dtype == np.float64 and arr.shape == (2,)
+    assert arr.tolist() == [a.draw("move") for a in plain.agents]
