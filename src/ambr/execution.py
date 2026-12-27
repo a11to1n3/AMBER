@@ -86,6 +86,15 @@ class ActiveExecution:
     # arrays of shape (agents, window). A memory listed in dirty_columns is
     # newer on the device than in the host frame.
     memory_columns: Dict[str, Any] = field(default_factory=dict)
+    # Device-resident dynamic population state (spawn_agents / remove_agents).
+    # When ``device_rows_dirty`` is True, ``device_columns`` and ``device_step``
+    # hold the authoritative row set and are materialized into ``population.data``
+    # only on host access or teardown.
+    device_rows_dirty: bool = False
+    next_id: int = 0
+    ids_are_sorted: bool = False
+    device_step: Any = None
+    host_schema: Optional[Dict[str, Any]] = None
 
 
 def resolve_config(
@@ -181,6 +190,15 @@ def _numeric_host_array(series: pl.Series, *, allow_boolean: bool = False) -> np
     return arr
 
 
+def _ids_are_strictly_sorted(arr: np.ndarray) -> bool:
+    """True when ``arr`` is empty or strictly ascending integers."""
+    if arr.size == 0:
+        return True
+    if arr.dtype.kind not in "iu":
+        return False
+    return arr.size < 2 or bool(np.all(arr[:-1] < arr[1:]))
+
+
 def _validate_mode(model: "Model", config: ExecutionConfig) -> None:
     if config.device == "gpu" and config.mode == "oop":
         raise ValueError(
@@ -231,8 +249,13 @@ def begin_execution(model: "Model", config: ExecutionConfig) -> None:
                 ex.device_columns[name] = to_device(arr)
         from ._id_index import ids_are_arange
 
+        ex.next_id = int(model.population._next_id())
         if "id" in df.columns and df.height:
-            ex.ids_are_arange = ids_are_arange(model, df["id"].to_numpy())
+            id_np = df["id"].to_numpy()
+            ex.ids_are_arange = ids_are_arange(model, id_np)
+            ex.ids_are_sorted = _ids_are_strictly_sorted(id_np)
+        elif "id" in df.columns:
+            ex.ids_are_sorted = True
         ex.device_rng = make_device_rng(model.p.get("seed"))
         if isinstance(ex.device_rng, DeviceRNG):
             ex.device_rng._run = weakref.ref(ex)
@@ -267,6 +290,8 @@ def begin_fast_execution(
         dirty_columns=set(device_columns),
         device_rng=device_rng or make_device_rng(model.p.get("seed")),
         ids_are_arange=("id" in device_columns),
+        ids_are_sorted=("id" in device_columns),
+        next_id=int(device_columns["id"].size) if "id" in device_columns else 0,
     )
     model._execution = ex
 
@@ -314,6 +339,9 @@ def sync_device_column_to_frame(model: "Model", name: str, *, bindings: bool = T
     as changed, and they take its values when one of them is read.
     """
     ex = active_execution(model)
+    if ex is not None and getattr(ex, "device_rows_dirty", False):
+        sync_all_device_columns(model, dirty_only=True)
+        return
     if ex is not None and ex.exposed_frame is not None:
         reconcile_host_frame(model, ex)
     if ex is not None and name in ex.memory_columns:
@@ -421,10 +449,19 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
         ex.dirty_columns.clear()
         ex.borrowed_columns.clear()
         ex.agent_writes.clear()
-        ex.ids_are_arange = (
-            "id" in frame.columns
-            and np.array_equal(frame["id"].to_numpy(), np.arange(frame.height))
-        )
+        ex.device_rows_dirty = False
+        ex.device_step = None
+        ex.host_schema = None
+        ex.next_id = max(ex.next_id, int(model.population._next_id()))
+        if "id" in frame.columns:
+            id_np = frame["id"].to_numpy()
+            ex.ids_are_arange = bool(
+                frame.height > 0 and np.array_equal(id_np, np.arange(frame.height))
+            )
+            ex.ids_are_sorted = _ids_are_strictly_sorted(id_np)
+        else:
+            ex.ids_are_arange = False
+            ex.ids_are_sorted = False
         columns = frame.columns
     for name in columns if ex.tracked_agents else resident_columns:
         if name in memories:
@@ -451,9 +488,255 @@ def refresh_tracked_device_columns(model: "Model", columns=None) -> None:
         ex.borrowed_columns.discard(name)
 
 
+def _spawn_value_fits_dtype(value: Any, device_dtype: np.dtype, xp: Any) -> bool:
+    """True when ``value`` holds no nulls and converts exactly to ``device_dtype``."""
+    from ._dtypes import array_exact
+
+    if value is None:
+        return False
+    if isinstance(value, pl.Series):
+        if value.null_count() > 0 or value.dtype == pl.Null:
+            return False
+        arr = _numeric_host_array(value)
+        return arr is not None and array_exact(np, arr, device_dtype)
+    if isinstance(value, (list, tuple)):
+        if any(item is None for item in value):
+            return False
+        try:
+            arr = np.asarray(value)
+        except (TypeError, ValueError):
+            return False
+        return arr.dtype.kind in "biuf" and array_exact(np, arr, device_dtype)
+    if hasattr(value, "shape") and hasattr(value, "dtype"):
+        mod = xp if getattr(type(value), "__module__", "").startswith("cupy") else np
+        try:
+            dt = np.dtype(value.dtype)
+        except TypeError:
+            return False
+        if dt.kind not in "biuf":
+            return False
+        return array_exact(mod, value, device_dtype)
+    if isinstance(value, (bool, int, float, np.generic)):
+        arr = np.asarray(value).reshape(1)
+        return arr.dtype.kind in "biuf" and array_exact(np, arr, device_dtype)
+    return False
+
+
+def can_apply_population_on_device(
+    model: "Model",
+    staged_removals: list[tuple[str, Any]],
+    staged_spawns: list[tuple[int, Any, Dict[str, Any]]],
+) -> bool:
+    """True when staged removals and spawns can stay 100% resident on device."""
+    ex = active_execution(model)
+    if ex is None or ex.config.device != "gpu":
+        return False
+    if ex.exposed_frame is not None:
+        reconcile_host_frame(model, ex)
+    if ex.tracked_agents or ex.memory_columns or "id" not in ex.device_columns:
+        return False
+    if any(agent_class is not None for _, agent_class, _ in staged_spawns):
+        return False
+    schema = (
+        ex.host_schema
+        if ex.device_rows_dirty and ex.host_schema is not None
+        else model.population.data.schema
+    )
+    non_step_cols = set(schema) - {"step"}
+    dev_cols = set(ex.device_columns)
+    if non_step_cols != dev_cols:
+        return False
+    required_spawn_cols = dev_cols - {"id"}
+    for kind, payload in staged_removals:
+        if kind == "ids":
+            if isinstance(payload, (list, tuple)):
+                if not all(
+                    type(x) is int or isinstance(x, np.integer) for x in payload
+                ):
+                    return False
+            elif hasattr(payload, "dtype"):
+                dt = np.dtype(payload.dtype)
+                if dt.kind not in "iu":
+                    return False
+                if dt.kind == "u" and int(payload.size) > 0:
+                    if int(to_host(payload.max()).item()) >= 2**63:
+                        return False
+    xp = ex.xp
+    for n, _, cols in staged_spawns:
+        if "id" in cols or "step" in cols:
+            return False
+        if set(cols) != required_spawn_cols:
+            return False
+        if n == 0:
+            continue
+        for col_name, value in cols.items():
+            target_dtype = np.dtype(ex.device_columns[col_name].dtype)
+            if not _spawn_value_fits_dtype(value, target_dtype, xp):
+                return False
+    return True
+
+
+def _device_spawn_chunk(value: Any, n: int, dtype: Any, xp: Any) -> Any:
+    """Convert a validated spawn column value into a length-``n`` device array."""
+    if isinstance(value, pl.Series):
+        return xp.asarray(value.to_numpy(), dtype=dtype)
+    if isinstance(value, (list, tuple)):
+        return xp.asarray(value, dtype=dtype)
+    if hasattr(value, "shape") and hasattr(value, "dtype"):
+        if len(value.shape) == 0:
+            return xp.full(n, value, dtype=dtype)
+        return xp.asarray(value, dtype=dtype)
+    return xp.full(n, value, dtype=dtype)
+
+
+def apply_population_on_device(
+    model: "Model",
+    staged_removals: list[tuple[str, Any]],
+    staged_spawns: list[tuple[int, Any, Dict[str, Any]]],
+) -> tuple[int, int, Optional[int]]:
+    """Apply staged removals (first) and spawns (second) directly on device."""
+    ex = active_execution(model)
+    if ex is None:
+        raise RuntimeError("apply_population_on_device requires an active GPU run")
+    if not staged_removals and not staged_spawns:
+        return 0, 0, None
+    xp = ex.xp
+    if ex.exposed_frame is not None:
+        reconcile_host_frame(model, ex)
+        ex.exposed_frame = None
+    was_dirty = ex.device_rows_dirty
+    if not was_dirty:
+        df = model.population.data
+        ex.host_schema = dict(df.schema)
+        if "step" in df.columns:
+            step_np = df["step"].to_numpy().astype(np.int64, copy=False)
+            ex.device_step = to_device(step_np)
+        else:
+            ex.device_step = xp.zeros(int(ex.device_columns["id"].size), dtype=xp.int64)
+
+    n_removed = 0
+    dev_ids = ex.device_columns["id"]
+    n_cur = int(dev_ids.size)
+    if staged_removals and n_cur > 0:
+        dead_mask = xp.zeros(n_cur, dtype=xp.bool_)
+        for kind, payload in staged_removals:
+            if kind == "mask":
+                if isinstance(payload, pl.Series):
+                    mask_arr = xp.asarray(payload.to_numpy(), dtype=xp.bool_)
+                elif getattr(type(payload), "__module__", "").split(".")[0] == xp.__name__:
+                    mask_arr = payload.astype(xp.bool_, copy=False)
+                else:
+                    mask_arr = xp.asarray(payload, dtype=xp.bool_)
+                dead_mask |= mask_arr.ravel()
+            else:
+                id_arr = xp.asarray(payload, dtype=xp.int64).ravel()
+                if int(id_arr.size) == 0:
+                    continue
+                if ex.ids_are_sorted:
+                    pos = xp.searchsorted(dev_ids, id_arr)
+                    clipped = xp.minimum(pos, n_cur - 1)
+                    found = (pos < n_cur) & (dev_ids[clipped] == id_arr)
+                    dead_mask[clipped[found]] = True
+                else:
+                    dead_mask |= xp.isin(dev_ids, id_arr)
+        keep = ~dead_mask
+        has_envs = bool(model.__dict__.get("_environments"))
+        removed_host: Optional[list] = None
+        if model._contract.active or has_envs:
+            removed_host = to_host(dev_ids[dead_mask]).tolist()
+            if removed_host and model._contract.active:
+                model._contract.record_staged_removal(removed_host)
+        n_removed = int(to_host(dead_mask.sum()).item())
+        if n_removed > 0:
+            model.population._id_floor = max(model.population._id_floor, ex.next_id)
+            for col_name in list(ex.device_columns):
+                ex.device_columns[col_name] = ex.device_columns[col_name][keep]
+            ex.device_step = ex.device_step[keep]
+            ex.ids_are_arange = False
+            ex.device_rows_dirty = True
+            ex.dirty_columns.update(ex.device_columns)
+            ex.borrowed_columns.clear()
+            if removed_host and has_envs:
+                model._notify_environments_removed(removed_host)
+
+    total_new = sum(n for n, _, _ in staged_spawns if n > 0)
+    first_id: Optional[int] = None
+    if total_new > 0:
+        old_n = int(ex.device_columns["id"].size)
+        start_id = max(ex.next_id, int(model.population._id_floor))
+        first_id = start_id
+        new_ids = xp.arange(start_id, start_id + total_new, dtype=xp.int64)
+        ex.next_id = start_id + total_new
+        model.population._id_floor = max(model.population._id_floor, ex.next_id)
+        ex.device_columns["id"] = xp.concatenate([ex.device_columns["id"], new_ids])
+        ex.device_step = xp.concatenate(
+            [ex.device_step, xp.full(total_new, int(model.t), dtype=xp.int64)]
+        )
+        for col_name in list(ex.device_columns):
+            if col_name == "id":
+                continue
+            existing = ex.device_columns[col_name]
+            dtype = existing.dtype
+            chunks = [existing]
+            for n_batch, _, cols in staged_spawns:
+                if n_batch > 0:
+                    chunks.append(_device_spawn_chunk(cols[col_name], n_batch, dtype, xp))
+            ex.device_columns[col_name] = xp.concatenate(chunks)
+        if ex.ids_are_arange and start_id != old_n:
+            ex.ids_are_arange = False
+        ex.device_rows_dirty = True
+        ex.dirty_columns.update(ex.device_columns)
+        ex.borrowed_columns.clear()
+        if model._contract.active:
+            model._contract.record_staged_spawn(range(start_id, start_id + total_new))
+
+    if not was_dirty and not ex.device_rows_dirty:
+        ex.host_schema = None
+        ex.device_step = None
+    return n_removed, total_new, first_id
+
+
+def _materialize_device_rows(model: "Model", ex: ActiveExecution) -> None:
+    """Rebuild host ``population.data`` once from device-resident columns."""
+    n = int(ex.device_columns["id"].size) if "id" in ex.device_columns else 0
+    schema = ex.host_schema
+    col_order = list(schema) if schema is not None else list(ex.device_columns)
+    if "step" not in col_order and ex.device_step is not None:
+        idx = 1 if col_order and col_order[0] == "id" else len(col_order)
+        col_order.insert(idx, "step")
+    series_list: list[pl.Series] = []
+    for name in col_order:
+        if name == "step":
+            if ex.device_step is not None:
+                host_step = np.asarray(to_host(ex.device_step), dtype=np.int64)
+            else:
+                host_step = np.zeros(n, dtype=np.int64)
+            series_list.append(pl.Series("step", host_step, dtype=pl.Int64))
+        else:
+            host = to_host(ex.device_columns[name])
+            series = pl.Series(name, host)
+            if n == 0 and schema is not None and name in schema and series.dtype != schema[name]:
+                series = pl.Series(name, [], dtype=schema[name])
+            series_list.append(series)
+    new_df = pl.DataFrame(series_list)
+    model.population.replace_frame(new_df)
+    model._bump_id_version()
+    ex.device_rows_dirty = False
+    ex.dirty_columns.difference_update(ex.device_columns)
+    ex.device_step = None
+    ex.host_schema = None
+    ex.exposed_frame = None
+    ex.borrowed_columns.clear()
+
+
 def sync_all_device_columns(model: "Model", *, dirty_only: bool = False) -> None:
     ex = active_execution(model)
     if ex is None or ex.config.device != "gpu":
+        return
+    if getattr(ex, "device_rows_dirty", False):
+        _materialize_device_rows(model, ex)
+        if ex.memory_columns:
+            sync_device_memories(model)
         return
     names = ex.dirty_columns if dirty_only else (ex.device_columns.keys() | ex.memory_columns.keys())
     for name in list(names):

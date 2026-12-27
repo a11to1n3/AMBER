@@ -58,9 +58,26 @@ Key Methods
 
 **Data Management:**
 
-* ``add_agents(n, agent_class=None, **columns)`` - Add ``n`` agents and
-  return a view of them; ``model.agents`` lists every agent of the model
-* ``add_agent(agent)`` - Add a new agent to the model
+* ``add_agents(n, agent_class=None, **columns)`` - Add ``n`` agents immediately
+  and return a view of them; ``model.agents`` lists every agent of the model
+* ``add_agent(agent)`` - Add a new agent to the model immediately
+* ``spawn_agents(n, agent_class=None, **columns)`` - Create ``n`` agents with
+  monotonic, never-reused IDs and ``step`` stamped to ``self.t``. Inside a step
+  (``step`` / ``step_oop`` / ``step_vectorized``), births are buffered and
+  applied once at the step boundary after staged removals; outside a step they
+  apply immediately and return a view of the new agents. On pure numeric GPU
+  runs (no tracked Python agent objects, nulls, or dtype widening), staged
+  spawns concatenate directly on device without a per-step host Polars rebuild
+* ``remove_agents(ids=None, *, mask=None)`` - Remove agents by ID, agent,
+  view, sequence, array/Series, or 1-D boolean ``mask=`` (duplicates and
+  already-removed IDs are ignored). Inside a step, removals are buffered and
+  applied once at the step boundary before staged spawns so newborns are never
+  removed by same-step masks. On pure numeric GPU runs, removals compact
+  device arrays in place without a per-step host Polars rebuild. Attached
+  environments and CSR networks are automatically cleaned up when staged
+  removals commit
+* ``flush_population_changes()`` - Apply pending staged removals (first) and
+  spawns (second) immediately and return ``{"removed": r, "spawned": s}``
 * ``get_agent_data(agent_id)`` - Retrieve data for a specific agent
 * ``record_model(name, value)`` - Record a model-level metric
 

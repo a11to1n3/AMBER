@@ -13,7 +13,10 @@ import pytest
 import ambr as am
 from ambr.gpu_ensemble import (
     BatchedNetworkSIR,
+    BatchedOpinion,
+    BatchedSchelling,
     BatchedSpatialSEIR,
+    BatchedWealth,
     BatchedWellMixedSIR,
     GPUEnsembleRunner,
     SBICalibrationResult,
@@ -42,6 +45,9 @@ def test_public_sbi_exports_and_lazy_imports():
         "sbi_batch_calibrate",
         "BatchedNetworkSIR",
         "BatchedSpatialSEIR",
+        "BatchedWealth",
+        "BatchedOpinion",
+        "BatchedSchelling",
     ):
         assert name in am.__all__
         assert hasattr(am, name)
@@ -862,4 +868,525 @@ def test_batched_spatial_seir_conservation_and_controls():
         prefer_gpu=False,
     )
     assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_batched_well_mixed_sir_exports_all_compartments():
+    model = BatchedWellMixedSIR()
+    runner = GPUEnsembleRunner(model)
+    params = {
+        "beta": np.array([0.2, 0.4], dtype=np.float32),
+        "gamma": np.array([0.1, 0.1], dtype=np.float32),
+        "i0_frac": np.array([0.05, 0.05], dtype=np.float32),
+    }
+    tr = runner.run(100, 10, params, seed=0, prefer_gpu=False)
+    assert set(tr) == {"S_frac", "I_frac", "R_frac"}
+    for key in ("S_frac", "I_frac", "R_frac"):
+        assert tr[key].shape == (2, 10)
+    total = tr["S_frac"] + tr["I_frac"] + tr["R_frac"]
+    np.testing.assert_allclose(total, 1.0, atol=1e-5)
+    # Final outbreak size works identically across all three batched SIR/SEIR templates.
+    final_size = 1.0 - tr["S_frac"][:, -1]
+    assert np.all((final_size >= 0.0) & (final_size <= 1.0))
+
+
+def test_resolve_sbi_density_estimator_passthrough():
+    from ambr.gpu_ensemble import _resolve_sbi_density_estimator
+
+    custom_cfg = object()
+    assert _resolve_sbi_density_estimator(custom_cfg) is custom_cfg
+
+
+def test_batch_simulate_multichannel_timeseries():
+    model = BatchedWellMixedSIR()
+
+    def two_channel(tr):
+        return np.stack([am.to_host(tr["I_frac"]), am.to_host(tr["R_frac"])], axis=1)
+
+    theta = np.array(
+        [
+            [0.20, 0.10],
+            [0.30, 0.10],
+            [0.40, 0.12],
+            [0.25, 0.08],
+            [0.35, 0.15],
+        ],
+        dtype=np.float32,
+    )
+    out_bs3 = batch_simulate(
+        model,
+        theta,
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=60,
+        steps=12,
+        batch_size=3,
+        fixed_params={"i0_frac": 0.05},
+        seed=11,
+        prefer_gpu=False,
+    )
+    out_bs5 = batch_simulate(
+        model,
+        theta,
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=60,
+        steps=12,
+        batch_size=5,
+        fixed_params={"i0_frac": 0.05},
+        seed=11,
+        prefer_gpu=False,
+    )
+    assert out_bs3.shape == (5, 2, 12) and out_bs3.dtype == np.float32
+    assert out_bs5.shape == (5, 2, 12)
+
+    single = batch_simulate(
+        model,
+        theta[0],
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=60,
+        steps=12,
+        fixed_params={"i0_frac": 0.05},
+        seed=11,
+        prefer_gpu=False,
+    )
+    single_b = batch_simulate(
+        model,
+        theta[0],
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=60,
+        steps=12,
+        fixed_params={"i0_frac": 0.05},
+        seed=11,
+        prefer_gpu=False,
+    )
+    assert single.shape == (2, 12) and single.dtype == np.float32
+    assert np.all(np.isfinite(single))
+    np.testing.assert_allclose(single, single_b)
+
+    out_bs5_b = batch_simulate(
+        model,
+        theta,
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=60,
+        steps=12,
+        batch_size=5,
+        fixed_params={"i0_frac": 0.05},
+        seed=11,
+        prefer_gpu=False,
+    )
+    np.testing.assert_allclose(out_bs5, out_bs5_b)
+
+    calls = {"n": 0}
+
+    def mismatched_chunks(tr):
+        calls["n"] += 1
+        b = len(tr["I_frac"])
+        t = tr["I_frac"].shape[1]
+        return np.zeros((b, 2 if calls["n"] == 1 else 3, t), dtype=np.float32)
+
+    with pytest.raises(ValueError, match="inconsistent feature shape"):
+        batch_simulate(
+            model,
+            theta[:4],
+            ["beta", "gamma"],
+            mismatched_chunks,
+            n_agents=40,
+            steps=6,
+            batch_size=2,
+            fixed_params={"i0_frac": 0.05},
+            prefer_gpu=False,
+        )
+
+    with pytest.raises(ValueError, match="empty"):
+        batch_simulate(
+            model,
+            theta[:2],
+            ["beta", "gamma"],
+            lambda tr: np.zeros((len(tr["I_frac"]), 0), dtype=np.float32),
+            n_agents=40,
+            steps=6,
+            fixed_params={"i0_frac": 0.05},
+            prefer_gpu=False,
+        )
+
+
+def _model_two_channel_summary(results):
+    vals = results.model["i_frac"].to_numpy()
+    return np.stack([vals, 1.0 - vals], axis=0).astype(np.float32)
+
+
+def test_batch_simulate_ambr_model_multichannel():
+    theta = np.array([[0.30, 0.10], [0.45, 0.08], [0.20, 0.15]], dtype=np.float32)
+    single = batch_simulate(
+        _TestSIRModel,
+        theta[0],
+        ["beta", "gamma"],
+        _model_two_channel_summary,
+        n_agents=50,
+        steps=10,
+        fixed_params={"i0_frac": 0.1},
+        seed=3,
+        n_workers=1,
+    )
+    assert single.shape == (2, 10) and single.dtype == np.float32
+
+    batched = batch_simulate(
+        _TestSIRModel,
+        theta,
+        ["beta", "gamma"],
+        _model_two_channel_summary,
+        n_agents=50,
+        steps=10,
+        fixed_params={"i0_frac": 0.1},
+        seed=3,
+        n_workers=1,
+    )
+    assert batched.shape == (3, 2, 10) and batched.dtype == np.float32
+    np.testing.assert_allclose(batched[0], single)
+
+
+def test_sbi_batch_calibrate_multichannel_mocked(monkeypatch):
+    import types
+
+    torch = pytest.importorskip("torch")
+    recorded = {"append_x": [], "default_x": [], "sample_x": []}
+
+    class _FakeBoxUniform:
+        def __init__(self, low, high):
+            self.low = low
+            self.high = high
+
+        def sample(self, shape, **_kw):
+            u = torch.rand(shape + self.low.shape, device=self.low.device)
+            return self.low + u * (self.high - self.low)
+
+    class _FakePosterior:
+        def __init__(self, low, high):
+            self.low = low
+            self.high = high
+            self._default_x = None
+
+        def sample(self, shape, x=None, **_kw):
+            eff_x = x if x is not None else self._default_x
+            assert eff_x is not None
+            if x is not None:
+                recorded["sample_x"].append(tuple(x.shape))
+            u = torch.rand(shape + self.low.shape, device=self.low.device)
+            return self.low + u * (self.high - self.low)
+
+        def set_default_x(self, x):
+            self._default_x = x
+            recorded["default_x"].append(tuple(x.shape))
+            return self
+
+    class _FakeNPE:
+        def __init__(self, prior, density_estimator="nsf", device="cpu"):
+            self.prior = prior
+
+        def append_simulations(self, theta, x, **_kw):
+            recorded["append_x"].append((tuple(theta.shape), tuple(x.shape)))
+            return self
+
+        def train(self, **_kw):
+            return "fake-estimator"
+
+        def build_posterior(self, _est):
+            return _FakePosterior(self.prior.low, self.prior.high)
+
+    fake_sbi = types.ModuleType("sbi")
+    fake_utils = types.ModuleType("sbi.utils")
+    fake_utils.BoxUniform = _FakeBoxUniform
+    fake_inf = types.ModuleType("sbi.inference")
+    fake_inf.NPE = _FakeNPE
+    monkeypatch.setitem(sys.modules, "sbi", fake_sbi)
+    monkeypatch.setitem(sys.modules, "sbi.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "sbi.inference", fake_inf)
+
+    model = BatchedWellMixedSIR()
+
+    def two_channel(tr):
+        return np.stack([am.to_host(tr["I_frac"]), am.to_host(tr["R_frac"])], axis=1)
+
+    obs = np.zeros((2, 10), dtype=np.float32)
+    res = sbi_batch_calibrate(
+        model,
+        {"beta": (0.1, 0.5), "gamma": (0.05, 0.2)},
+        two_channel,
+        obs,
+        n_agents=40,
+        steps=10,
+        num_simulations=6,
+        rounds=2,
+        batch_size=3,
+        fixed_params={"i0_frac": 0.05},
+        num_posterior_samples=12,
+        seed=0,
+        prefer_gpu=False,
+    )
+    assert res.x.shape == (12, 2, 10)
+    assert recorded["append_x"] == [((6, 2), (6, 2, 10)), ((6, 2), (6, 2, 10))]
+    assert recorded["default_x"] == [(2, 10)]
+    assert recorded["sample_x"] == [(2, 10)]
+
+    # Length-1 batched observed (1, 2, 10) is squeezed to (2, 10).
+    recorded["default_x"].clear()
+    recorded["sample_x"].clear()
+    res_batched_obs = sbi_batch_calibrate(
+        model,
+        {"beta": (0.1, 0.5), "gamma": (0.05, 0.2)},
+        two_channel,
+        np.zeros((1, 2, 10), dtype=np.float32),
+        n_agents=40,
+        steps=10,
+        num_simulations=4,
+        rounds=1,
+        batch_size=4,
+        fixed_params={"i0_frac": 0.05},
+        num_posterior_samples=8,
+        seed=0,
+        prefer_gpu=False,
+    )
+    assert res_batched_obs.x.shape == (4, 2, 10)
+    assert recorded["sample_x"] == [(2, 10)]
+
+    for bad_obs in (np.zeros((10, 2), dtype=np.float32), np.zeros(20, dtype=np.float32)):
+        with pytest.raises(ValueError, match="expected"):
+            sbi_batch_calibrate(
+                model,
+                {"beta": (0.1, 0.5), "gamma": (0.05, 0.2)},
+                two_channel,
+                bad_obs,
+                n_agents=40,
+                steps=10,
+                num_simulations=4,
+                batch_size=4,
+                fixed_params={"i0_frac": 0.05},
+                prefer_gpu=False,
+            )
+
+
+def test_sbi_batch_calibrate_multichannel_causal_cnn():
+    pytest.importorskip("sbi")
+    from sbi.neural_nets import NSFConfig, embedding_nets
+
+    model = BatchedNetworkSIR.erdos_renyi(120, avg_degree=4.0, seed=0)
+
+    def two_channel(tr):
+        return np.stack([am.to_host(tr["I_frac"]), am.to_host(tr["R_frac"])], axis=1)
+
+    obs = batch_simulate(
+        model,
+        [0.08, 0.12],
+        ["beta", "gamma"],
+        two_channel,
+        n_agents=120,
+        steps=20,
+        fixed_params={"i0_frac": 0.05},
+        seed=2,
+        prefer_gpu=False,
+    )
+    emb = embedding_nets.CausalCNNEmbedding(
+        input_shape=(20,), in_channels=2, num_conv_layers=2, pool_kernel_size=2, output_dim=8
+    )
+    res = sbi_batch_calibrate(
+        model,
+        {"beta": (0.02, 0.12), "gamma": (0.05, 0.20)},
+        two_channel,
+        obs,
+        n_agents=120,
+        steps=20,
+        num_simulations=24,
+        batch_size=24,
+        fixed_params={"i0_frac": 0.05},
+        num_posterior_samples=20,
+        density_estimator=NSFConfig(embedding_net=emb, z_score_condition="none"),
+        training_kwargs={"max_num_epochs": 2},
+        seed=0,
+        prefer_gpu=False,
+    )
+    assert res.x.shape == (24, 2, 20)
+    assert np.all(np.isfinite(res.samples_array))
+
+
+def test_batched_wealth_conservation_and_saving_propensity():
+    with pytest.raises(ValueError, match="initial_wealth"):
+        BatchedWealth(initial_wealth=0.0)
+    with pytest.raises(ValueError, match="saving_propensity"):
+        BatchedWealth(saving_propensity=1.0)
+    with pytest.raises(ValueError, match="transfer_fraction"):
+        BatchedWealth(transfer_fraction=0.0)
+
+    model = BatchedWealth(initial_wealth=2.0, transfer_fraction=0.25)
+    params = {
+        "saving_propensity": np.array([0.0, 0.8], dtype=np.float32),
+    }
+    tr_a = GPUEnsembleRunner(model).run(200, 30, params, seed=3, prefer_gpu=False)
+    tr_b = GPUEnsembleRunner(model).run(200, 30, params, seed=3, prefer_gpu=False)
+    for key in ("gini", "mean_wealth", "top10_share", "bottom50_share"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    np.testing.assert_allclose(tr_a["mean_wealth"], 2.0, atol=1e-4)
+    assert np.all((tr_a["gini"] >= 0.0) & (tr_a["gini"] <= 1.0))
+    assert float(tr_a["gini"][1, -1]) < float(tr_a["gini"][0, -1])
+
+    x = batch_simulate(
+        model,
+        [[0.0], [0.7]],
+        ["saving_propensity"],
+        lambda tr: np.column_stack([tr["gini"][:, -1], tr["top10_share"][:, -1]]),
+        n_agents=120,
+        steps=20,
+        seed=5,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_batched_opinion_conservation_and_bounded_confidence():
+    with pytest.raises(ValueError, match="epsilon"):
+        BatchedOpinion(epsilon=1.5)
+    with pytest.raises(ValueError, match="mu"):
+        BatchedOpinion(mu=0.8)
+    with pytest.raises(ValueError, match="noise_sigma"):
+        BatchedOpinion(noise_sigma=-0.1)
+
+    model = BatchedOpinion(mu=0.5, noise_sigma=0.0)
+    params = {"epsilon": np.array([0.10, 0.45], dtype=np.float32)}
+    tr_a = GPUEnsembleRunner(model).run(200, 40, params, seed=7, prefer_gpu=False)
+    tr_b = GPUEnsembleRunner(model).run(200, 40, params, seed=7, prefer_gpu=False)
+    for key in ("opinion_std", "opinion_mean", "opinion_range", "n_clusters"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    assert np.all((tr_a["opinion_mean"] >= 0.0) & (tr_a["opinion_mean"] <= 1.0))
+    assert np.all(tr_a["opinion_range"] <= 1.0 + 1e-5)
+    np.testing.assert_allclose(
+        tr_a["opinion_mean"],
+        np.broadcast_to(tr_a["opinion_mean"][:, :1], tr_a["opinion_mean"].shape),
+        atol=1e-5,
+    )
+    assert float(tr_a["opinion_std"][1, -1]) < float(tr_a["opinion_std"][0, -1])
+    assert float(tr_a["n_clusters"][1, -1]) < float(tr_a["n_clusters"][0, -1])
+
+    x = batch_simulate(
+        model,
+        [[0.15], [0.40]],
+        ["epsilon"],
+        lambda tr: np.column_stack([tr["opinion_std"][:, -1], tr["n_clusters"][:, -1]]),
+        n_agents=120,
+        steps=20,
+        seed=2,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_batched_schelling_conservation_and_segregation():
+    with pytest.raises(ValueError, match="grid_size"):
+        BatchedSchelling(grid_size=2)
+    with pytest.raises(ValueError, match="density"):
+        BatchedSchelling(density=1.0)
+    with pytest.raises(ValueError, match="threshold"):
+        BatchedSchelling(threshold=1.2)
+    with pytest.raises(ValueError, match="minority_frac"):
+        BatchedSchelling(minority_frac=0.0)
+
+    model = BatchedSchelling(grid_size=16, density=0.85, minority_frac=0.5)
+    runner = GPUEnsembleRunner(model)
+    with pytest.raises(ValueError, match="grid_size\\^2"):
+        runner.run(100, 5, {"threshold": np.array([0.5], dtype=np.float32)}, prefer_gpu=False)
+
+    params = {"threshold": np.array([0.0, 0.5], dtype=np.float32)}
+    tr_a = runner.run(256, 30, params, seed=4, prefer_gpu=False)
+    tr_b = runner.run(256, 30, params, seed=4, prefer_gpu=False)
+    for key in ("similarity", "unsatisfied_frac"):
+        np.testing.assert_allclose(tr_a[key], tr_b[key])
+
+    assert float(tr_a["unsatisfied_frac"][0, -1]) == 0.0
+    assert float(tr_a["similarity"][1, -1]) > 0.70
+
+    # Verify exact Type 1, Type 2, and Empty cell count conservation across steps.
+    rng = np.random.default_rng(11)
+    pb = {"threshold": np.array([[0.0], [0.5]], dtype=np.float32)}
+    st = model.setup(2, 256, pb, rng)
+    counts_0 = [(st["grid"] == v).sum(axis=(1, 2)).copy() for v in (0, 1, 2)]
+    for _ in range(15):
+        st = model.step(st, pb, rng)
+    counts_1 = [(st["grid"] == v).sum(axis=(1, 2)) for v in (0, 1, 2)]
+    for c0, c1 in zip(counts_0, counts_1):
+        np.testing.assert_array_equal(c0, c1)
+
+    x = batch_simulate(
+        model,
+        [[0.25], [0.50]],
+        ["threshold"],
+        lambda tr: np.column_stack([tr["similarity"][:, -1], tr["unsatisfied_frac"][:, -1]]),
+        n_agents=256,
+        steps=15,
+        seed=6,
+        prefer_gpu=False,
+    )
+    assert x.shape == (2, 2) and x.dtype == np.float32
+
+
+def test_sbi_network_extinction_example_helpers_and_notebook():
+    import ast
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script_path = root / "examples" / "sbi_network_extinction.py"
+    spec = importlib.util.spec_from_file_location("sbi_network_extinction", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    net_model = am.BatchedNetworkSIR.erdos_renyi(100, avg_degree=4.0, seed=0)
+    theta = np.array(
+        [[0.03, 0.20], [0.08, 0.08], [0.05, 0.12], [0.09, 0.10],
+         [0.04, 0.18], [0.07, 0.10], [0.06, 0.14], [0.10, 0.07]],
+        dtype=np.float32,
+    )
+    sim = mod.simulate_regime(
+        net_model, theta, n_agents=100, steps=20, i0_frac=0.02, batch_size=4, seed=7, prefer_gpu=False
+    )
+    reps = sim["reps"]
+    assert reps["summaries_9"].shape == (8, 9) and reps["summaries_9"].dtype == np.float32
+    assert reps["summaries_11"].shape == (8, 11) and reps["summaries_11"].dtype == np.float32
+    assert reps["raw_i_frac"].shape == (8, 20) and reps["raw_i_frac"].dtype == np.float32
+    assert reps["two_channel_ir"].shape == (8, 2, 20) and reps["two_channel_ir"].dtype == np.float32
+    for arr in reps.values():
+        assert np.all(np.isfinite(arr))
+
+    stat, pval = mod.ks_uniform_pvalue(np.linspace(0.05, 0.95, 10))
+    assert 0.0 <= stat <= 1.0 and 0.0 <= pval <= 1.0
+
+    nb_path = root / "examples" / "sbi_network_extinction.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    assert nb["metadata"]["colab"]["gpuType"] == "T4"
+    full_text = "\n".join("".join(c["source"]) for c in nb["cells"])
+    for token in (
+        "colab-badge.svg",
+        "sbi_network_extinction.ipynb",
+        "final_outbreak_size",
+        "is_extinct",
+        "CausalCNNEmbedding",
+        "NSF",
+        "MAF",
+    ):
+        assert token in full_text, f"Missing {token!r} in {nb_path.name}"
+
+    for idx, cell in enumerate(nb["cells"]):
+        if cell.get("cell_type") != "code":
+            continue
+        cleaned = "".join(
+            line for line in cell["source"]
+            if not line.lstrip().startswith(("%", "!"))
+        )
+        if cleaned.strip():
+            ast.parse(cleaned, filename=f"{nb_path.name}:cell{idx}")
 

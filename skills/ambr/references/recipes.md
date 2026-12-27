@@ -100,3 +100,24 @@ recording = am.animate(
 )
 recording.save("schelling.html")
 ```
+
+## 6. Dynamic populations & vectorized keyed draws
+
+```python
+import numpy as np
+import ambr as am
+
+class DynamicPopModel(am.Model):
+    def setup(self):
+        self.add_agents(50, energy=np.full(50, 3, dtype=np.int64))
+
+    def step_vectorized(self):
+        if len(self.agents) == 0:
+            return
+        dying = self.agents.draw("die") < 0.15
+        self.agents.energy = self.agents.energy - 1
+        self.remove_agents(mask=dying)
+        self.spawn_agents(3, energy=np.full(3, 3, dtype=np.int64))
+
+results = DynamicPopModel({"steps": 10, "seed": 42, "show_progress": False}).run()
+```

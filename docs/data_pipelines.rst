@@ -147,12 +147,24 @@ back into a follow-up simulation cleanly:
    stage2 = SecondStage({"steps": 1, "seed": 0, "show_progress": False}).run()
    print({"joined": joined.to_dicts(), "stage2_height": stage2.agents.height})
 
-Runnable example
-----------------
+Runnable examples
+-----------------
 
-See `examples/parquet_census_epidemic.py <https://github.com/a11to1n3/AMBER/blob/main/examples/parquet_census_epidemic.py>`_
-for a complete synthetic household census pipeline reading and writing Parquet:
+* `examples/parquet_census_epidemic.py <https://github.com/a11to1n3/AMBER/blob/main/examples/parquet_census_epidemic.py>`_ —
+  complete synthetic household census pipeline reading and writing Parquet:
 
-.. code-block:: bash
+  .. code-block:: bash
 
-   python examples/parquet_census_epidemic.py --n 20000 --steps 40
+     python examples/parquet_census_epidemic.py --n 20000 --steps 40
+
+* `examples/city_geospatial_pipeline.py <https://github.com/a11to1n3/AMBER/blob/main/examples/city_geospatial_pipeline.py>`_ —
+  offline city-scale workflow connecting GeoPandas / DuckDB ingestion (with
+  automatic Polars fallback), ``add_agents_from_table(...)``, a vectorized
+  spatial mobility and contagion step, ``source_id`` outcome join-back, and
+  standalone Three.js replay export via ``am.animate(...).save(...)``:
+
+  .. code-block:: bash
+
+     pip install duckdb geopandas shapely  # optional; falls back to Polars
+     python examples/city_geospatial_pipeline.py --n 2000 --steps 30 --out /tmp/city_abm.html
+     python examples/city_geospatial_pipeline.py --n 100000 --steps 30 --no-animate

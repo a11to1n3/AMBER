@@ -8,6 +8,15 @@ Environments
 
 AMBER provides several built-in environment types for different spatial and network topologies.
 
+All built-in environments (and :class:`~ambr.network.Network`) register weakly
+with their model and implement ``remove_agents(ids)`` for idempotent bulk
+cleanup. When :meth:`~ambr.model.Model.remove_agents` commits staged removals
+at a step boundary, attached environments automatically clear grid cells,
+continuous-space positions, and node placements (preserving shared
+``NetworkEnvironment`` graph nodes unless ``remove_nodes=True`` is called
+directly), and attached CSR :class:`~ambr.network.Network` instances prune
+incident edges.
+
 Grid Environment
 ----------------
 

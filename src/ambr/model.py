@@ -28,6 +28,7 @@ import functools
 import gc
 import logging
 import math
+import numbers
 import operator
 import pathlib
 import random
@@ -51,7 +52,7 @@ from ._deprecation import warn_deprecated
 from ._id_index import resolve_position, resolve_positions
 from ._dtypes import written_series
 from ._table_io import coerce_agent_table
-from .gpu import DeviceRNG, _is_cupy_array, to_host
+from .gpu import DeviceRNG, _is_cupy_array, host_value, to_host
 from .contract import (
     ContractCertificate,
     ContractMonitor,
@@ -60,10 +61,13 @@ from .contract import (
 from .results import RunResults
 from .provenance import build_run_info
 from .execution import (
+    active_execution,
     active_rng,
     active_xp,
+    apply_population_on_device,
     begin_execution,
     begin_fast_execution,
+    can_apply_population_on_device,
     end_execution,
     prepare_end_hook,
     reconcile_host_frame,
@@ -125,8 +129,66 @@ class _AgentLists:
     def __iter__(self) -> Any:
         return iter(tuple(self._lists))
 
+    def __bool__(self) -> bool:
+        return bool(self._lists)
+
     def __reduce__(self) -> Any:
         return (_AgentLists, (list(self._lists),))
+
+
+class _WeakRegistry:
+    """Weak references to model-attached objects, keyed by identity.
+
+    Unlike ``weakref.WeakSet``, this does not hash stored objects so
+    unhashable subclasses (such as a :class:`~ambr.GridEnvironment`
+    defining ``__hash__ = None``) can still be registered. A pickle or
+    deep copy of the model preserves the live objects.
+    """
+
+    __slots__ = ("_refs",)
+
+    def __init__(self, items: Iterable[Any] = ()) -> None:
+        self._refs: Dict[int, weakref.ReferenceType[Any]] = {}
+        for item in items:
+            self.add(item)
+
+    def add(self, item: Any) -> None:
+        key = id(item)
+        existing = self._refs.get(key)
+        if existing is not None and existing() is item:
+            return
+        refs = self._refs
+
+        def _cleanup(ref: weakref.ReferenceType[Any], k: int = key) -> None:
+            if refs.get(k) is ref:
+                refs.pop(k, None)
+
+        refs[key] = weakref.ref(item, _cleanup)
+
+    def _live(self) -> List[Any]:
+        live: List[Any] = []
+        for key, ref in list(self._refs.items()):
+            obj = ref()
+            if obj is None:
+                if self._refs.get(key) is ref:
+                    self._refs.pop(key, None)
+            else:
+                live.append(obj)
+        return live
+
+    def __iter__(self) -> Any:
+        return iter(self._live())
+
+    def __bool__(self) -> bool:
+        for key, ref in list(self._refs.items()):
+            if ref() is not None:
+                return True
+            if self._refs.get(key) is ref:
+                self._refs.pop(key, None)
+        return False
+
+    def __reduce__(self) -> Any:
+        return (_WeakRegistry, (self._live(),))
 
 
 class _RngSnapshot(NamedTuple):
@@ -807,11 +869,18 @@ class Model(BaseModel):
         # The agent lists made for this model. ``Agent.remove`` takes the
         # agent out of each list that holds it.
         self._agent_lists = _AgentLists()
+        # Weak references to attached environments / CSR networks so
+        # ``Model.remove_agents()`` can clean up spatial/edge indices.
+        self._environments = _WeakRegistry()
         # Ids of removed agents whose rows the next flush drops, and the ids
         # of all agents removed so far, in order: a view drops from its ids
         # those removed after it was made.
         self._pending_removals: Dict[Any, None] = {}
         self._removed_ids: List[Any] = []
+        # Step-boundary staging queues for spawn_agents() / remove_agents().
+        self._in_step: bool = False
+        self._staged_removals: List[Tuple[str, Any]] = []
+        self._staged_spawns: List[Tuple[int, Optional[Type], Dict[str, Any]]] = []
         # While an activation replay runs: the agents it removed, with the
         # instance attributes each had before.
         self._replay_undo: Optional[List[Tuple[Any, Dict[str, Any]]]] = None
@@ -1105,6 +1174,9 @@ class Model(BaseModel):
     def _frame_for_columns(self) -> pl.DataFrame:
         """Read host schema and buffered state for backend-aware view operations."""
         self._flush_pending_writes()
+        ex = self.__dict__.get("_execution")
+        if ex is not None and getattr(ex, "device_rows_dirty", False):
+            sync_all_device_columns(self, dirty_only=True)
         return self.population.data
 
     @agents_df.setter
@@ -1950,7 +2022,12 @@ class Model(BaseModel):
         self._begin_step_data()
         try:
             if mon.mode == "off":
-                step_fn()
+                self._in_step = True
+                try:
+                    step_fn()
+                finally:
+                    self._in_step = False
+                self._flush_staged_population()
             else:
                 mon.begin_step(self._contract_snapshot())
                 step_finished = False
@@ -1973,7 +2050,12 @@ class Model(BaseModel):
                     self._pre_step_world_reason = entry_reasons[0] if entry_reasons else None
                     self._pre_step_roster = self._snapshot_replay_roster()
                     self._pre_step_globals = self._capture_global_random()
-                    step_fn()
+                    self._in_step = True
+                    try:
+                        step_fn()
+                    finally:
+                        self._in_step = False
+                    self._flush_staged_population()
                     step_finished = True
                 finally:
                     cert = mon.end_step(
@@ -1999,6 +2081,9 @@ class Model(BaseModel):
 
             self._advance_and_record()
         except Exception:
+            self._in_step = False
+            self._staged_removals.clear()
+            self._staged_spawns.clear()
             self._current_step_data = {}
             self._pre_step_state = None
             self._pre_step_rng = None
@@ -2039,6 +2124,8 @@ class Model(BaseModel):
             return _ReplayOutcome(None, mon._sweep_rng_reason)
         if mon._used_shared_rng:
             return _ReplayOutcome(None, "shared random draws were accessed during activation")
+        if mon._staged_spawn_ids or mon._staged_removal_ids:
+            return _ReplayOutcome(None, "population or agent roster changed during the step")
         forward_roster = self._snapshot_replay_roster()
         if forward_roster is None or not self._replay_roster_matches(self._pre_step_roster):
             return _ReplayOutcome(None, "population or agent roster changed during the step")
@@ -2131,6 +2218,10 @@ class Model(BaseModel):
         saved_stage_open = mon._stage_open
         saved_stage = mon._current_stage
         saved_stage_violations = list(mon._stage_violations)
+        saved_staged_removals = list(self._staged_removals)
+        saved_staged_spawns = list(self._staged_spawns)
+        self._staged_removals = []
+        self._staged_spawns = []
         mon._in_replay = True
         mon._replay_used_shared_rng = False
         mon._replay_sweep_rng_reason = None
@@ -2230,6 +2321,8 @@ class Model(BaseModel):
             self._set_frame(original_post.clone())
             self._bump_id_version()
             self._pending_writes = {}
+            self._staged_removals = saved_staged_removals
+            self._staged_spawns = saved_staged_spawns
             self._activation_override_order = None
             if not self._restore_agent_attrs(saved_attrs):
                 witness = None
@@ -2599,6 +2692,7 @@ class Model(BaseModel):
         "_contract",
         "_current_step_data",
         "_device",
+        "_environments",
         "_execution",
         "_execution_mode",
         "_exposed_agents_frame_id",
@@ -2607,6 +2701,7 @@ class Model(BaseModel):
         "_id_pos_cache",
         "_id_version",
         "_ids_arange_cache",
+        "_in_step",
         "_increasing_ids",
         "_keyed_seed",
         "_last_progress_time",
@@ -2625,6 +2720,8 @@ class Model(BaseModel):
         "_replay_undo",
         "_setup_done",
         "_show_progress",
+        "_staged_removals",
+        "_staged_spawns",
         "_start_time",
         "_step_observers",
         "_written_columns",
@@ -4981,6 +5078,480 @@ class Model(BaseModel):
         null for the others.
         """
         return self._add_agents(n, agent_class, columns, None)
+
+    def _live_population_size(self) -> int:
+        """Return the current row count without forcing a GPU-to-host sync."""
+        agents = self.__dict__.get("agents")
+        roster = getattr(agents, "_agent_objects", None) if agents is not None else None
+        if roster:
+            return len(roster)
+        if getattr(agents, "_emptied", False):
+            return 0
+        ex = active_execution(self)
+        if ex is not None and getattr(ex, "device_rows_dirty", False) and "id" in ex.device_columns:
+            return int(ex.device_columns["id"].size)
+        if self._pending_removals:
+            self._drop_removed_rows()
+        return self.population.size
+
+    def _snapshot_spawn_column(self, name: str, value: Any, count: int) -> Any:
+        """Validate length and snapshot a spawn column value eagerly."""
+        from .device_columns import DeviceColumn
+
+        if name in ("id", "step"):
+            raise ValueError(
+                f"column {name!r} is managed by AMBER and cannot be passed to spawn_agents"
+            )
+        if isinstance(value, DeviceColumn):
+            value = value._array().copy()
+        if isinstance(value, pl.Series):
+            if value.len() != count:
+                raise ValueError(
+                    f"length {value.len()} for column {name!r} does not match spawn count {count}"
+                )
+            return value.clone()
+        if hasattr(value, "shape") and hasattr(value, "dtype"):
+            if len(value.shape) == 0:
+                return value.copy()
+            if int(value.shape[0]) != count:
+                raise ValueError(
+                    f"length {int(value.shape[0])} for column {name!r} does not match spawn count {count}"
+                )
+            return value.copy()
+        if isinstance(value, (list, tuple)):
+            if len(value) != count:
+                raise ValueError(
+                    f"length {len(value)} for column {name!r} does not match spawn count {count}"
+                )
+            return list(value)
+        return value
+
+    def _normalize_removal_mask(self, raw_mask: Any) -> Tuple[str, Any]:
+        """Validate a 1-D boolean mask matching the current live population."""
+        from .device_columns import DeviceColumn
+
+        if isinstance(raw_mask, DeviceColumn):
+            raw_mask = raw_mask._array().copy()
+        expected = self._live_population_size()
+        if isinstance(raw_mask, pl.Series):
+            if raw_mask.dtype != pl.Boolean:
+                raise TypeError(
+                    f"removal mask must be boolean, got {raw_mask.dtype}"
+                )
+            if raw_mask.null_count() > 0:
+                raise ValueError("removal mask must not contain nulls")
+            if raw_mask.len() != expected:
+                raise ValueError(
+                    f"removal mask length {raw_mask.len()} does not match population size {expected}"
+                )
+            return ("mask", raw_mask.clone())
+        if hasattr(raw_mask, "shape") and hasattr(raw_mask, "dtype"):
+            if np.dtype(raw_mask.dtype).kind != "b":
+                raise TypeError(
+                    f"removal mask must be boolean, got {raw_mask.dtype}"
+                )
+            if len(raw_mask.shape) != 1:
+                raise ValueError(
+                    f"removal mask must be 1-D, got shape {raw_mask.shape}"
+                )
+            if int(raw_mask.shape[0]) != expected:
+                raise ValueError(
+                    f"removal mask length {int(raw_mask.shape[0])} does not match population size {expected}"
+                )
+            return ("mask", raw_mask.copy())
+        if isinstance(raw_mask, (list, tuple)):
+            if not all(type(x) is bool for x in raw_mask):
+                raise TypeError("removal mask sequence must contain only bool values")
+            if len(raw_mask) != expected:
+                raise ValueError(
+                    f"removal mask length {len(raw_mask)} does not match population size {expected}"
+                )
+            return ("mask", np.asarray(raw_mask, dtype=bool))
+        raise TypeError(
+            f"removal mask must be a boolean Series, array, or sequence, got {type(raw_mask).__name__}"
+        )
+
+    def spawn_agents(
+        self,
+        n: int,
+        *,
+        agent_class: Optional[Type] = None,
+        **columns: Any,
+    ):
+        """Schedule (during a step) or immediately create ``n`` new agents.
+
+        When called inside :meth:`step`, :meth:`step_oop`, or
+        :meth:`step_vectorized`, births are buffered and applied once at the
+        step boundary (after all staged removals) with strictly monotonic,
+        never-reused IDs and ``step`` stamped to the current step ``self.t``.
+        Outside a step (for example in ``setup()`` or ``update()``), agents are
+        created immediately and a view of the new agents is returned.
+
+        On pure numeric GPU runs (no tracked Python agent objects and no
+        nulls/dtype widening), staged spawns execute directly on device via
+        array concatenation without a per-step host Polars rebuild.
+        """
+        from .sequences import AgentList
+
+        if type(n) is bool or not isinstance(n, numbers.Integral):
+            raise TypeError(f"n must be a non-negative integer, got {n!r}")
+        count = int(n)
+        if count < 0:
+            raise ValueError(f"n must be >= 0, got {count}")
+
+        snapped = {
+            name: self._snapshot_spawn_column(name, val, count)
+            for name, val in columns.items()
+        }
+        if (
+            agent_class is None
+            and isinstance(self.agents, AgentList)
+            and self.agents.agent_type is not None
+        ):
+            agent_class = self.agents.agent_type
+
+        if self._in_step:
+            if count == 0:
+                if (
+                    agent_class is not None
+                    and isinstance(self.agents, AgentList)
+                    and self.agents.agent_type is None
+                ):
+                    self.agents.agent_type = agent_class
+                return None
+            self._staged_spawns.append((count, agent_class, snapped))
+            return None
+
+        if count == 0:
+            return self._add_agents(0, agent_class, snapped, None)
+        _, _, first_id = self._apply_staged_population([], [(count, agent_class, snapped)])
+        assert first_id is not None
+        return self._created(None, first_id, count, agent_class)
+
+    def remove_agents(self, ids: Any = None, *, mask: Any = None) -> None:
+        """Schedule (during a step) or immediately remove agents.
+
+        Accepts either ``ids`` (single agent/ID, sequence/array/Series of IDs
+        or agents, view, or boolean mask) or ``mask=`` (1-D boolean Series,
+        array, or list matching the current population size), but not both.
+        Duplicate or already-removed IDs are safely ignored.
+
+        When called inside a step, removals are buffered and applied once at
+        the step boundary *before* any staged spawns, so newborns are never
+        removed by same-step masks and removed IDs are never reused. On pure
+        numeric GPU runs, removals compact device arrays directly without a
+        per-step host Polars rebuild.
+        """
+        from .device_columns import DeviceColumn
+        from .sequences import ScatterAgentList, _BaseView
+
+        if ids is not None and mask is not None:
+            raise ValueError("pass either ids or mask, not both")
+        if ids is None and mask is None:
+            return
+
+        entry: Optional[Tuple[str, Any]] = None
+        if mask is not None:
+            entry = self._normalize_removal_mask(mask)
+        elif isinstance(ids, BaseAgent):
+            attrs = raw_dict(ids)
+            if REMOVED not in attrs:
+                aid = attrs["id"] if "id" in attrs else getattr(ids, "id", None)
+                if type(aid) is int or isinstance(aid, np.integer):
+                    entry = ("ids", np.array([int(aid)], dtype=np.int64))
+                else:
+                    entry = ("ids", [aid])
+        elif type(ids) is bool:
+            raise TypeError(
+                "ids must be an agent, id, sequence, view, or boolean mask, not bool"
+            )
+        elif isinstance(ids, (int, np.integer)):
+            entry = ("ids", np.array([int(ids)], dtype=np.int64))
+        elif isinstance(ids, DeviceColumn):
+            arr = ids._array().copy()
+            if np.dtype(arr.dtype).kind == "b":
+                entry = self._normalize_removal_mask(arr)
+            elif int(arr.size) > 0:
+                entry = ("ids", arr.ravel())
+        elif isinstance(ids, _BaseView):
+            if isinstance(ids, ScatterAgentList) and getattr(ids, "_device_ids", None) is not None:
+                dev_ids = ids._device_ids.copy().ravel()
+                if int(dev_ids.size) > 0:
+                    entry = ("ids", dev_ids)
+            else:
+                series = ids._ids_series()
+                if series.len() > 0:
+                    entry = ("ids", series.to_numpy().copy())
+        elif isinstance(ids, pl.Series):
+            if ids.dtype == pl.Boolean:
+                entry = self._normalize_removal_mask(ids)
+            elif ids.len() > 0:
+                entry = ("ids", ids.to_numpy().copy())
+        elif hasattr(ids, "shape") and hasattr(ids, "dtype"):
+            if np.dtype(ids.dtype).kind == "b":
+                entry = self._normalize_removal_mask(ids)
+            elif int(ids.size) > 0:
+                entry = ("ids", ids.copy().ravel())
+        elif isinstance(ids, (str, bytes, dict)):
+            raise TypeError(
+                f"ids must be an agent, id, sequence, view, or boolean mask, not {type(ids).__name__}"
+            )
+        else:
+            try:
+                items = list(ids)
+            except TypeError:
+                raise TypeError(
+                    f"ids must be an agent, id, sequence, view, or boolean mask, not {type(ids).__name__}"
+                ) from None
+            if items:
+                if all(type(x) is bool for x in items):
+                    entry = self._normalize_removal_mask(items)
+                else:
+                    extracted: List[Any] = []
+                    for item in items:
+                        if isinstance(item, BaseAgent):
+                            attrs = raw_dict(item)
+                            if REMOVED in attrs:
+                                continue
+                            extracted.append(
+                                attrs["id"] if "id" in attrs else getattr(item, "id", None)
+                            )
+                        elif type(item) is bool:
+                            raise TypeError("ids sequence cannot contain bool values")
+                        else:
+                            extracted.append(item)
+                    if extracted:
+                        if all(type(x) is int or isinstance(x, np.integer) for x in extracted):
+                            entry = ("ids", np.array([int(x) for x in extracted], dtype=np.int64))
+                        else:
+                            entry = ("ids", extracted)
+
+        if entry is None:
+            return
+        self._staged_removals.append(entry)
+        if not self._in_step:
+            self._flush_staged_population()
+
+    def flush_population_changes(self) -> Dict[str, int]:
+        """Apply any pending staged removals and spawns immediately.
+
+        Removals run first, then spawns. Returns ``{"removed": r, "spawned": s}``.
+        """
+        n_removed, n_spawned, _ = self._flush_staged_population()
+        return {"removed": n_removed, "spawned": n_spawned}
+
+    def _flush_staged_population(self) -> Tuple[int, int, Optional[int]]:
+        if not self._staged_removals and not self._staged_spawns:
+            return 0, 0, None
+        removals = self._staged_removals
+        spawns = self._staged_spawns
+        self._staged_removals = []
+        self._staged_spawns = []
+        return self._apply_staged_population(removals, spawns)
+
+    def _register_environment(self, env: Any) -> None:
+        """Track an environment or CSR network weakly for removal cleanup."""
+        envs = self.__dict__.get("_environments")
+        if envs is not None:
+            envs.add(env)
+
+    def _notify_environments_removed(self, removed_ids: List[Any]) -> None:
+        """Notify registered environments/networks that ``removed_ids`` left."""
+        if not removed_ids:
+            return
+        envs = self.__dict__.get("_environments")
+        if not envs:
+            return
+        for env in list(envs):
+            hook = getattr(env, "_on_agents_removed", None)
+            if callable(hook):
+                hook(removed_ids)
+
+    def _detach_tracked_agents(self, removed_ids: List[Any], df: pl.DataFrame) -> None:
+        """Detach tracked Python agent objects for ``removed_ids`` in one linear pass."""
+        removed_set = set(removed_ids)
+        lists = list(self.__dict__.get("_agent_lists") or ())
+        detached_obj_ids: set[int] = set()
+        detached_by_id: Dict[Any, Any] = {}
+        for agents in lists:
+            by_id = agents._agents_by_id
+            for aid in removed_ids:
+                agent = by_id.get(aid)
+                if agent is None or id(agent) in detached_obj_ids:
+                    continue
+                attrs = raw_dict(agent)
+                if REMOVED in attrs:
+                    continue
+                detached_obj_ids.add(id(agent))
+                detached_by_id[aid] = agent
+                self._keep_row_values(agent, attrs, aid)
+                if self._listed_agents.get(aid) is agent:
+                    del self._listed_agents[aid]
+                for calls in tuple(running_calls):
+                    calls.drop(agent)
+                attrs.pop("id", None)
+                attrs[REMOVED] = aid
+
+        if detached_obj_ids:
+            for agents in lists:
+                roster = agents._agent_objects
+                if roster:
+                    last_agent = roster[-1]
+                    kept = [a for a in roster if id(a) not in detached_obj_ids]
+                    if len(kept) != len(roster):
+                        agents._end_own_sweep()
+                        roster[:] = kept
+                        if not kept:
+                            agents._note_departure(last_agent)
+                by_id = agents._agents_by_id
+                for aid in removed_set:
+                    if aid in by_id and (
+                        aid not in detached_by_id or by_id[aid] is detached_by_id[aid]
+                    ):
+                        del by_id[aid]
+            note_id_change()
+
+        self._removed_ids.extend(removed_ids)
+
+    @staticmethod
+    def _merge_staged_spawns(
+        spawns: List[Tuple[int, Optional[Type], Dict[str, Any]]]
+    ) -> List[Tuple[int, Optional[Type], Dict[str, Any]]]:
+        """Coalesce consecutive spawns sharing ``agent_class`` and column names."""
+        if len(spawns) <= 1:
+            return spawns
+        merged: List[Tuple[int, Optional[Type], Dict[str, Any]]] = []
+        idx = 0
+        while idx < len(spawns):
+            n0, cls0, cols0 = spawns[idx]
+            keys0 = set(cols0)
+            end = idx + 1
+            while (
+                end < len(spawns)
+                and spawns[end][1] is cls0
+                and set(spawns[end][2]) == keys0
+            ):
+                end += 1
+            if end == idx + 1:
+                merged.append((n0, cls0, cols0))
+            else:
+                group = spawns[idx:end]
+                total_n = sum(n for n, _, _ in group)
+                merged_cols: Dict[str, Any] = {}
+                for col_name in cols0:
+                    chunks = [cols[col_name] for _, _, cols in group]
+                    if all(isinstance(c, pl.Series) for c in chunks) and len({c.dtype for c in chunks}) == 1:
+                        merged_cols[col_name] = pl.concat(chunks)
+                    elif (
+                        all(isinstance(c, np.ndarray) and c.ndim == 1 for c in chunks)
+                        and len({c.dtype for c in chunks}) == 1
+                    ):
+                        merged_cols[col_name] = np.concatenate(chunks)
+                    else:
+                        flat: List[Any] = []
+                        for n_batch, _, cols in group:
+                            val = host_value(cols[col_name])
+                            if isinstance(val, pl.Series):
+                                flat.extend(val.to_list())
+                            elif isinstance(val, np.ndarray):
+                                if val.ndim == 0:
+                                    flat.extend([val.item()] * n_batch)
+                                else:
+                                    flat.extend(val.tolist())
+                            elif isinstance(val, (list, tuple)):
+                                flat.extend(val)
+                            else:
+                                flat.extend([val] * n_batch)
+                        merged_cols[col_name] = written_series(col_name, flat)
+                merged.append((total_n, cls0, merged_cols))
+            idx = end
+        return merged
+
+    def _apply_staged_population(
+        self,
+        removals: List[Tuple[str, Any]],
+        spawns: List[Tuple[int, Optional[Type], Dict[str, Any]]],
+    ) -> Tuple[int, int, Optional[int]]:
+        """Apply removals first, then spawns, staying device-resident when eligible."""
+        if self._pending_writes or self._pending_removals:
+            self._flush_pending_writes()
+
+        if can_apply_population_on_device(self, removals, spawns):
+            return apply_population_on_device(self, removals, spawns)
+
+        execution = self.__dict__.get("_execution")
+        on_gpu = execution is not None and execution.config.device == "gpu"
+        if on_gpu:
+            sync_all_device_columns(self, dirty_only=True)
+            sync_device_memories(self)
+
+        n_removed = 0
+        if removals:
+            df = self.population.data
+            n_cur = df.height
+            if n_cur > 0 and "id" in df.columns:
+                dead_mask = np.zeros(n_cur, dtype=bool)
+                id_series = df["id"]
+                for kind, payload in removals:
+                    if kind == "mask":
+                        mask_host = (
+                            payload.to_numpy()
+                            if isinstance(payload, pl.Series)
+                            else np.asarray(to_host(payload), dtype=bool)
+                        )
+                        dead_mask |= mask_host.ravel()
+                    else:
+                        if isinstance(payload, pl.Series):
+                            id_vals = payload.to_list()
+                        elif hasattr(payload, "shape"):
+                            id_vals = np.asarray(to_host(payload)).ravel().tolist()
+                        else:
+                            id_vals = list(payload)
+                        if id_vals:
+                            dead_mask |= id_series.is_in(id_vals).to_numpy()
+                if dead_mask.any():
+                    removed_ids = id_series.filter(pl.Series(dead_mask)).to_list()
+                    n_removed = len(removed_ids)
+                    population = self.population
+                    int_ids = [
+                        int(aid)
+                        for aid in removed_ids
+                        if type(aid) is int or isinstance(aid, np.integer)
+                    ]
+                    if int_ids:
+                        highest = max(int_ids)
+                        if highest >= population.__dict__.get("_id_floor", 0):
+                            population._id_floor = highest + 1
+                    self._detach_tracked_agents(removed_ids, df)
+                    self.population.replace_frame(df.filter(pl.Series(~dead_mask)))
+                    self._bump_id_version()
+                    self._notify_environments_removed(removed_ids)
+                    if on_gpu:
+                        refresh_tracked_device_columns(self)
+                    if self._contract.active:
+                        self._contract.record_staged_removal(removed_ids)
+
+        n_spawned = 0
+        first_spawn_id: Optional[int] = None
+        if spawns:
+            mon = self._contract
+            for group_n, group_cls, group_cols in self._merge_staged_spawns(spawns):
+                if group_n <= 0:
+                    continue
+                start_id = int(self.population._next_id())
+                if first_spawn_id is None:
+                    first_spawn_id = start_id
+                prev_active = mon.active
+                mon.active = False
+                try:
+                    self._add_agents(group_n, group_cls, group_cols, None)
+                finally:
+                    mon.active = prev_active
+                n_spawned += group_n
+                if prev_active:
+                    mon.record_staged_spawn(range(start_id, start_id + group_n))
+
+        return n_removed, n_spawned, first_spawn_id
 
     def add_agents_from_table(
         self,

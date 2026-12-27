@@ -16,8 +16,10 @@ from abc import ABC, abstractmethod
 
 from . import base
 from ._deprecation import warn_deprecated
-from .agent import queue_agent_write
-from .base import end_active_sweep
+from .agent import REMOVED, queue_agent_write
+from .base import BaseAgent, end_active_sweep, raw_dict
+from .contract import active_monitor
+from .gpu import to_host
 from .model import Model, _ColumnWrites, _noted
 from .population import Population
 
@@ -738,6 +740,58 @@ class Position:
     coordinates: Tuple[float, ...]
     topology_type: str
 
+def _extract_agent_ids(ids: Any) -> List[Any]:
+    """Normalize an ID, agent, view, Series, array, or iterable into unique IDs."""
+    from .sequences import _BaseView
+
+    if ids is None:
+        return []
+    if isinstance(ids, BaseAgent):
+        attrs = raw_dict(ids)
+        aid = attrs.get("id", attrs.get(REMOVED, getattr(ids, "id", None)))
+        return [] if aid is None else [aid]
+    if type(ids) is bool or isinstance(ids, (str, bytes, dict)):
+        raise TypeError(
+            f"ids must be an agent, id, sequence, array, Series, or view, not {type(ids).__name__}"
+        )
+    if isinstance(ids, (int, np.integer)):
+        return [int(ids)]
+    if isinstance(ids, _BaseView):
+        raw_items = ids._ids_series().to_list()
+    elif isinstance(ids, pl.Series):
+        raw_items = ids.to_list()
+    elif hasattr(ids, "shape") and hasattr(ids, "dtype"):
+        if np.dtype(ids.dtype).kind == "b":
+            raise TypeError("ids cannot be a boolean mask")
+        raw_items = np.asarray(to_host(ids)).ravel().tolist()
+    else:
+        try:
+            raw_items = list(ids)
+        except TypeError:
+            raise TypeError(
+                f"ids must be an agent, id, sequence, array, Series, or view, not {type(ids).__name__}"
+            ) from None
+
+    out: List[Any] = []
+    seen: set = set()
+    for item in raw_items:
+        if isinstance(item, BaseAgent):
+            attrs = raw_dict(item)
+            aid = attrs.get("id", attrs.get(REMOVED, getattr(item, "id", None)))
+            if aid is None:
+                continue
+        elif type(item) is bool:
+            raise TypeError("ids sequence cannot contain bool values")
+        elif isinstance(item, np.integer):
+            aid = int(item)
+        else:
+            aid = item
+        if aid not in seen:
+            seen.add(aid)
+            out.append(aid)
+    return out
+
+
 class Environment(ABC):
     """Base class for all environments."""
 
@@ -746,6 +800,25 @@ class Environment(ABC):
         self.model = model
         # Fallback private store used when model doesn't expose population.
         self._df: Optional[pl.DataFrame] = None
+        register = getattr(model, "_register_environment", None) if model is not None else None
+        if isinstance(register, MethodType):
+            register(self)
+
+    def remove_agents(self, ids: Any) -> int:
+        """Remove ``ids`` from this environment's spatial/occupancy state.
+
+        Returns the number of agents whose placement was cleared. Subclasses
+        override this hook; unknown or already-absent IDs are safe no-ops.
+        """
+        _ = ids
+        return 0
+
+    def _on_agents_removed(self, removed_ids: List[Any]) -> None:
+        """Internal cleanup called when ``Model.remove_agents()`` commits removals."""
+        if not removed_ids:
+            return
+        if self._df is not None and not self._df.is_empty() and "id" in self._df.columns:
+            self._df = self._df.filter(~pl.col("id").is_in(removed_ids))
 
     @property
     def df(self) -> pl.DataFrame:
@@ -784,6 +857,40 @@ class Environment(ABC):
             self._df = value
         else:
             self._df = value
+
+    def _read_frame(self) -> pl.DataFrame:
+        """Read the backing agent table without triggering a whole-frame contract read.
+
+        Falls back to :attr:`df` whenever a subclass overrides ``df`` or when
+        attached to a lightweight mock model without ``_agents_frame``.
+        """
+        if type(self).df is Environment.df:
+            model = self.model
+            getter = getattr(model, "_agents_frame", None) if model is not None else None
+            if isinstance(getter, MethodType):
+                return getter()
+        return self.df
+
+    def _write_frame(
+        self,
+        value: pl.DataFrame,
+        *,
+        changed_columns: Optional[Tuple[str, ...]] = None,
+    ) -> None:
+        """Write the backing agent table, narrowing ``changed_columns`` when safe."""
+        if type(self).df is Environment.df:
+            model = self.model
+            set_frame = getattr(model, "_set_frame", None) if model is not None else None
+            if isinstance(set_frame, MethodType):
+                end_active_sweep(model)
+                if hasattr(model, "_pending_writes"):
+                    model._pending_writes = {}
+                set_frame(value, changed_columns=changed_columns)
+                bump = getattr(model, "_bump_id_version", None)
+                if isinstance(bump, MethodType):
+                    bump()
+                return
+        self.df = value
 
     @abstractmethod
     def get_neighbors(self, agent_id: int) -> List[int]:
@@ -936,10 +1043,14 @@ class GridEnvironment(Environment):
         else:
             # Agent-based neighbor search
             agent_id = position_or_agent_id
-            if self.df.is_empty():
+            df = self._read_frame()
+            mon = active_monitor(self.model)
+            if mon is not None:
+                mon.record_env_read(self, "grid", ("agent", int(agent_id)), agent_id=int(agent_id))
+            if df.is_empty():
                 return []
 
-            agent_pos_rows = self.df.filter(pl.col('id') == agent_id)
+            agent_pos_rows = df.filter(pl.col('id') == agent_id)
             if agent_pos_rows.is_empty():
                 return []
 
@@ -948,14 +1059,21 @@ class GridEnvironment(Environment):
                 return []
 
             neighbor_positions = self.get_neighbors(agent_pos, include_diagonal, distance)
+            if mon is not None:
+                for pos in neighbor_positions:
+                    mon.record_env_read(self, "grid", ("cell", pos), agent_id=int(agent_id))
 
-            # Find agents at neighbor positions
+            # Find agents at neighbor positions (avoid Polars Object UDF inference errors).
+            if 'grid_position' not in df.columns:
+                return []
+            by_pos: Dict[Tuple, List[int]] = {}
+            for aid, p in zip(df['id'].to_list(), df['grid_position'].to_list()):
+                if p is None:
+                    continue
+                by_pos.setdefault(self._normalize_pos(p), []).append(int(aid))
             neighbors = []
             for pos in neighbor_positions:
-                pos_agents = self.df.filter(
-                    pl.col('grid_position').map_elements(lambda x: x == pos if x is not None else False)
-                )['id'].to_list()
-                neighbors.extend(pos_agents)
+                neighbors.extend(by_pos.get(pos, ()))
 
             return neighbors
 
@@ -966,11 +1084,16 @@ class GridEnvironment(Environment):
             pos1, pos2 = pos1_or_agent1, pos2_or_agent2
         else:
             # Agent IDs
-            if self.df.is_empty():
+            df = self._read_frame()
+            mon = active_monitor(self.model)
+            if mon is not None:
+                mon.record_env_read(self, "grid", ("agent", int(pos1_or_agent1)), agent_id=int(pos1_or_agent1))
+                mon.record_env_read(self, "grid", ("agent", int(pos2_or_agent2)), agent_id=int(pos2_or_agent2))
+            if df.is_empty():
                 return float('inf')
 
-            agent1_rows = self.df.filter(pl.col('id') == pos1_or_agent1)
-            agent2_rows = self.df.filter(pl.col('id') == pos2_or_agent2)
+            agent1_rows = df.filter(pl.col('id') == pos1_or_agent1)
+            agent2_rows = df.filter(pl.col('id') == pos2_or_agent2)
 
             if agent1_rows.is_empty() or agent2_rows.is_empty():
                 return float('inf')
@@ -1163,30 +1286,29 @@ class GridEnvironment(Environment):
 
     def empty_positions(self) -> List[Tuple[int, int]]:
         """Return a list of empty positions."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "grid", ("occupancy", "*"))
         occupancy = self._occupancy()
         if occupancy is not None:
             return occupancy.empty_cells()
         occupied = set()
-        if hasattr(self, 'df') and not self.df.is_empty() and 'grid_position' in self.df.columns:
+        df = self._read_frame()
+        if not df.is_empty() and 'grid_position' in df.columns:
             # Handle both list and tuple types from Polars
-            if self.df['grid_position'].dtype == pl.Object:
-                occupied = {
-                    tuple(p) if isinstance(p, list) else p
-                    for p in self.df['grid_position'].to_list()
-                    if p is not None
-                }
-            else:
-                # Likely list type, convert to tuples
-                occupied = set(
-                    tuple(p) if isinstance(p, list) else p
-                    for p in self.df['grid_position'].to_list()
-                    if p is not None
-                )
+            occupied = {
+                tuple(p) if isinstance(p, list) else p
+                for p in df['grid_position'].to_list()
+                if p is not None
+            }
 
         return [pos for pos in self.positions if pos not in occupied]
 
     def get_random_empty_cell(self) -> Optional[Tuple[int, ...]]:
         """Return a random unoccupied cell, or ``None`` if the grid is full."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "grid", ("occupancy", "*"))
         occupancy = self._occupancy()
         if occupancy is not None:
             occupancy._empties()
@@ -1206,18 +1328,31 @@ class GridEnvironment(Environment):
             return None
         return tuple(pos) if isinstance(pos, list) else tuple(pos)
 
+    def _grid_pos_of(self, agent_id: Any) -> Optional[Tuple]:
+        df = self._read_frame()
+        if df.is_empty() or 'grid_position' not in df.columns or 'id' not in df.columns:
+            return None
+        rows = df.filter(pl.col('id') == agent_id)
+        if rows.is_empty():
+            return None
+        return self._normalize_pos(rows['grid_position'].item())
+
     def get_agent_at_pos(self, pos) -> Optional[int]:
         """Return the agent id at ``pos``, or ``None`` if empty / unknown."""
         pos = self._normalize_pos(pos)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "grid", ("cell", pos))
         occupancy = self._occupancy()
         if occupancy is not None:
             try:
                 return occupancy.first_at(pos)
             except TypeError:
                 pass  # a position that cannot be hashed: compare it cell by cell
-        if self.df.is_empty() or 'grid_position' not in self.df.columns:
+        df = self._read_frame()
+        if df.is_empty() or 'grid_position' not in df.columns:
             return None
-        for aid, p in zip(self.df['id'].to_list(), self.df['grid_position'].to_list()):
+        for aid, p in zip(df['id'].to_list(), df['grid_position'].to_list()):
             if p is None:
                 continue
             if self._normalize_pos(p) == pos:
@@ -1225,12 +1360,13 @@ class GridEnvironment(Environment):
         return None
 
     def _ensure_grid_position_column(self) -> None:
-        df = self.df
+        df = self._read_frame()
         if df.is_empty():
             return
         if 'grid_position' not in df.columns:
-            self.df = df.with_columns(
-                pl.Series('grid_position', [None] * df.height, dtype=pl.Object)
+            self._write_frame(
+                df.with_columns(pl.Series('grid_position', [None] * df.height, dtype=pl.Object)),
+                changed_columns=('grid_position',),
             )
 
     def add_agent_from_id(self, agent_id: int, pos) -> None:
@@ -1240,6 +1376,8 @@ class GridEnvironment(Environment):
             raise ValueError(f"invalid grid position {pos!r}")
         if isinstance(agent_id, np.integer):
             agent_id = int(agent_id)
+        mon = active_monitor(self.model)
+        old_pos = self._grid_pos_of(agent_id) if mon is not None else None
         occupancy = self._occupancy() if type(agent_id) is int else None
         if occupancy is not None and occupancy.object_column:
             try:
@@ -1257,9 +1395,19 @@ class GridEnvironment(Environment):
         if occupant is not None and occupant != agent_id:
             raise ValueError(f"position {pos} already occupied by agent {occupant}")
         self._ensure_grid_position_column()
-        if self.df.is_empty() or agent_id not in self.df['id'].to_list():
+        df = self._read_frame()
+        if df.is_empty() or agent_id not in df['id'].to_list():
             raise KeyError(f"agent {agent_id} not in model population")
-        self.df = _with_object_values(self.df, 'grid_position', {int(agent_id): pos})
+        self._write_frame(
+            _with_object_values(df, 'grid_position', {int(agent_id): pos}),
+            changed_columns=('grid_position',),
+        )
+        if mon is not None:
+            aid = int(agent_id)
+            if old_pos is not None and old_pos != pos:
+                mon.record_env_write(self, "grid", ("cell", old_pos), agent_id=aid, vacate=True)
+            mon.record_env_write(self, "grid", ("cell", pos), agent_id=aid)
+            mon.record_env_write(self, "grid", ("agent", aid), agent_id=aid)
 
     def add_agent(self, agent, pos) -> None:
         """Place an :class:`~ambr.agent.Agent` (or raw id) at ``pos``."""
@@ -1269,19 +1417,105 @@ class GridEnvironment(Environment):
     def remove_agent_from_pos(self, pos) -> Optional[int]:
         """Clear occupancy at ``pos``. Returns the agent id that was there, if any."""
         pos = self._normalize_pos(pos)
+        mon = active_monitor(self.model)
         agent_id = self.get_agent_at_pos(pos)
+        if mon is not None:
+            mon.record_env_write(self, "grid", ("cell", pos), agent_id=agent_id)
+            if agent_id is not None:
+                mon.record_env_write(self, "grid", ("agent", int(agent_id)), agent_id=int(agent_id))
         if agent_id is None:
             return None
         occupancy = self._occupancy()
         if occupancy is not None and self._queue_position(occupancy, agent_id, None):
             return agent_id
-        self.df = _with_object_values(self.df, 'grid_position', {int(agent_id): None})
+        self._write_frame(
+            _with_object_values(self._read_frame(), 'grid_position', {int(agent_id): None}),
+            changed_columns=('grid_position',),
+        )
         return agent_id
+
+    def remove_agents(self, ids: Any) -> int:
+        """Clear grid cells for all listed live agents in one bulk pass.
+
+        Duplicate, unknown, or unplaced IDs are safe no-ops. Returns the count
+        of agents whose grid cell was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "grid_position" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        old_positions: Dict[Any, Any] = {}
+        for aid, pos in zip(df["id"].to_list(), _object_values(df, "grid_position")):
+            if aid in wanted and pos is not None:
+                old_positions[int(aid) if isinstance(aid, np.integer) else aid] = pos
+        if not old_positions:
+            return 0
+        occupancy = self._occupancy()
+        if occupancy is not None and occupancy.object_column:
+            queued_all = True
+            for aid in old_positions:
+                if type(aid) is not int or not self._queue_position(occupancy, aid, None):
+                    queued_all = False
+                    break
+            if not queued_all:
+                df = self._read_frame()
+                self._write_frame(
+                    _with_object_values(df, "grid_position", {aid: None for aid in old_positions}),
+                    changed_columns=("grid_position",),
+                )
+        else:
+            self._write_frame(
+                _with_object_values(df, "grid_position", {aid: None for aid in old_positions}),
+                changed_columns=("grid_position",),
+            )
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid, old_pos in old_positions.items():
+                mon.record_env_write(self, "grid", ("cell", old_pos), agent_id=aid, vacate=True)
+                mon.record_env_write(self, "grid", ("agent", aid), agent_id=aid, vacate=True)
+        return len(old_positions)
+
+    def _on_agents_removed(self, removed_ids: List[Any]) -> None:
+        try:
+            _INDEXES.pop(self, None)
+        except TypeError:
+            pass
+        super()._on_agents_removed(removed_ids)
 
     def get_empty_cells_in_radius(self, pos, radius: int) -> List[Tuple]:
         """Empty cells within Chebyshev distance ``radius`` of ``pos`` (excl. ``pos``)."""
         pos = self._normalize_pos(pos)
         radius = int(radius)
+        mon = active_monitor(self.model)
+        if (
+            mon is not None
+            and pos is not None
+            and len(pos) == len(self.dimensions)
+            and all(isinstance(value, (int, np.integer)) for value in pos)
+            and (2 * radius + 1) ** len(self.dimensions) <= 121
+        ):
+            pos_int = tuple(int(v) for v in pos)
+            spans = [
+                range(max(0, value - radius), min(int(dim) - 1, value + radius) + 1)
+                for value, dim in zip(pos_int, self.dimensions)
+            ]
+            candidates = [cell for cell in product(*spans) if cell != pos_int]
+            for cell in candidates:
+                mon.record_env_read(self, "grid", ("cell", cell))
+            occupied = set()
+            df = self._read_frame()
+            if not df.is_empty() and 'grid_position' in df.columns:
+                occupied = {
+                    tuple(p) if isinstance(p, list) else p
+                    for p in df['grid_position'].to_list()
+                    if p is not None
+                }
+            return [cell for cell in candidates if cell not in occupied]
+        if mon is not None:
+            mon.record_env_read(self, "grid", ("occupancy", "*"))
         occupancy = self._occupancy()
         if (
             occupancy is not None
@@ -1318,18 +1552,30 @@ class GridEnvironment(Environment):
         # Update agent position
         if isinstance(agent_id, np.integer):
             agent_id = int(agent_id)
+        new_pos = tuple(coords)
+        mon = active_monitor(self.model)
+        old_pos = self._grid_pos_of(agent_id) if mon is not None else None
         occupancy = self._occupancy() if type(agent_id) is int else None
         if occupancy is not None and agent_id in occupancy.rows:
             try:
-                hash(tuple(coords))
+                hash(new_pos)
             except TypeError:
                 pass
             else:
-                if self._queue_position(occupancy, agent_id, tuple(coords)):
+                if self._queue_position(occupancy, agent_id, new_pos):
                     return
-        if hasattr(self, 'df') and not self.df.is_empty():
-            self.df = _with_object_values(self.df, 'grid_position',
-                                          {int(agent_id): tuple(coords)})
+        df = self._read_frame()
+        if not df.is_empty():
+            self._write_frame(
+                _with_object_values(df, 'grid_position', {int(agent_id): new_pos}),
+                changed_columns=('grid_position',),
+            )
+            if mon is not None:
+                aid = int(agent_id)
+                if old_pos is not None and old_pos != new_pos:
+                    mon.record_env_write(self, "grid", ("cell", old_pos), agent_id=aid, vacate=True)
+                mon.record_env_write(self, "grid", ("cell", new_pos), agent_id=aid)
+                mon.record_env_write(self, "grid", ("agent", aid), agent_id=aid)
 
 class SpaceEnvironment(Environment):
     """N-dimensional continuous space environment."""
@@ -1369,7 +1615,10 @@ class SpaceEnvironment(Environment):
         the tuple-valued ``space_position`` column is unpacked into a contiguous
         matrix for vectorized distance queries.
         """
-        df = self.df if hasattr(self, 'df') else pl.DataFrame()
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "space", ("positions", "*"))
+        df = self._read_frame()
         # Skip unplaced agents in Python: on an Object column, Polars 0.20's
         # is_not_null() reports None values as present.
         placed = [(i, p) for i, p in zip(df['id'].to_list(), _object_values(df, 'space_position'))
@@ -1382,7 +1631,7 @@ class SpaceEnvironment(Environment):
 
     def _position_of(self, agent_id):
         """The agent's position, or ``None`` when it is unknown or unplaced."""
-        df = self.df
+        df = self._read_frame()
         if df.is_empty() or 'space_position' not in df.columns:
             return None
         rows = df.filter(pl.col('id') == agent_id)
@@ -1408,6 +1657,11 @@ class SpaceEnvironment(Environment):
         Semantics are preserved: the queried agent is included (distance
         ``0 <= radius``) and agents without a position are skipped.
         """
+        mon = active_monitor(self.model)
+        if mon is not None and not isinstance(pos_or_agent_id, (list, tuple)):
+            mon.record_env_read(
+                self, "space", ("agent", int(pos_or_agent_id)), agent_id=int(pos_or_agent_id)
+            )
         ids, pos = self.positions_array()
         if ids.size == 0:
             return []
@@ -1436,7 +1690,8 @@ class SpaceEnvironment(Environment):
         ``agent_ids`` is shape ``(M,)``; ``coords`` is ``(M, d)`` (or ``(d,)``
         for a single agent). A bulk alternative to repeated :meth:`move_agent`.
         """
-        if not hasattr(self, 'df') or self.df.is_empty():
+        df = self._read_frame()
+        if df.is_empty():
             return
         coords = np.asarray(coords, dtype=np.float64)
         if coords.ndim == 1:
@@ -1444,7 +1699,53 @@ class SpaceEnvironment(Environment):
         agent_ids = np.asarray(agent_ids).ravel()
         mapping = {int(i): tuple(float(c) for c in row)
                    for i, row in zip(agent_ids, coords)}
-        self.df = _with_object_values(self.df, 'space_position', mapping)
+        self._write_frame(
+            _with_object_values(df, 'space_position', mapping),
+            changed_columns=('space_position',),
+        )
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if len(agent_ids) <= 2048:
+                for raw_id in agent_ids.tolist():
+                    aid = int(raw_id)
+                    mon.record_env_write(self, "space", ("agent", aid), agent_id=aid)
+            else:
+                uniq, counts = np.unique(agent_ids, return_counts=True)
+                dups = uniq[counts > 1]
+                for raw_id in dups.tolist():
+                    aid = int(raw_id)
+                    mon.record_env_write(self, "space", ("agent", aid), agent_id=aid)
+                    mon.record_env_write(self, "space", ("agent", aid), agent_id=aid)
+                mon.record_env_write(self, "space", ("positions", "*"))
+
+    def remove_agents(self, ids: Any) -> int:
+        """Clear continuous-space positions for all listed live agents.
+
+        Duplicate, unknown, or unplaced IDs are safe no-ops. Returns the count
+        of agents whose position was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "space_position" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        cleared: List[Any] = []
+        for aid, pos in zip(df["id"].to_list(), _object_values(df, "space_position")):
+            if aid in wanted and pos is not None:
+                cleared.append(int(aid) if isinstance(aid, np.integer) else aid)
+        if not cleared:
+            return 0
+        self._write_frame(
+            _with_object_values(df, "space_position", {aid: None for aid in cleared}),
+            changed_columns=("space_position",),
+        )
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid in cleared:
+                mon.record_env_write(self, "space", ("agent", aid), agent_id=aid, vacate=True)
+        return len(cleared)
 
     def get_distance(self, pos1_or_agent1, pos2_or_agent2) -> float:
         """Calculate Euclidean distance between two positions or agents."""
@@ -1454,6 +1755,14 @@ class SpaceEnvironment(Environment):
             return self._calculate_distance(pos1, pos2)
         else:
             # Agent IDs
+            mon = active_monitor(self.model)
+            if mon is not None:
+                mon.record_env_read(
+                    self, "space", ("agent", int(pos1_or_agent1)), agent_id=int(pos1_or_agent1)
+                )
+                mon.record_env_read(
+                    self, "space", ("agent", int(pos2_or_agent2)), agent_id=int(pos2_or_agent2)
+                )
             pos1 = self._position_of(pos1_or_agent1)
             pos2 = self._position_of(pos2_or_agent2)
             if pos1 is None or pos2 is None:
@@ -1553,26 +1862,99 @@ class NetworkEnvironment(Environment):
     @property
     def nodes(self):
         """Get all nodes in the network."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("nodes", "*"))
         return list(self.graph.nodes())
 
     @property
     def edges(self):
         """Get all edges in the network."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("edges", "*"))
         return list(self.graph.edges())
+
+    def _edge_key(self, n1: Any, n2: Any) -> Tuple[Any, Any]:
+        if self.graph.is_directed():
+            return (n1, n2)
+        try:
+            return (n1, n2) if n1 <= n2 else (n2, n1)
+        except TypeError:
+            return (n1, n2)
 
     def add_node(self, node_id, **attr):
         """Add a node to the network."""
         self.graph.add_node(node_id, **attr)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_write(self, "network", ("node", node_id))
+            for key in attr:
+                mon.record_env_write(self, "network", ("node_attr", (node_id, key)))
 
     def remove_node(self, node_id):
         """Remove a node from the network."""
+        mon = active_monitor(self.model)
+        neighbors = (
+            list(self.graph.neighbors(node_id))
+            if mon is not None and self.graph.has_node(node_id)
+            else []
+        )
         self.graph.remove_node(node_id)
+        if mon is not None:
+            mon.record_env_write(self, "network", ("node", node_id))
+            for nb in neighbors:
+                mon.record_env_write(self, "network", ("adj", nb), vacate=True)
+
+    def set_node_attr(
+        self, node_or_agent_id, key: str, value: Any, *, as_node: bool = False
+    ) -> None:
+        """Set attribute ``key`` on a network node (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
+        if not as_node and mon is not None:
+            is_agent, node_id = self._agent_node_id(node_or_agent_id)
+            if is_agent:
+                mon.record_env_read(self, "network", ("agent", node_or_agent_id))
+                if node_id is None:
+                    raise KeyError(f"agent {node_or_agent_id!r} is not placed on a node")
+            else:
+                node_id = node_or_agent_id
+        else:
+            node_id, ok = self._resolve_to_node(node_or_agent_id, as_node=as_node)
+            if not ok or node_id is None:
+                raise KeyError(f"agent {node_or_agent_id!r} is not placed on a node")
+        if not self.graph.has_node(node_id):
+            raise KeyError(f"node {node_id!r} does not exist in network")
+        self.graph.nodes[node_id][key] = value
+        if mon is not None:
+            mon.record_env_write(self, "network", ("node_attr", (node_id, key)))
+
+    def get_node_attr(
+        self, node_or_agent_id, key: str, default: Any = None, *, as_node: bool = False
+    ) -> Any:
+        """Get attribute ``key`` from a network node (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
+        if not as_node and mon is not None:
+            is_agent, node_id = self._agent_node_id(node_or_agent_id)
+            if is_agent:
+                mon.record_env_read(self, "network", ("agent", node_or_agent_id))
+                if node_id is None:
+                    raise KeyError(f"agent {node_or_agent_id!r} is not placed on a node")
+            else:
+                node_id = node_or_agent_id
+        else:
+            node_id, ok = self._resolve_to_node(node_or_agent_id, as_node=as_node)
+            if not ok or node_id is None:
+                raise KeyError(f"agent {node_or_agent_id!r} is not placed on a node")
+        if not self.graph.has_node(node_id):
+            raise KeyError(f"node {node_id!r} does not exist in network")
+        if mon is not None:
+            mon.record_env_read(self, "network", ("node_attr", (node_id, key)))
+        return self.graph.nodes[node_id].get(key, default)
 
     def _population_df(self) -> Optional[pl.DataFrame]:
-        """Live population frame when available (prefer ``model.agents_df``)."""
-        if self.model is not None and hasattr(self.model, "agents_df"):
-            return self.model.agents_df
-        return getattr(self, "df", None)
+        """Live population frame when available (prefer ``model._agents_frame``)."""
+        return self._read_frame()
 
     def _agent_node_id(self, agent_id) -> tuple:
         """Resolve agent → graph node without crashing on missing columns.
@@ -1621,12 +2003,20 @@ class NetworkEnvironment(Environment):
         * **Node path** (``as_node=True``, or id is not a population agent):
           return neighbor **graph node ids**.
         """
+        mon = active_monitor(self.model)
         if not as_node:
             is_agent, node_id = self._agent_node_id(node_or_agent_id)
             if is_agent:
+                if mon is not None:
+                    mon.record_env_read(self, "network", ("agent", node_or_agent_id))
                 if node_id is None or not self.graph.has_node(node_id):
                     return []
+                if mon is not None:
+                    mon.record_env_read(self, "network", ("adj", node_id))
                 neighbor_nodes = list(self.graph.neighbors(node_id))
+                if mon is not None:
+                    for nb in neighbor_nodes:
+                        mon.record_env_read(self, "network", ("node_agents", nb))
                 df = self._population_df()
                 if (
                     df is None
@@ -1639,6 +2029,8 @@ class NetworkEnvironment(Environment):
                     "id"
                 ].to_list()
 
+        if mon is not None:
+            mon.record_env_read(self, "network", ("adj", node_or_agent_id))
         if self.graph.has_node(node_or_agent_id):
             return list(self.graph.neighbors(node_or_agent_id))
         return []
@@ -1647,8 +2039,28 @@ class NetworkEnvironment(Environment):
         self, node1_or_agent1, node2_or_agent2, *, as_node: bool = False
     ) -> float:
         """Shortest-path distance (agent-first; see :meth:`get_neighbors`)."""
-        node1, ok1 = self._resolve_to_node(node1_or_agent1, as_node=as_node)
-        node2, ok2 = self._resolve_to_node(node2_or_agent2, as_node=as_node)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if not as_node:
+                is_a1, node1 = self._agent_node_id(node1_or_agent1)
+                is_a2, node2 = self._agent_node_id(node2_or_agent2)
+                if is_a1:
+                    mon.record_env_read(self, "network", ("agent", node1_or_agent1))
+                if is_a2:
+                    mon.record_env_read(self, "network", ("agent", node2_or_agent2))
+                ok1 = (not is_a1) or node1 is not None
+                ok2 = (not is_a2) or node2 is not None
+                if not is_a1:
+                    node1 = node1_or_agent1
+                if not is_a2:
+                    node2 = node2_or_agent2
+            else:
+                node1, ok1 = node1_or_agent1, True
+                node2, ok2 = node2_or_agent2, True
+            mon.record_env_read(self, "network", ("topology", "*"))
+        else:
+            node1, ok1 = self._resolve_to_node(node1_or_agent1, as_node=as_node)
+            node2, ok2 = self._resolve_to_node(node2_or_agent2, as_node=as_node)
         if not ok1 or not ok2 or node1 is None or node2 is None:
             return float("inf")
         if not self.graph.has_node(node1) or not self.graph.has_node(node2):
@@ -1660,26 +2072,47 @@ class NetworkEnvironment(Environment):
 
     def get_degree(self, node_or_agent_id, *, as_node: bool = False):
         """Degree of a node or agent (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
         if not as_node:
             is_agent, node_id = self._agent_node_id(node_or_agent_id)
             if is_agent:
+                if mon is not None:
+                    mon.record_env_read(self, "network", ("agent", node_or_agent_id))
+                    if node_id is not None:
+                        mon.record_env_read(self, "network", ("adj", node_id))
                 if node_id is None or not self.graph.has_node(node_id):
                     return 0
                 return self.graph.degree(node_id)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("adj", node_or_agent_id))
         if self.graph.has_node(node_or_agent_id):
             return self.graph.degree(node_or_agent_id)
         return 0
 
     def get_clustering(self, node_or_agent_id=None, *, as_node: bool = False):
         """Clustering coefficient (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
         if node_or_agent_id is None:
+            if mon is not None:
+                mon.record_env_read(self, "network", ("topology", "*"))
             return nx.average_clustering(self.graph)
         if not as_node:
             is_agent, node_id = self._agent_node_id(node_or_agent_id)
             if is_agent:
+                if mon is not None:
+                    mon.record_env_read(self, "network", ("agent", node_or_agent_id))
                 if node_id is None or not self.graph.has_node(node_id):
                     return 0.0
+                if mon is not None:
+                    mon.record_env_read(self, "network", ("adj", node_id))
+                    for nb in self.graph.neighbors(node_id):
+                        mon.record_env_read(self, "network", ("adj", nb))
                 return nx.clustering(self.graph, node_id)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("adj", node_or_agent_id))
+            if self.graph.has_node(node_or_agent_id):
+                for nb in self.graph.neighbors(node_or_agent_id):
+                    mon.record_env_read(self, "network", ("adj", nb))
         if self.graph.has_node(node_or_agent_id):
             return nx.clustering(self.graph, node_or_agent_id)
         return 0.0
@@ -1698,27 +2131,91 @@ class NetworkEnvironment(Environment):
             raise ValueError("Position must be of type 'network'")
 
         # Validate node exists
-        if not self.graph.has_node(new_position.coordinates[0]):
+        new_node = new_position.coordinates[0]
+        if not self.graph.has_node(new_node):
             raise ValueError("Node does not exist in network")
 
         # Update agent position
-        if hasattr(self, 'df') and not self.df.is_empty():
-            df = self.df
+        mon = active_monitor(self.model)
+        old_node = self._agent_node_id(agent_id)[1] if mon is not None else None
+        df = self._read_frame()
+        if not df.is_empty():
             if 'node_id' not in df.columns:  # environment created before its agents
                 df = df.with_columns(pl.lit(None, dtype=pl.Int64).alias('node_id'))
-            self.df = df.with_columns([
-                pl.when(pl.col('id') == agent_id)
-                .then(pl.lit(new_position.coordinates[0]))
-                .otherwise(pl.col('node_id'))
-                .alias('node_id')
-            ])
+            self._write_frame(
+                df.with_columns([
+                    pl.when(pl.col('id') == agent_id)
+                    .then(pl.lit(new_node))
+                    .otherwise(pl.col('node_id'))
+                    .alias('node_id')
+                ]),
+                changed_columns=('node_id',),
+            )
+            if mon is not None:
+                aid = int(agent_id)
+                mon.record_env_write(self, "network", ("agent", aid), agent_id=aid)
+                if old_node is not None and old_node != new_node:
+                    mon.record_env_write(
+                        self, "network", ("node_agents", old_node), agent_id=aid, vacate=True
+                    )
+                mon.record_env_write(
+                    self, "network", ("node_agents", new_node), agent_id=aid, vacate=True
+                )
+
+    def remove_agents(self, ids: Any, *, remove_nodes: bool = False) -> int:
+        """Unplace listed agents from their network nodes in one bulk pass.
+
+        Shared graph nodes are preserved by default; pass ``remove_nodes=True``
+        to also delete the occupied nodes from ``self.graph``. Duplicate,
+        unknown, or unplaced IDs are safe no-ops. Returns the count of agents
+        whose placement was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "node_id" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        old_nodes: Dict[Any, Any] = {}
+        for aid, node in zip(df["id"].to_list(), df["node_id"].to_list()):
+            if aid in wanted and node is not None:
+                old_nodes[int(aid) if isinstance(aid, np.integer) else aid] = node
+        if not old_nodes:
+            return 0
+        cleared_ids = list(old_nodes)
+        updated = df.with_columns(
+            pl.when(pl.col("id").is_in(cleared_ids))
+            .then(pl.lit(None, dtype=df.schema["node_id"]))
+            .otherwise(pl.col("node_id"))
+            .alias("node_id")
+        )
+        self._write_frame(updated, changed_columns=("node_id",))
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid, old_node in old_nodes.items():
+                mon.record_env_write(self, "network", ("agent", aid), agent_id=aid, vacate=True)
+                mon.record_env_write(
+                    self, "network", ("node_agents", old_node), agent_id=aid, vacate=True
+                )
+        if remove_nodes:
+            for node_id in dict.fromkeys(old_nodes.values()):
+                if self.graph.has_node(node_id):
+                    self.remove_node(node_id)
+        return len(old_nodes)
 
     def add_edge(
         self, node1_or_agent1, node2_or_agent2, *, as_node: bool = False, **attr
     ) -> None:
         """Add an edge between two nodes or agents (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
         if as_node:
             self.graph.add_edge(node1_or_agent1, node2_or_agent2, **attr)
+            if mon is not None:
+                ek = self._edge_key(node1_or_agent1, node2_or_agent2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", node1_or_agent1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", node2_or_agent2), vacate=True)
             return
         is_a1, n1 = self._agent_node_id(node1_or_agent1)
         is_a2, n2 = self._agent_node_id(node2_or_agent2)
@@ -1729,15 +2226,33 @@ class NetworkEnvironment(Environment):
             if n1 is None or n2 is None:
                 raise ValueError("Both agents must be assigned to nodes")
             self.graph.add_edge(n1, n2, **attr)
+            if mon is not None:
+                mon.record_env_read(self, "network", ("agent", node1_or_agent1))
+                mon.record_env_read(self, "network", ("agent", node2_or_agent2))
+                ek = self._edge_key(n1, n2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", n1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", n2), vacate=True)
         else:
             self.graph.add_edge(node1_or_agent1, node2_or_agent2, **attr)
+            if mon is not None:
+                ek = self._edge_key(node1_or_agent1, node2_or_agent2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", node1_or_agent1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", node2_or_agent2), vacate=True)
 
     def remove_edge(
         self, node1_or_agent1, node2_or_agent2, *, as_node: bool = False
     ) -> None:
         """Remove an edge between two nodes or agents (agent-first unless ``as_node``)."""
+        mon = active_monitor(self.model)
         if as_node:
             self.graph.remove_edge(node1_or_agent1, node2_or_agent2)
+            if mon is not None:
+                ek = self._edge_key(node1_or_agent1, node2_or_agent2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", node1_or_agent1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", node2_or_agent2), vacate=True)
             return
         is_a1, n1 = self._agent_node_id(node1_or_agent1)
         is_a2, n2 = self._agent_node_id(node2_or_agent2)
@@ -1747,5 +2262,17 @@ class NetworkEnvironment(Environment):
             if n1 is None or n2 is None:
                 raise ValueError("Both agents must be assigned to nodes")
             self.graph.remove_edge(n1, n2)
+            if mon is not None:
+                mon.record_env_read(self, "network", ("agent", node1_or_agent1))
+                mon.record_env_read(self, "network", ("agent", node2_or_agent2))
+                ek = self._edge_key(n1, n2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", n1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", n2), vacate=True)
         else:
             self.graph.remove_edge(node1_or_agent1, node2_or_agent2)
+            if mon is not None:
+                ek = self._edge_key(node1_or_agent1, node2_or_agent2)
+                mon.record_env_write(self, "network", ("edge", ek))
+                mon.record_env_write(self, "network", ("adj", node1_or_agent1), vacate=True)
+                mon.record_env_write(self, "network", ("adj", node2_or_agent2), vacate=True)

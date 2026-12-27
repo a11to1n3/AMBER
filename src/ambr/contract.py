@@ -87,12 +87,15 @@ OBSERVED_SCOPE = (
     "declared scatter reductions",
     "column borrows",
     "step-endpoint schema and population",
+    "staged population births and deaths (spawn_agents, remove_agents)",
+    "environment state reads and writes (GridEnvironment, SpaceEnvironment, NetworkEnvironment, Network)",
 )
 
 #: State the monitor does not trace. A clean result does not speak for these.
 OBSERVED_ASSUMPTIONS = (
-    "Custom properties, external arrays, environments, and other mutable "
-    "model state are outside the trace.",
+    "Custom properties, raw NumPy/CuPy buffer mutations, direct "
+    "NetworkEnvironment.graph edits, external Python containers, and "
+    "other uninstrumented mutable model state are outside the trace.",
 )
 
 CONDITIONAL_GUARANTEE_NOT_ESTABLISHED = "not_established"
@@ -177,6 +180,74 @@ def _ieee_float_domain(domain: str) -> bool:
     return "float" in text or text in {"double", "half"}
 
 
+def active_monitor(model: Any) -> Optional["ContractMonitor"]:
+    """Return ``model``'s active :class:`ContractMonitor`, or ``None`` when off."""
+    if model is None:
+        return None
+    attrs = getattr(model, "__dict__", None)
+    if type(attrs) is not dict:
+        return None
+    monitor = attrs.get("_contract")
+    if type(monitor) is ContractMonitor and monitor.active:
+        return monitor
+    return None
+
+
+def _format_env_target(target_key: Any) -> str:
+    """Format an environment target key for readable diagnostic messages."""
+    if isinstance(target_key, tuple) and len(target_key) == 2:
+        return f"{target_key[0]}:{target_key[1]}"
+    return repr(target_key)
+
+
+def _is_env_wildcard(target_key: Any) -> bool:
+    if not (isinstance(target_key, tuple) and len(target_key) == 2):
+        return False
+    detail = target_key[1]
+    if detail == "*":
+        return True
+    return isinstance(detail, tuple) and len(detail) == 2 and detail[1] == "*"
+
+
+def _env_keys_overlap(env_kind: str, write_key: Any, read_key: Any) -> bool:
+    """Return whether an environment write key can affect ``read_key``."""
+    if write_key == read_key:
+        return True
+    if not (
+        isinstance(write_key, tuple)
+        and isinstance(read_key, tuple)
+        and len(write_key) == 2
+        and len(read_key) == 2
+    ):
+        return False
+    w_kind, w_val = write_key
+    r_kind, r_val = read_key
+    if env_kind == "grid":
+        return w_kind == "cell" and read_key == ("occupancy", "*")
+    if env_kind == "space":
+        if w_kind in ("agent", "positions") and read_key == ("positions", "*"):
+            return True
+        return write_key == ("positions", "*") and r_kind in ("agent", "positions")
+    if env_kind == "network":
+        if write_key == ("topology", "*"):
+            return True
+        if w_kind == "edge" and read_key in (("edges", "*"), ("topology", "*")):
+            return True
+        if w_kind == "adj" and read_key == ("topology", "*"):
+            return True
+        if w_kind == "node" and read_key in (("nodes", "*"), ("edges", "*"), ("topology", "*")):
+            return True
+        if (
+            w_kind == "node_attr"
+            and r_kind == "node_attr"
+            and isinstance(w_val, tuple)
+            and len(w_val) == 2
+            and r_val == (w_val[0], "*")
+        ):
+            return True
+    return False
+
+
 class ContractViolation:
     """A single admissibility violation observed during one step."""
 
@@ -189,6 +260,10 @@ class ContractViolation:
         ids: Optional[Iterable[Any]] = None,
         divergence_witness: Optional[bool] = None,
         divergence_reason: Optional[str] = None,
+        *,
+        env_kind: Optional[str] = None,
+        target_key: Optional[Any] = None,
+        agent_id: Optional[Any] = None,
     ):
         self.kind = kind
         self.detail = detail
@@ -199,11 +274,16 @@ class ContractViolation:
         # witness was not run, or it was not conclusive.
         self.divergence_witness = divergence_witness
         self.divergence_reason = divergence_reason
+        self.env_kind = env_kind
+        self.target_key = target_key
+        self.agent_id = agent_id
 
     def __repr__(self) -> str:
         loc = ""
         if self.columns:
             loc += f" columns={self.columns}"
+        if self.env_kind is not None:
+            loc += f" env={self.env_kind}:{_format_env_target(self.target_key)}"
         if self.ids:
             shown = self.ids[:8]
             more = f" (+{len(self.ids) - 8} more)" if len(self.ids) > 8 else ""
@@ -221,6 +301,13 @@ class ContractCertificate:
     any severity: no observed conflict on the seams in ``observed_scope``.
     ``conditional_guarantee`` is established for the activation sweep described
     by ``certification`` when the runtime verifies the supported premises.
+    When a step uses sanctioned staged births or deaths
+    (:meth:`~ambr.model.Model.spawn_agents` /
+    :meth:`~ambr.model.Model.remove_agents`), ``staged_births`` and
+    ``staged_deaths`` record those counts and ``clean`` stays ``True`` if no
+    other conflict was observed; ``conditional_guarantee`` remains
+    ``"not_established"`` because dynamic-population steps are outside the
+    fixed-population single-sweep proof.
     """
 
     def __init__(self, step: int):
@@ -232,6 +319,8 @@ class ContractCertificate:
         self.certification: Optional[Dict[str, Any]] = None
         self.certification_reason: Optional[str] = None
         self.activations_traced = 0
+        self.staged_births = 0
+        self.staged_deaths = 0
 
     @property
     def ok(self) -> bool:
@@ -249,6 +338,9 @@ class ContractCertificate:
 
     def warnings(self) -> List[ContractViolation]:
         return [v for v in self.violations if v.severity == SEVERITY_WARNING]
+
+    def environment_violations(self) -> List[ContractViolation]:
+        return [v for v in self.violations if v.env_kind is not None]
 
     def __repr__(self) -> str:
         if self.clean:
@@ -307,6 +399,8 @@ class ContractMonitor:
         # Step-entry snapshot for schema / population diff
         self._entry_schema: Optional[Dict[str, str]] = None
         self._entry_ids: Optional[Counter[Any]] = None
+        self._staged_spawn_ids: Set[Any] = set()
+        self._staged_removal_ids: Set[Any] = set()
         # Activation trace. A stage closes this trace without replay.
         self._current_stage: Optional[str] = None
         self._stage_open: bool = False
@@ -349,6 +443,16 @@ class ContractMonitor:
         self._sweep_rng_reason: Optional[str] = None
         self._replay_sweep_rng_reason: Optional[str] = None
         self._sweep_rng_changed = False
+        # Environment state tracking (per step and per activation sweep/stage).
+        self._env_meta: Dict[int, str] = {}
+        self._env_step_writes: Dict[int, Dict[Any, List[Any]]] = {}
+        self._env_step_vacates: Dict[int, Dict[Any, List[Any]]] = {}
+        self._env_step_raw: Dict[Tuple[int, Any], Tuple[str, Any, Optional[Any], str]] = {}
+        self._env_step_dup: Dict[Tuple[int, Any], Tuple[str, Any, List[Any], str]] = {}
+        self._env_unswept_writes: Set[Tuple[str, Any]] = set()
+        self._activation_env_reads: Dict[Any, Set[Tuple[int, str, Any]]] = {}
+        self._activation_env_writes: Dict[Any, Set[Tuple[int, str, Any]]] = {}
+        self._activation_env_vacates: Dict[Any, Set[Tuple[int, str, Any]]] = {}
 
     def reset_run(self, mode: str) -> None:
         """Configure mode for a new ``Model.run`` and clear prior certificates."""
@@ -364,6 +468,8 @@ class ContractMonitor:
         """Arm tracking for a step body; ``snapshot`` is step-entry state."""
         self._entry_schema, ids = snapshot
         self._entry_ids = ids if isinstance(ids, Counter) else Counter(ids)
+        self._staged_spawn_ids = set()
+        self._staged_removal_ids = set()
         self._write_counts = {}
         self._dup_cells = set()
         self._buffered_cols = set()
@@ -405,6 +511,15 @@ class ContractMonitor:
         self._used_shared_rng = False
         self._sweep_rng_reason = None
         self._sweep_rng_changed = False
+        self._env_meta = {}
+        self._env_step_writes = {}
+        self._env_step_vacates = {}
+        self._env_step_raw = {}
+        self._env_step_dup = {}
+        self._env_unswept_writes = set()
+        self._activation_env_reads = {}
+        self._activation_env_writes = {}
+        self._activation_env_vacates = {}
         self.active = True
 
     def end_step(
@@ -423,6 +538,7 @@ class ContractMonitor:
         self._check_cross_path(cert)
         self._check_schema(cert, exit_schema)
         self._check_lane_conflicts(cert)
+        self._check_env_step_conflicts(cert)
         self._check_population(cert, exit_ids if isinstance(exit_ids, Counter) else Counter(exit_ids))
         self._check_inexact_reductions(cert)
         if self._sweep_violations:
@@ -475,11 +591,26 @@ class ContractMonitor:
             return "Some writes were outside the attributed activation trace."
         if not cert.clean:
             return "The monitor reported one or more contract violations."
+        if self._staged_spawn_ids or self._staged_removal_ids:
+            return (
+                f"The step applied staged population changes "
+                f"(births={cert.staged_births}, deaths={cert.staged_deaths}), "
+                f"which are outside the fixed-population single-sweep proof."
+            )
         if self._activation_sweeps != 1 or self._staged_activation_count or self._stage_open:
             return "Certification requires one fully traced single-phase activation sweep."
         if self._unswept_writes:
             return (
                 f"The step wrote {', '.join(sorted(self._unswept_writes))} outside "
+                f"the verified activation sweep."
+            )
+        if self._env_unswept_writes:
+            targets = ", ".join(
+                f"{kind}:{_format_env_target(key)}"
+                for kind, key in _ordered(self._env_unswept_writes)
+            )
+            return (
+                f"The step mutated environment state ({targets}) outside "
                 f"the verified activation sweep."
             )
         proof = self._sweep_proof
@@ -587,6 +718,18 @@ class ContractMonitor:
                 for aid, item in zip(target_ids, value):
                     values[(column, aid)] = _value_key(item)
 
+    def record_staged_spawn(self, ids: Iterable[Any]) -> None:
+        """Record agent IDs created via sanctioned staged ``spawn_agents()``."""
+        if not self.active or self._in_replay:
+            return
+        self._staged_spawn_ids.update(ids)
+
+    def record_staged_removal(self, ids: Iterable[Any]) -> None:
+        """Record agent IDs removed via sanctioned staged ``remove_agents()``."""
+        if not self.active or self._in_replay:
+            return
+        self._staged_removal_ids.update(ids)
+
     def record_frame_replacement(self) -> None:
         """Mark a frame replacement whose cell effects are outside the trace."""
         if not self.active:
@@ -666,6 +809,140 @@ class ContractMonitor:
             return
         self.record_borrow(column)
         self._mutable_borrows.add(column)
+
+    # --- environment state tracking -----------------------------------------
+
+    def record_env_read(
+        self,
+        env: Any,
+        env_kind: str,
+        target_key: Any,
+        *,
+        agent_id: Any = None,
+    ) -> None:
+        """Record a read query against ``env`` (grid, space, or network)."""
+        if not self.active or self._in_replay:
+            return
+        env_id = id(env)
+        self._env_meta[env_id] = env_kind
+        act = self._current_activation
+        if act is not None:
+            self._activation_env_reads.setdefault(act, set()).add(
+                (env_id, env_kind, target_key)
+            )
+            return
+        writes = self._env_step_writes.get(env_id)
+        vacates = self._env_step_vacates.get(env_id)
+        if not writes and not vacates:
+            return
+        matched: Optional[Any] = None
+        if (writes and target_key in writes) or (vacates and target_key in vacates):
+            matched = target_key
+        else:
+            wild_write = (
+                ("positions", "*")
+                if env_kind == "space"
+                else (("topology", "*") if env_kind == "network" else None)
+            )
+            if wild_write is not None and (
+                (writes and wild_write in writes) or (vacates and wild_write in vacates)
+            ):
+                matched = wild_write
+            elif _is_env_wildcard(target_key):
+                for store in (writes, vacates):
+                    if not store:
+                        continue
+                    for wkey in _ordered(store):
+                        if _env_keys_overlap(env_kind, wkey, target_key):
+                            matched = wkey
+                            break
+                    if matched is not None:
+                        break
+        if matched is not None:
+            label = _format_env_target(target_key)
+            detail = (
+                f"environment {env_kind} target '{label}' was queried after "
+                f"being modified earlier in the same step (write to "
+                f"'{_format_env_target(matched)}')."
+            )
+            self._env_step_raw.setdefault(
+                (env_id, target_key), (env_kind, target_key, agent_id, detail)
+            )
+
+    def record_env_write(
+        self,
+        env: Any,
+        env_kind: str,
+        target_key: Any,
+        *,
+        agent_id: Any = None,
+        vacate: bool = False,
+    ) -> None:
+        """Record a mutation against ``env`` (grid, space, or network).
+
+        Set ``vacate=True`` for secondary side effects such as leaving an old
+        grid cell or refreshing an endpoint's adjacency view; those conflict
+        with readers of the target key, not with disjoint primary writes.
+        """
+        if not self.active or self._in_replay:
+            return
+        env_id = id(env)
+        self._env_meta[env_id] = env_kind
+        act = self._current_activation
+        if act is not None:
+            bucket = (
+                self._activation_env_vacates if vacate else self._activation_env_writes
+            )
+            bucket.setdefault(act, set()).add((env_id, env_kind, target_key))
+            return
+        self._env_unswept_writes.add((env_kind, target_key))
+        if vacate:
+            self._env_step_vacates.setdefault(env_id, {}).setdefault(
+                target_key, []
+            ).append(agent_id)
+            return
+        writes = self._env_step_writes.setdefault(env_id, {})
+        conflict_key: Optional[Any] = None
+        if target_key in writes:
+            conflict_key = target_key
+        else:
+            wild_write = (
+                ("positions", "*")
+                if env_kind == "space"
+                else (("topology", "*") if env_kind == "network" else None)
+            )
+            if wild_write is not None and (
+                wild_write in writes or (target_key == wild_write and bool(writes))
+            ):
+                conflict_key = wild_write if wild_write in writes else next(iter(writes))
+        if conflict_key is not None:
+            prior = [i for i in writes.get(conflict_key, ()) if i is not None]
+            if agent_id is not None:
+                prior.append(agent_id)
+            existing = self._env_step_dup.get((env_id, target_key))
+            if existing is not None:
+                merged = list(existing[2])
+                for aid in prior:
+                    if aid not in merged:
+                        merged.append(aid)
+                prior = merged
+            else:
+                dedup: List[Any] = []
+                for aid in prior:
+                    if aid not in dedup:
+                        dedup.append(aid)
+                prior = dedup
+            detail = (
+                f"environment {env_kind} target '{_format_env_target(target_key)}' "
+                f"received more than one ordinary write within the same step."
+            )
+            self._env_step_dup[(env_id, target_key)] = (
+                env_kind,
+                target_key,
+                prior,
+                detail,
+            )
+        writes.setdefault(target_key, []).append(agent_id)
 
     # --- activation trace ---------------------------------------------------
 
@@ -748,6 +1025,9 @@ class ContractMonitor:
         self._activation_reductions = {}
         self._activation_reduction_ops = {}
         self._activation_draws = {}
+        self._activation_env_reads = {}
+        self._activation_env_writes = {}
+        self._activation_env_vacates = {}
 
     def _end_sweep(self, model: Any, rng_state: Any) -> None:
         """Record the state at the exit of the verified sweep."""
@@ -814,6 +1094,9 @@ class ContractMonitor:
         self._activation_reductions = {}
         self._activation_reduction_ops = {}
         self._activation_draws = {}
+        self._activation_env_reads = {}
+        self._activation_env_writes = {}
+        self._activation_env_vacates = {}
 
     def begin_activation(self, agent_id: Any) -> None:
         """Mark the start of one agent activation inside the open step."""
@@ -991,6 +1274,30 @@ class ContractMonitor:
                 columns=mutable,
             ))
 
+    def _check_env_step_conflicts(self, cert: ContractCertificate) -> None:
+        for _key in sorted(self._env_step_dup, key=lambda item: (item[0], repr(item[1]))):
+            env_kind, target_key, ids, detail = self._env_step_dup[_key]
+            cert.add(ContractViolation(
+                "duplicate_write",
+                detail,
+                severity=SEVERITY_ERROR,
+                ids=_ordered(ids),
+                env_kind=env_kind,
+                target_key=target_key,
+                agent_id=ids[-1] if ids else None,
+            ))
+        for _key in sorted(self._env_step_raw, key=lambda item: (item[0], repr(item[1]))):
+            env_kind, target_key, agent_id, detail = self._env_step_raw[_key]
+            cert.add(ContractViolation(
+                "read_after_write",
+                detail,
+                severity=SEVERITY_ERROR,
+                ids=[agent_id] if agent_id is not None else None,
+                env_kind=env_kind,
+                target_key=target_key,
+                agent_id=agent_id,
+            ))
+
     def _check_inexact_reductions(self, cert: ContractCertificate) -> None:
         """Warn when a declared addition ran in an IEEE floating-point dtype.
 
@@ -1041,14 +1348,19 @@ class ContractMonitor:
             ))
         born = exit_ids.keys() - self._entry_ids.keys()
         died = self._entry_ids.keys() - exit_ids.keys()
-        if born or died:
+        cert.staged_births = len(born & self._staged_spawn_ids)
+        cert.staged_deaths = len(died & self._staged_removal_ids)
+        unguarded_born = born - self._staged_spawn_ids
+        unguarded_died = died - self._staged_removal_ids
+        if unguarded_born or unguarded_died:
             cert.add(ContractViolation(
                 "population_mutation",
-                f"agent population changed mid-step (added={len(born)}, "
-                f"removed={len(died)}); verify lifecycle rules read the "
-                f"step-entry snapshot rather than partially-updated state.",
+                f"agent population changed mid-step (added={len(unguarded_born)}, "
+                f"removed={len(unguarded_died)}) outside spawn_agents()/remove_agents(); "
+                f"verify lifecycle rules read the step-entry snapshot rather than "
+                f"partially-updated state.",
                 severity=SEVERITY_WARNING,
-                ids=sorted(born | died),
+                ids=sorted(unguarded_born | unguarded_died),
             ))
 
     def _last_writer_swaps(
@@ -1269,7 +1581,140 @@ class ContractMonitor:
                     for reader in readers:
                         if reader != modifier:
                             add_hazard(modifier, reader, cell, "read")
-        if not hazards:
+
+        # --- environment-state activation hazards ---------------------------
+        env_hazards: List[Tuple[Any, Any, str, Any, str, Any]] = []
+        seen_env_hazards: Set[Tuple[Any, Any, int, str, Any, str]] = set()
+        env_write_groups: Dict[Tuple[int, str, Any], int] = {}
+
+        def add_env_hazard(
+            first: Any,
+            second: Any,
+            env_id: int,
+            env_kind: str,
+            target_key: Any,
+            kind: str,
+            agent_id: Any,
+        ) -> None:
+            ekey = (first, second, env_id, env_kind, target_key, kind)
+            if ekey in seen_env_hazards:
+                return
+            seen_env_hazards.add(ekey)
+            env_hazards.append((first, second, env_kind, target_key, kind, agent_id))
+
+        env_writers_by_key: Dict[Tuple[int, str, Any], List[Any]] = {}
+        env_modifiers_by_key: Dict[Tuple[int, str, Any], List[Any]] = {}
+        env_readers_by_key: Dict[Tuple[int, str, Any], List[Any]] = {}
+        env_modifiers_by_env: Dict[Tuple[int, str], List[Tuple[Any, Any]]] = {}
+        env_readers_by_env: Dict[Tuple[int, str], List[Tuple[Any, Any]]] = {}
+        for act in order:
+            for env_id, env_kind, target_key in _ordered(
+                self._activation_env_writes.get(act, ())
+            ):
+                ek = (env_id, env_kind, target_key)
+                env_writers_by_key.setdefault(ek, []).append(act)
+                env_modifiers_by_key.setdefault(ek, []).append(act)
+                env_modifiers_by_env.setdefault((env_id, env_kind), []).append(
+                    (act, target_key)
+                )
+            for env_id, env_kind, target_key in _ordered(
+                self._activation_env_vacates.get(act, ())
+            ):
+                ek = (env_id, env_kind, target_key)
+                env_modifiers_by_key.setdefault(ek, []).append(act)
+                env_modifiers_by_env.setdefault((env_id, env_kind), []).append(
+                    (act, target_key)
+                )
+            for env_id, env_kind, target_key in _ordered(
+                self._activation_env_reads.get(act, ())
+            ):
+                ek = (env_id, env_kind, target_key)
+                env_readers_by_key.setdefault(ek, []).append(act)
+                env_readers_by_env.setdefault((env_id, env_kind), []).append(
+                    (act, target_key)
+                )
+
+        for ek, writers in env_writers_by_key.items():
+            env_id, env_kind, target_key = ek
+            if len(writers) == 2:
+                add_env_hazard(
+                    writers[0], writers[1], env_id, env_kind, target_key, "write", writers[1]
+                )
+            elif len(writers) > 2:
+                env_write_groups[ek] = len(writers)
+                last = writers[-1]
+                env_candidates = writers[:-1]
+                if len(env_candidates) <= max_replays:
+                    env_picked = env_candidates
+                else:
+                    spread = {
+                        round(i * (len(env_candidates) - 1) / max(max_replays - 1, 1))
+                        for i in range(max_replays)
+                    }
+                    env_picked = [env_candidates[i] for i in sorted(spread)]
+                for first in env_picked:
+                    add_env_hazard(
+                        first, last, env_id, env_kind, target_key, "write", last
+                    )
+
+        for ek, modifiers in env_modifiers_by_key.items():
+            env_id, env_kind, target_key = ek
+            env_readers = env_readers_by_key.get(ek, ())
+            if env_readers:
+                uniq_mods = list(dict.fromkeys(modifiers))
+                for modifier in uniq_mods:
+                    for reader in env_readers:
+                        if reader != modifier:
+                            add_env_hazard(
+                                modifier, reader, env_id, env_kind, target_key, "read", reader
+                            )
+
+        # Bounded wildcard matching (e.g., occupancy/*, positions/*, topology/*).
+        _WILD_PAIR_CAP = 32
+        wild_pair_counts: Dict[Tuple[int, str, Any], int] = {}
+        for (env_id, env_kind), r_entries in env_readers_by_env.items():
+            m_entries = env_modifiers_by_env.get((env_id, env_kind))
+            if not m_entries:
+                continue
+            has_wild_mod = any(_is_env_wildcard(mk) for _, mk in m_entries)
+            for reader, read_key in r_entries:
+                if not _is_env_wildcard(read_key) and not has_wild_mod:
+                    continue
+                count_key = (env_id, env_kind, read_key)
+                emitted = wild_pair_counts.get(count_key, 0)
+                if emitted >= _WILD_PAIR_CAP:
+                    continue
+                r_pos = position[reader]
+                nearest_prev: Optional[Any] = None
+                nearest_next: Optional[Any] = None
+                prev_dist = -1
+                next_dist = -1
+                for modifier, mod_key in m_entries:
+                    if modifier == reader or mod_key == read_key:
+                        continue
+                    if not _env_keys_overlap(env_kind, mod_key, read_key):
+                        continue
+                    m_pos = position[modifier]
+                    if m_pos < r_pos:
+                        dist = r_pos - m_pos
+                        if nearest_prev is None or dist < prev_dist:
+                            nearest_prev = modifier
+                            prev_dist = dist
+                    else:
+                        dist = m_pos - r_pos
+                        if nearest_next is None or dist < next_dist:
+                            nearest_next = modifier
+                            next_dist = dist
+                for modifier in (nearest_prev, nearest_next):
+                    if modifier is None or emitted >= _WILD_PAIR_CAP:
+                        continue
+                    add_env_hazard(
+                        modifier, reader, env_id, env_kind, read_key, "read", reader
+                    )
+                    emitted += 1
+                wild_pair_counts[count_key] = emitted
+
+        if not hazards and not env_hazards:
             return
 
         replay_fn = (
@@ -1319,6 +1764,8 @@ class ContractMonitor:
         for key in hazards:
             if key not in extra_hazards:
                 witness_for(key[0], key[1], earlier)
+        for first, second, _ek, _tk, _kind, _aid in env_hazards:
+            witness_for(first, second, earlier)
         # Then the extra coverage pairs, with the replays left over.
         leftover = (
             f"This pair was not replayed: the step's {max_replays} swapped-order "
@@ -1412,4 +1859,53 @@ class ContractMonitor:
                 ids=[first] if first == second else _ordered((first, second)),
                 divergence_witness=witness,
                 divergence_reason=reason,
+            ))
+
+        for first, second, env_kind, target_key, kind, agent_id in env_hazards:
+            witness, reason = witness_for(first, second, earlier)
+            if witness is True:
+                note = (
+                    " Witness replay under swapped order confirmed "
+                    "schedule divergence."
+                )
+            elif witness is False:
+                note = (
+                    " Witness replay under swapped order produced "
+                    "identical final state (unconfirmed divergence)."
+                )
+            else:
+                note = (
+                    " Witness replay was skipped or inconclusive; "
+                    "divergence_witness is None."
+                )
+                if reason:
+                    note += " " + reason
+            target_label = _format_env_target(target_key)
+            if kind == "write":
+                detail = (
+                    f"Distinct activations {first} and {second} wrote "
+                    f"environment {env_kind} target '{target_label}'."
+                )
+            else:
+                direction = (
+                    "read-after-write"
+                    if position[first] < position[second]
+                    else "write-after-read"
+                )
+                detail = (
+                    f"Activation {first} modified environment {env_kind} target "
+                    f"'{target_label}' and activation {second} read it in the "
+                    f"same step ({direction})."
+                )
+            detail += note
+            cert.add(ContractViolation(
+                "activation_race",
+                detail,
+                severity=SEVERITY_ERROR,
+                ids=[first] if first == second else _ordered((first, second)),
+                divergence_witness=witness,
+                divergence_reason=reason,
+                env_kind=env_kind,
+                target_key=target_key,
+                agent_id=agent_id,
             ))

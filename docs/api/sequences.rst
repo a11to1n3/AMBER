@@ -21,7 +21,15 @@ The main operations on a view:
 * **Read** — ``view.col``, ``view.numpy('x', 'y')``, ``view.frame`` / ``view.ids``
 * **Write** — ``view.col = values``, ``view.set(x=…, y=…)`` (several columns)
 * **Reduce** — ``view.scatter_add(col=delta)`` (duplicate ids sum)
+* **Draw** — ``view.draw(event, index=0)`` (keyed uniform array matching :meth:`ambr.Agent.draw`)
 * **Tensor** — ``view.borrow(col)`` / ``view.commit(**cols)``
+
+``view.draw(event, index=0)`` returns a ``float64`` NumPy array on CPU (or a
+CuPy array during ``model.gpu().run()``) aligned to the view's IDs, matching
+``agent.draw(event, index=index)`` bit-for-bit at the same seed and step.
+Because draws depend only on ``(model._keyed_seed, model.t, id, event, index)``,
+filtered views, non-contiguous IDs after ``remove_agents()``, and OOP vs.
+vectorized runs agree without importing internal helpers.
 
 Prefer these over ``Model.update_agent_data`` / ``batch_update_agents`` and
 ``Population.set_agent_value`` / ``batch_update*``, which are older names.

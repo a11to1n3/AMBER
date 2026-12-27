@@ -81,6 +81,9 @@ from .gpu_ensemble import (
     BatchedWellMixedSIR,
     BatchedNetworkSIR,
     BatchedSpatialSEIR,
+    BatchedWealth,
+    BatchedOpinion,
+    BatchedSchelling,
     SBICalibrationResult,
     batch_simulate,
     sbi_batch_calibrate,
@@ -113,7 +116,7 @@ from .scheduling import (
 try:
     __version__ = _metadata_version('ambr')
 except _PackageNotFoundError:
-    __version__ = '0.13.0'
+    __version__ = '0.14.0'
 
 _VIZ_EXPORTS = frozenset({"plot_grid", "plot_timeseries", "HAS_MATPLOTLIB"})
 _VIEWER_EXPORTS = frozenset({"animate", "Recording"})
@@ -211,6 +214,9 @@ __all__ = [
     'BatchedWellMixedSIR',
     'BatchedNetworkSIR',
     'BatchedSpatialSEIR',
+    'BatchedWealth',
+    'BatchedOpinion',
+    'BatchedSchelling',
     'SBICalibrationResult',
     'batch_simulate',
     'sbi_batch_calibrate',

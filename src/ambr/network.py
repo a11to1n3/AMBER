@@ -21,10 +21,12 @@ import itertools
 import numbers
 import weakref
 from dataclasses import dataclass
+from types import MethodType
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
+from .contract import active_monitor
 from .gpu import to_host
 
 _DIRECTIONS = ("out", "in")
@@ -227,6 +229,9 @@ class Network:
         self._version = next(_STAMPS)
         self._out = _Entries.empty(False)
         self._in = _Entries.empty(False) if self._directed else None
+        register = getattr(model, "_register_environment", None) if model is not None else None
+        if isinstance(register, MethodType):
+            register(self)
         self.add_edges(sources, targets, weights)
 
     # --- construction -------------------------------------------------------
@@ -276,6 +281,9 @@ class Network:
         """
         import networkx as nx
 
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         graph = nx.DiGraph() if self._directed else nx.Graph()
         frame = self.model._frame_for_columns()
         if "id" in frame.columns:
@@ -305,6 +313,9 @@ class Network:
     @property
     def num_edges(self) -> int:
         """Number of edges (an undirected edge counts once)."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         out = self._out
         if self._directed:
             return int(len(out.rows))
@@ -370,6 +381,15 @@ class Network:
         if fresh.any():
             self._append(sources[fresh], targets[fresh], None if values is None else values[fresh])
         self._version = next(_STAMPS)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if len(a) > 256:
+                mon.record_env_write(self, "network", ("topology", "*"))
+            else:
+                for u, v in zip(a.tolist(), b.tolist()):
+                    mon.record_env_write(self, "network", ("edge", (u, v)))
+                    mon.record_env_write(self, "network", ("adj", u), vacate=True)
+                    mon.record_env_write(self, "network", ("adj", v), vacate=True)
 
     def _make_weighted(self) -> None:
         self._weighted = True
@@ -419,6 +439,72 @@ class Network:
             removed, entry_keys = _pair_codes((a, b), (ea, eb))
             setattr(self, f"_{name}", entries.select(~np.isin(entry_keys, removed)))
         self._version = next(_STAMPS)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if len(a) > 256:
+                mon.record_env_write(self, "network", ("topology", "*"))
+            else:
+                for u, v in zip(a.tolist(), b.tolist()):
+                    mon.record_env_write(self, "network", ("edge", (u, v)))
+                    mon.record_env_write(self, "network", ("adj", u), vacate=True)
+                    mon.record_env_write(self, "network", ("adj", v), vacate=True)
+
+    def _drop_incident_edges(self, agent_ids: np.ndarray) -> int:
+        """Remove all edges touching ``agent_ids``; returns removed edge count."""
+        if agent_ids.size == 0:
+            return 0
+        out = self._out
+        before_edges = (
+            int(len(out.rows))
+            if self._directed
+            else int(np.count_nonzero(out.rows <= out.cols))
+        )
+        changed = False
+        for name, entries in self._entry_sets():
+            if len(entries.rows) == 0:
+                continue
+            drop = np.isin(entries.rows, agent_ids) | np.isin(entries.cols, agent_ids)
+            if bool(drop.any()):
+                setattr(self, f"_{name}", entries.select(~drop))
+                changed = True
+        if not changed:
+            return 0
+        self._version = next(_STAMPS)
+        _ROW_CACHE.pop(self, None)
+        after_out = self._out
+        after_edges = (
+            int(len(after_out.rows))
+            if self._directed
+            else int(np.count_nonzero(after_out.rows <= after_out.cols))
+        )
+        return before_edges - after_edges
+
+    def remove_agents(self, ids: Any) -> int:
+        """Remove all edges incident to ``ids``; returns the number of edges removed."""
+        from .environments import _extract_agent_ids
+
+        raw_ids = [
+            int(aid)
+            for aid in _extract_agent_ids(ids)
+            if type(aid) is int or isinstance(aid, np.integer)
+        ]
+        if not raw_ids:
+            return 0
+        removed = self._drop_incident_edges(np.asarray(raw_ids, dtype=np.int64))
+        mon = active_monitor(self.model)
+        if removed and mon is not None:
+            mon.record_env_write(self, "network", ("topology", "*"))
+        return removed
+
+    def _on_agents_removed(self, removed_ids: Any) -> None:
+        """Prune edges incident to agents removed by ``Model.remove_agents()``."""
+        int_ids = [
+            int(aid)
+            for aid in removed_ids
+            if type(aid) is int or isinstance(aid, np.integer)
+        ]
+        if int_ids:
+            self._drop_incident_edges(np.asarray(int_ids, dtype=np.int64))
 
     # --- rows of the current population -------------------------------------
 
@@ -496,6 +582,9 @@ class Network:
         """
         from ._id_index import resolve_position
 
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("adj", int(agent_id)), agent_id=int(agent_id))
         rows = self._rows(direction)
         ids = rows["ids"]
         try:
@@ -547,6 +636,9 @@ class Network:
         return values
 
     def _prepare(self, column: Any, direction: str):
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         rows = self._rows(direction)
         values = self._values(column, len(rows["ids"]))
         gpu = self._on_device() or _is_cupy(values)
@@ -569,6 +661,9 @@ class Network:
 
     def count(self, *, direction: str = "out"):
         """Number of neighbours of each agent in the population."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         rows = self._rows(direction)
         if self._on_device():
             return self._device_rows(rows)["counts"].copy()

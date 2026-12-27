@@ -20,7 +20,10 @@ Python packages beyond those AMBER installs.
 
 ``animate`` also records models written with Mesa. Two more players are on
 :doc:`mesa_adapter` (the Schelling example that ships with Mesa) and :doc:`examples/spatial_seir` (Spatial SEIR
-epidemic).
+epidemic). For an end-to-end table-ingestion and HTML replay script
+(GeoPandas/DuckDB with Polars fallback), see
+`examples/city_geospatial_pipeline.py <https://github.com/a11to1n3/AMBER/blob/main/examples/city_geospatial_pipeline.py>`__
+and :doc:`data_pipelines`.
 
 Display it in a notebook cell or save it:
 

@@ -78,6 +78,9 @@ Keyed draws
 
 ``self.draw("earn")`` on an Agent returns a uniform value in ``[0, 1)``
 from the model seed, current step, agent ID, event name, and draw index.
+On vectorized views, ``self.agents.draw("earn", index=0)`` (or any filtered
+or scatter view) returns the exact same bit-for-bit values as a ``float64``
+NumPy array on CPU or CuPy array on ``model.gpu().run()``.
 Reusing a key gives the same value. Use different event names for separate
 decisions or pass ``index=1``, ``index=2``, and so on for multiple draws
 within an event. Pass ``seed`` in the model parameters to repeat draws across
@@ -271,6 +274,117 @@ Write paths the monitor sees
   cannot be reconstructed reliably.
 * **Cross-path** -- the same column written via *both* OOP and lane/view in one
   step (``cross_path_write``).
+
+Dynamic populations (births and deaths)
+---------------------------------------
+
+Use :meth:`~ambr.model.Model.spawn_agents` and
+:meth:`~ambr.model.Model.remove_agents` inside ``step()`` / ``step_oop()`` /
+``step_vectorized()`` so births and deaths are staged and committed once at
+the step boundary (removals first, then spawns) with monotonic, never-reused
+IDs. Calling ``add_agents()``, ``agent.remove()``, or assigning
+``model.agents_df = ...`` directly mid-step still emits a
+``population_mutation`` warning (``cert.clean`` becomes ``False``).
+
+When a step uses staged births or deaths:
+
+* ``cert.staged_births`` and ``cert.staged_deaths`` record how many agents
+  entered and left via ``spawn_agents()`` / ``remove_agents()`` (also
+  serialized in :class:`~ambr.results.RunResults`).
+* ``duplicate_agent_id``, schema/dtype stability, ``duplicate_write``,
+  ``read_after_write``, ``activation_race``, and environment-state checks
+  remain enforced as usual; ``cert.clean`` stays ``True`` when no conflict
+  or unguarded population change occurred.
+* ``cert.conditional_guarantee`` remains ``"not_established"`` because
+  dynamic-population steps are outside the fixed-population single-sweep
+  proof, and ``cert.certification_reason`` states the staged counts.
+
+.. code-block:: python
+
+   import ambr as am
+
+   class BirthDeathModel(am.Model):
+       def setup(self):
+           self.add_agents(4, energy=2)
+
+       def step_vectorized(self):
+           e = self.agents.energy
+           dying = e <= 1
+           self.agents.energy = e - 1
+           self.remove_agents(mask=dying)
+           self.spawn_agents(1, energy=2)
+
+   results = BirthDeathModel({"steps": 3, "seed": 1}).run(contract="check")
+   cert = results["contract"][0]
+   assert cert.clean and cert.ok
+   assert cert.staged_births == 1
+   assert cert.conditional_guarantee == "not_established"
+
+Environment state coverage
+--------------------------
+
+When ``contract`` is ``"check"``, ``"warn"``, or ``"raise"``, AMBER emits
+structured read and write events at the environment seams below (and performs
+a single ``active_monitor(model)`` check with zero bookkeeping when ``off``).
+Environment violations carry ``env_kind``, ``target_key``, and ``agent_id``
+attributes on :class:`~ambr.contract.ContractViolation` (serialized to JSON in
+:class:`~ambr.results.RunResults`), and
+:meth:`ContractCertificate.environment_violations` filters them directly.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Environment
+     - Covered read seams
+     - Covered write seams
+     - Target key granularity
+   * - :class:`~ambr.environments.GridEnvironment`
+     - ``get_neighbors`` (agent IDs), ``get_distance`` (agent IDs),
+       ``get_agent_at_pos``, ``empty_positions``, ``get_random_empty_cell``,
+       ``get_empty_cells_in_radius``
+     - ``add_agent`` / ``add_agent_from_id``, ``remove_agent_from_pos``,
+       ``move_agent``
+     - ``("cell", pos)``, ``("agent", id)``, ``("occupancy", "*")``
+   * - :class:`~ambr.environments.SpaceEnvironment`
+     - ``positions_array``, ``get_neighbors``, ``get_distance`` (agent IDs)
+     - ``set_position``, ``move_agent``
+     - ``("agent", id)``, ``("positions", "*")``
+   * - :class:`~ambr.environments.NetworkEnvironment`
+     - ``nodes``, ``edges``, ``get_neighbors``, ``get_degree``,
+       ``get_distance``, ``get_clustering``, ``get_node_attr``
+     - ``add_node``, ``remove_node``, ``add_edge``, ``remove_edge``,
+       ``set_node_attr``, ``move_agent``
+     - ``("node", n)``, ``("node_attr", (n, k))``, ``("edge", (u, v))``,
+       ``("adj", n)``, ``("node_agents", n)``, ``("agent", id)``,
+       ``("nodes", "*")``, ``("edges", "*")``, ``("topology", "*")``
+   * - :class:`~ambr.network.Network`
+     - ``neighbors``, ``num_edges``, ``to_networkx``, ``count``, ``sum``,
+       ``mean``, ``min``, ``max``
+     - ``add_edges``, ``remove_edges``
+     - ``("edge", (u, v))``, ``("adj", id)``, ``("topology", "*")``
+
+Vacating an old grid cell, moving off a network node, or refreshing an edge
+endpoint's adjacency view is recorded with ``vacate=True``, so it flags
+read-after-write and write-after-read hazards without creating false positives
+between disjoint moves (for example, a cyclic swap in a snapshot-staged step).
+
+Observation limits outside automatic environment tracking:
+
+* Direct mutations on the underlying ``NetworkEnvironment.graph`` networkx
+  object (bypassing ``add_node`` / ``remove_node`` / ``add_edge`` /
+  ``remove_edge`` / ``set_node_attr``).
+* Raw NumPy/CuPy buffer mutations obtained outside AMBER's instrumented write
+  seams.
+* Arbitrary external Python dicts, lists, or third-party spatial indices kept
+  on user model attributes.
+
+To reproduce precision, recall, and step-time overhead across five
+external-framework-style model patterns (Mesa, AgentPy, and ``mesa-frames``
+variants, unmodified vs. snapshot-staged), run:
+
+.. code-block:: bash
+
+   python benchmarks/run_contract_external_benchmark.py --agents 100 --steps 8 --repeats 3
 
 Ordinary view assignments require unique target IDs. ``scatter_add`` and
 ``scatter_max`` accept repeated IDs. The monitor checks ID multiplicity at
