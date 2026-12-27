@@ -129,8 +129,66 @@ class _AgentLists:
     def __iter__(self) -> Any:
         return iter(tuple(self._lists))
 
+    def __bool__(self) -> bool:
+        return bool(self._lists)
+
     def __reduce__(self) -> Any:
         return (_AgentLists, (list(self._lists),))
+
+
+class _WeakRegistry:
+    """Weak references to model-attached objects, keyed by identity.
+
+    Unlike ``weakref.WeakSet``, this does not hash stored objects so
+    unhashable subclasses (such as a :class:`~ambr.GridEnvironment`
+    defining ``__hash__ = None``) can still be registered. A pickle or
+    deep copy of the model preserves the live objects.
+    """
+
+    __slots__ = ("_refs",)
+
+    def __init__(self, items: Iterable[Any] = ()) -> None:
+        self._refs: Dict[int, weakref.ReferenceType[Any]] = {}
+        for item in items:
+            self.add(item)
+
+    def add(self, item: Any) -> None:
+        key = id(item)
+        existing = self._refs.get(key)
+        if existing is not None and existing() is item:
+            return
+        refs = self._refs
+
+        def _cleanup(ref: weakref.ReferenceType[Any], k: int = key) -> None:
+            if refs.get(k) is ref:
+                refs.pop(k, None)
+
+        refs[key] = weakref.ref(item, _cleanup)
+
+    def _live(self) -> List[Any]:
+        live: List[Any] = []
+        for key, ref in list(self._refs.items()):
+            obj = ref()
+            if obj is None:
+                if self._refs.get(key) is ref:
+                    self._refs.pop(key, None)
+            else:
+                live.append(obj)
+        return live
+
+    def __iter__(self) -> Any:
+        return iter(self._live())
+
+    def __bool__(self) -> bool:
+        for key, ref in list(self._refs.items()):
+            if ref() is not None:
+                return True
+            if self._refs.get(key) is ref:
+                self._refs.pop(key, None)
+        return False
+
+    def __reduce__(self) -> Any:
+        return (_WeakRegistry, (self._live(),))
 
 
 class _RngSnapshot(NamedTuple):
@@ -811,6 +869,9 @@ class Model(BaseModel):
         # The agent lists made for this model. ``Agent.remove`` takes the
         # agent out of each list that holds it.
         self._agent_lists = _AgentLists()
+        # Weak references to attached environments / CSR networks so
+        # ``Model.remove_agents()`` can clean up spatial/edge indices.
+        self._environments = _WeakRegistry()
         # Ids of removed agents whose rows the next flush drops, and the ids
         # of all agents removed so far, in order: a view drops from its ids
         # those removed after it was made.
@@ -2631,6 +2692,7 @@ class Model(BaseModel):
         "_contract",
         "_current_step_data",
         "_device",
+        "_environments",
         "_execution",
         "_execution_mode",
         "_exposed_agents_frame_id",
@@ -5287,6 +5349,24 @@ class Model(BaseModel):
         self._staged_spawns = []
         return self._apply_staged_population(removals, spawns)
 
+    def _register_environment(self, env: Any) -> None:
+        """Track an environment or CSR network weakly for removal cleanup."""
+        envs = self.__dict__.get("_environments")
+        if envs is not None:
+            envs.add(env)
+
+    def _notify_environments_removed(self, removed_ids: List[Any]) -> None:
+        """Notify registered environments/networks that ``removed_ids`` left."""
+        if not removed_ids:
+            return
+        envs = self.__dict__.get("_environments")
+        if not envs:
+            return
+        for env in list(envs):
+            hook = getattr(env, "_on_agents_removed", None)
+            if callable(hook):
+                hook(removed_ids)
+
     def _detach_tracked_agents(self, removed_ids: List[Any], df: pl.DataFrame) -> None:
         """Detach tracked Python agent objects for ``removed_ids`` in one linear pass."""
         removed_set = set(removed_ids)
@@ -5445,6 +5525,7 @@ class Model(BaseModel):
                     self._detach_tracked_agents(removed_ids, df)
                     self.population.replace_frame(df.filter(pl.Series(~dead_mask)))
                     self._bump_id_version()
+                    self._notify_environments_removed(removed_ids)
                     if on_gpu:
                         refresh_tracked_device_columns(self)
                     if self._contract.active:

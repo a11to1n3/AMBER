@@ -73,7 +73,9 @@ Key Methods
   already-removed IDs are ignored). Inside a step, removals are buffered and
   applied once at the step boundary before staged spawns so newborns are never
   removed by same-step masks. On pure numeric GPU runs, removals compact
-  device arrays in place without a per-step host Polars rebuild
+  device arrays in place without a per-step host Polars rebuild. Attached
+  environments and CSR networks are automatically cleaned up when staged
+  removals commit
 * ``flush_population_changes()`` - Apply pending staged removals (first) and
   spawns (second) immediately and return ``{"removed": r, "spawned": s}``
 * ``get_agent_data(agent_id)`` - Retrieve data for a specific agent

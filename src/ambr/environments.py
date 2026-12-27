@@ -16,9 +16,10 @@ from abc import ABC, abstractmethod
 
 from . import base
 from ._deprecation import warn_deprecated
-from .agent import queue_agent_write
-from .base import end_active_sweep
+from .agent import REMOVED, queue_agent_write
+from .base import BaseAgent, end_active_sweep, raw_dict
 from .contract import active_monitor
+from .gpu import to_host
 from .model import Model, _ColumnWrites, _noted
 from .population import Population
 
@@ -739,6 +740,58 @@ class Position:
     coordinates: Tuple[float, ...]
     topology_type: str
 
+def _extract_agent_ids(ids: Any) -> List[Any]:
+    """Normalize an ID, agent, view, Series, array, or iterable into unique IDs."""
+    from .sequences import _BaseView
+
+    if ids is None:
+        return []
+    if isinstance(ids, BaseAgent):
+        attrs = raw_dict(ids)
+        aid = attrs.get("id", attrs.get(REMOVED, getattr(ids, "id", None)))
+        return [] if aid is None else [aid]
+    if type(ids) is bool or isinstance(ids, (str, bytes, dict)):
+        raise TypeError(
+            f"ids must be an agent, id, sequence, array, Series, or view, not {type(ids).__name__}"
+        )
+    if isinstance(ids, (int, np.integer)):
+        return [int(ids)]
+    if isinstance(ids, _BaseView):
+        raw_items = ids._ids_series().to_list()
+    elif isinstance(ids, pl.Series):
+        raw_items = ids.to_list()
+    elif hasattr(ids, "shape") and hasattr(ids, "dtype"):
+        if np.dtype(ids.dtype).kind == "b":
+            raise TypeError("ids cannot be a boolean mask")
+        raw_items = np.asarray(to_host(ids)).ravel().tolist()
+    else:
+        try:
+            raw_items = list(ids)
+        except TypeError:
+            raise TypeError(
+                f"ids must be an agent, id, sequence, array, Series, or view, not {type(ids).__name__}"
+            ) from None
+
+    out: List[Any] = []
+    seen: set = set()
+    for item in raw_items:
+        if isinstance(item, BaseAgent):
+            attrs = raw_dict(item)
+            aid = attrs.get("id", attrs.get(REMOVED, getattr(item, "id", None)))
+            if aid is None:
+                continue
+        elif type(item) is bool:
+            raise TypeError("ids sequence cannot contain bool values")
+        elif isinstance(item, np.integer):
+            aid = int(item)
+        else:
+            aid = item
+        if aid not in seen:
+            seen.add(aid)
+            out.append(aid)
+    return out
+
+
 class Environment(ABC):
     """Base class for all environments."""
 
@@ -747,6 +800,25 @@ class Environment(ABC):
         self.model = model
         # Fallback private store used when model doesn't expose population.
         self._df: Optional[pl.DataFrame] = None
+        register = getattr(model, "_register_environment", None) if model is not None else None
+        if isinstance(register, MethodType):
+            register(self)
+
+    def remove_agents(self, ids: Any) -> int:
+        """Remove ``ids`` from this environment's spatial/occupancy state.
+
+        Returns the number of agents whose placement was cleared. Subclasses
+        override this hook; unknown or already-absent IDs are safe no-ops.
+        """
+        _ = ids
+        return 0
+
+    def _on_agents_removed(self, removed_ids: List[Any]) -> None:
+        """Internal cleanup called when ``Model.remove_agents()`` commits removals."""
+        if not removed_ids:
+            return
+        if self._df is not None and not self._df.is_empty() and "id" in self._df.columns:
+            self._df = self._df.filter(~pl.col("id").is_in(removed_ids))
 
     @property
     def df(self) -> pl.DataFrame:
@@ -1362,6 +1434,57 @@ class GridEnvironment(Environment):
         )
         return agent_id
 
+    def remove_agents(self, ids: Any) -> int:
+        """Clear grid cells for all listed live agents in one bulk pass.
+
+        Duplicate, unknown, or unplaced IDs are safe no-ops. Returns the count
+        of agents whose grid cell was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "grid_position" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        old_positions: Dict[Any, Any] = {}
+        for aid, pos in zip(df["id"].to_list(), _object_values(df, "grid_position")):
+            if aid in wanted and pos is not None:
+                old_positions[int(aid) if isinstance(aid, np.integer) else aid] = pos
+        if not old_positions:
+            return 0
+        occupancy = self._occupancy()
+        if occupancy is not None and occupancy.object_column:
+            queued_all = True
+            for aid in old_positions:
+                if type(aid) is not int or not self._queue_position(occupancy, aid, None):
+                    queued_all = False
+                    break
+            if not queued_all:
+                df = self._read_frame()
+                self._write_frame(
+                    _with_object_values(df, "grid_position", {aid: None for aid in old_positions}),
+                    changed_columns=("grid_position",),
+                )
+        else:
+            self._write_frame(
+                _with_object_values(df, "grid_position", {aid: None for aid in old_positions}),
+                changed_columns=("grid_position",),
+            )
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid, old_pos in old_positions.items():
+                mon.record_env_write(self, "grid", ("cell", old_pos), agent_id=aid, vacate=True)
+                mon.record_env_write(self, "grid", ("agent", aid), agent_id=aid, vacate=True)
+        return len(old_positions)
+
+    def _on_agents_removed(self, removed_ids: List[Any]) -> None:
+        try:
+            _INDEXES.pop(self, None)
+        except TypeError:
+            pass
+        super()._on_agents_removed(removed_ids)
+
     def get_empty_cells_in_radius(self, pos, radius: int) -> List[Tuple]:
         """Empty cells within Chebyshev distance ``radius`` of ``pos`` (excl. ``pos``)."""
         pos = self._normalize_pos(pos)
@@ -1594,6 +1717,35 @@ class SpaceEnvironment(Environment):
                     mon.record_env_write(self, "space", ("agent", aid), agent_id=aid)
                     mon.record_env_write(self, "space", ("agent", aid), agent_id=aid)
                 mon.record_env_write(self, "space", ("positions", "*"))
+
+    def remove_agents(self, ids: Any) -> int:
+        """Clear continuous-space positions for all listed live agents.
+
+        Duplicate, unknown, or unplaced IDs are safe no-ops. Returns the count
+        of agents whose position was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "space_position" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        cleared: List[Any] = []
+        for aid, pos in zip(df["id"].to_list(), _object_values(df, "space_position")):
+            if aid in wanted and pos is not None:
+                cleared.append(int(aid) if isinstance(aid, np.integer) else aid)
+        if not cleared:
+            return 0
+        self._write_frame(
+            _with_object_values(df, "space_position", {aid: None for aid in cleared}),
+            changed_columns=("space_position",),
+        )
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid in cleared:
+                mon.record_env_write(self, "space", ("agent", aid), agent_id=aid, vacate=True)
+        return len(cleared)
 
     def get_distance(self, pos1_or_agent1, pos2_or_agent2) -> float:
         """Calculate Euclidean distance between two positions or agents."""
@@ -2009,6 +2161,48 @@ class NetworkEnvironment(Environment):
                 mon.record_env_write(
                     self, "network", ("node_agents", new_node), agent_id=aid, vacate=True
                 )
+
+    def remove_agents(self, ids: Any, *, remove_nodes: bool = False) -> int:
+        """Unplace listed agents from their network nodes in one bulk pass.
+
+        Shared graph nodes are preserved by default; pass ``remove_nodes=True``
+        to also delete the occupied nodes from ``self.graph``. Duplicate,
+        unknown, or unplaced IDs are safe no-ops. Returns the count of agents
+        whose placement was cleared.
+        """
+        id_list = _extract_agent_ids(ids)
+        if not id_list:
+            return 0
+        df = self._read_frame()
+        if df.is_empty() or "node_id" not in df.columns or "id" not in df.columns:
+            return 0
+        wanted = set(id_list)
+        old_nodes: Dict[Any, Any] = {}
+        for aid, node in zip(df["id"].to_list(), df["node_id"].to_list()):
+            if aid in wanted and node is not None:
+                old_nodes[int(aid) if isinstance(aid, np.integer) else aid] = node
+        if not old_nodes:
+            return 0
+        cleared_ids = list(old_nodes)
+        updated = df.with_columns(
+            pl.when(pl.col("id").is_in(cleared_ids))
+            .then(pl.lit(None, dtype=df.schema["node_id"]))
+            .otherwise(pl.col("node_id"))
+            .alias("node_id")
+        )
+        self._write_frame(updated, changed_columns=("node_id",))
+        mon = active_monitor(self.model)
+        if mon is not None:
+            for aid, old_node in old_nodes.items():
+                mon.record_env_write(self, "network", ("agent", aid), agent_id=aid, vacate=True)
+                mon.record_env_write(
+                    self, "network", ("node_agents", old_node), agent_id=aid, vacate=True
+                )
+        if remove_nodes:
+            for node_id in dict.fromkeys(old_nodes.values()):
+                if self.graph.has_node(node_id):
+                    self.remove_node(node_id)
+        return len(old_nodes)
 
     def add_edge(
         self, node1_or_agent1, node2_or_agent2, *, as_node: bool = False, **attr

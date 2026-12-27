@@ -19,7 +19,8 @@ Columnar writes share helpers in this module plus:
 
 from __future__ import annotations
 
-from operator import methodcaller
+from operator import index as _operator_index, methodcaller
+from types import MethodType
 from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import numpy as np
@@ -350,6 +351,52 @@ def _record_expression_reads(model: Model, df: pl.DataFrame, expression: pl.Expr
         columns = df.columns if expression.meta.has_multiple_outputs() else expression.meta.root_names()
         for name in columns:
             model._contract_record_borrow(name)
+
+
+def _model_has_column_no_sync(model: Any, name: str) -> bool:
+    """True when ``model`` currently has a column named ``name``, without GPU sync."""
+    state = getattr(model, "__dict__", None)
+    if state is None:
+        return False
+    ex = state.get("_execution")
+    if ex is not None:
+        if name in (getattr(ex, "device_columns", None) or ()) or name in (
+            getattr(ex, "memory_columns", None) or ()
+        ):
+            return True
+        if getattr(ex, "device_rows_dirty", False):
+            host_schema = getattr(ex, "host_schema", None)
+            if host_schema is not None and name in host_schema:
+                return True
+        exposed = getattr(ex, "exposed_frame", None)
+        if exposed is not None:
+            frame = exposed[0] if isinstance(exposed, tuple) and exposed else exposed
+            cols = getattr(frame, "columns", None)
+            if cols is not None and name in cols:
+                return True
+    pending = state.get("_pending_writes")
+    if pending and name in pending:
+        return True
+    pop = state.get("population")
+    data = getattr(pop, "_data", None)
+    cols = getattr(data, "columns", None)
+    return cols is not None and name in cols
+
+
+class _ViewDrawDescriptor:
+    """Expose ``view.draw(event, index=0)`` unless agents have a ``draw`` column."""
+
+    def __init__(self, func: Callable[..., Any]) -> None:
+        self._func = func
+        self.__doc__ = func.__doc__
+
+    def __get__(self, obj: Optional["_BaseView"], objtype: Any = None) -> Any:
+        if obj is None:
+            return self._func
+        model = obj.__dict__.get("model")
+        if model is not None and _model_has_column_no_sync(model, "draw"):
+            return obj._get_view_attribute("draw", broadcast=False)
+        return MethodType(self._func, obj)
 
 
 class _BaseView:
@@ -1068,6 +1115,81 @@ class _BaseView:
         """
         arrays = tuple(self._named_column(c).to_numpy() for c in columns)
         return arrays[0] if len(columns) == 1 else arrays
+
+    @_ViewDrawDescriptor
+    def draw(self, event: str, index: int = 0):
+        """Return deterministic order-independent uniform draws in ``[0, 1)``.
+
+        Aligned to this view's agent IDs and bit-for-bit identical to
+        :meth:`ambr.Agent.draw` at ``(model._keyed_seed, model.t, id, event, index)``.
+        Returns a ``float64`` NumPy array on CPU and a ``float64`` CuPy array
+        during ``model.gpu().run()``.
+        """
+        from ._keyed_rng import keyed_uniform_array
+
+        if type(event) is not str or not event:
+            raise ValueError("event must be a non-empty string")
+        if type(index) is bool:
+            raise TypeError("draw index must be an integer, not bool")
+        idx = _operator_index(index)
+        if idx < 0:
+            raise ValueError("draw index must be non-negative")
+
+        model = self.__dict__["model"]
+        seed, step = model._keyed_seed, model.t
+        monitor = model._contract
+        record_draws = monitor.active and monitor._current_activation is not None
+
+        if _is_root_gpu_view(self, model):
+            from .execution import (
+                active_execution,
+                device_column_names,
+                get_device_column,
+                reconcile_host_frame,
+            )
+
+            ex = active_execution(model)
+            if ex is not None and ex.exposed_frame is not None:
+                reconcile_host_frame(model, ex)
+            if ex is not None and "id" in device_column_names(model):
+                dev_ids = get_device_column(model, "id")
+                if int(dev_ids.size) == 0:
+                    return ex.xp.empty(0, dtype=ex.xp.float64)
+                from .gpu import to_host
+
+                host_ids = to_host(dev_ids).tolist()
+                draws_host = keyed_uniform_array(seed, step, host_ids, event, idx)
+                if record_draws:
+                    for aid, val in zip(host_ids, draws_host.tolist()):
+                        monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+                return ex.xp.asarray(draws_host, dtype=ex.xp.float64)
+
+        from .device_columns import model_uses_device_columns
+
+        device_ids = self._device_ids_array()
+        if model_uses_device_columns(model) and device_ids is not None:
+            from .execution import active_xp
+            from .gpu import to_host
+
+            xp = active_xp(model)
+            if int(device_ids.size) == 0:
+                return xp.empty(0, dtype=xp.float64)
+            host_ids = to_host(device_ids).tolist()
+            draws_host = keyed_uniform_array(seed, step, host_ids, event, idx)
+            if record_draws:
+                for aid, val in zip(host_ids, draws_host.tolist()):
+                    monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+            return xp.asarray(draws_host, dtype=xp.float64)
+
+        ids = self._ids_series()
+        if ids.len() == 0:
+            return model.xp.empty(0, dtype=model.xp.float64) if model.xp is not np else np.empty(0, dtype=np.float64)
+        id_list = ids.to_list()
+        draws_host = keyed_uniform_array(seed, step, id_list, event, idx)
+        if record_draws:
+            for aid, val in zip(id_list, draws_host.tolist()):
+                monitor.record_keyed_draw(seed, step, aid, event, idx, val)
+        return model.xp.asarray(draws_host, dtype=model.xp.float64) if model.xp is not np else draws_host
 
     def set(self, **columns: Any) -> None:
         """Write one or more whole columns over this view's agents atomically.
