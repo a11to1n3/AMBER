@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.14.0 - 2026-12-27
+
+- Dynamic populations & vectorized keyed draws:
+  - Added `Model.spawn_agents`, `Model.remove_agents`, and
+    `Model.flush_population_changes` with step-boundary staging,
+    device-resident GPU compaction/append and `searchsorted` ID resolution,
+    contract lifecycle tracking, and empty-table schema preservation (#235).
+  - Added public vectorized keyed draws `view.draw(event, index=0)` on
+    `AgentList`, `FilteredAgentList`, and scatter views with bit-for-bit
+    `Agent.draw` parity across CPU and GPU while preserving existing `draw`
+    columns (#246).
+  - Added bulk `remove_agents(ids)` and automatic cleanup hooks on
+    `Model.remove_agents()` for `GridEnvironment`, `SpaceEnvironment`,
+    `NetworkEnvironment`, and CSR `Network` (#246).
+- Contract verification:
+  - Extended `contract="check"` activation-order monitoring to
+    `GridEnvironment`, `SpaceEnvironment`, `NetworkEnvironment`, and CSR
+    `Network` (#234).
+- GPU ensembles & Simulation-Based Inference (`ambr[sbi]`):
+  - Added `BatchedWealth`, `BatchedOpinion`, and `BatchedSchelling`
+    GPU-batched model templates (#231).
+  - Added multi-channel `(B, C, T)` observation support in `batch_simulate`
+    and `sbi_batch_calibrate` for 1D CNN / sequence embedding networks (#230).
+  - Added `examples/sbi_network_extinction.ipynb` and
+    `examples/sbi_network_extinction.py` for stochastic-extinction calibration
+    on `BatchedNetworkSIR` (#232), plus flow/device timing guidance (#221,
+    #229).
+- Data pipelines & visualization:
+  - Added `examples/city_geospatial_pipeline.py` offline geospatial city
+    pipeline with `am.animate()` HTML export (#233).
+- Contributor onboarding & packaging:
+  - Added root `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and
+    updated `docs/contributing.rst` (#240).
+  - Refreshed `docs/llms.txt`, `skills/ambr/SKILL.md`, and
+    `skills/ambr/references/recipes.md` for dynamic populations, keyed draws,
+    environment-aware `contract="check"`, new batched templates, and
+    `(B, C, T)` SBI observations.
+  - Bumped `packaging/conda-forge/recipe.yaml` to `0.13.0` (#219) and
+    `softprops/action-gh-release` to `3.0.6`.
+
 ## v0.13.0 - 2026-12-21
 
 - Simulation-Based Inference (`ambr[sbi]`):

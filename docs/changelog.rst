@@ -6,6 +6,59 @@ All notable changes to AMBER will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+[0.14.0] - 2026-12-27
+---------------------
+
+* Dynamic populations & vectorized keyed draws:
+
+  * Added :meth:`~ambr.Model.spawn_agents`, :meth:`~ambr.Model.remove_agents`,
+    and :meth:`~ambr.Model.flush_population_changes` with step-boundary
+    staging, device-resident GPU compaction/append and ``searchsorted`` ID
+    resolution, contract lifecycle tracking, and empty-table schema
+    preservation (#235).
+  * Added public vectorized keyed draws ``view.draw(event, index=0)`` on
+    :class:`~ambr.AgentList`, ``FilteredAgentList``, and scatter views with
+    bit-for-bit :meth:`~ambr.Agent.draw` parity across CPU and GPU while
+    preserving existing ``draw`` columns (#246).
+  * Added bulk ``remove_agents(ids)`` and automatic cleanup hooks on
+    :meth:`~ambr.Model.remove_agents` for :class:`~ambr.GridEnvironment`,
+    :class:`~ambr.SpaceEnvironment`, :class:`~ambr.NetworkEnvironment`, and CSR
+    :class:`~ambr.Network` (#246).
+
+* Contract verification:
+
+  * Extended ``contract="check"`` activation-order monitoring to
+    :class:`~ambr.GridEnvironment`, :class:`~ambr.SpaceEnvironment`,
+    :class:`~ambr.NetworkEnvironment`, and CSR :class:`~ambr.Network` (#234).
+
+* GPU ensembles & Simulation-Based Inference (``ambr[sbi]``):
+
+  * Added :class:`~ambr.BatchedWealth`, :class:`~ambr.BatchedOpinion`, and
+    :class:`~ambr.BatchedSchelling` GPU-batched model templates (#231).
+  * Added multi-channel ``(B, C, T)`` observation support in
+    :func:`~ambr.batch_simulate` and :func:`~ambr.sbi_batch_calibrate` for
+    1D CNN / sequence embedding networks (#230).
+  * Added ``examples/sbi_network_extinction.ipynb`` and
+    ``examples/sbi_network_extinction.py`` for stochastic-extinction
+    calibration on :class:`~ambr.BatchedNetworkSIR` (#232), plus flow/device
+    timing guidance (#221, #229).
+
+* Data pipelines & visualization:
+
+  * Added ``examples/city_geospatial_pipeline.py`` offline geospatial city
+    pipeline with :func:`~ambr.animate` HTML export (#233).
+
+* Contributor onboarding & packaging:
+
+  * Added root ``CONTRIBUTING.md``, ``.github/PULL_REQUEST_TEMPLATE.md``, and
+    updated :doc:`contributing` (#240).
+  * Refreshed ``docs/llms.txt``, ``skills/ambr/SKILL.md``, and
+    ``skills/ambr/references/recipes.md`` for dynamic populations, keyed draws,
+    environment-aware ``contract="check"``, new batched templates, and
+    ``(B, C, T)`` SBI observations.
+  * Bumped ``packaging/conda-forge/recipe.yaml`` to ``0.13.0`` (#219) and
+    ``softprops/action-gh-release`` to ``3.0.6``.
+
 [0.13.0] - 2026-12-21
 ---------------------
 
