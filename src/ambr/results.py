@@ -210,6 +210,8 @@ def _contract_to_jsonable(value: list) -> List[Dict[str, Any]]:
                 "ok": getattr(cert, "ok", None),
                 "clean": getattr(cert, "clean", None),
                 "activations_traced": getattr(cert, "activations_traced", None),
+                "staged_births": getattr(cert, "staged_births", 0),
+                "staged_deaths": getattr(cert, "staged_deaths", 0),
                 "observed_scope": list(getattr(cert, "observed_scope", ()) or ()),
                 "assumptions": list(getattr(cert, "assumptions", ()) or ()),
                 "conditional_guarantee": getattr(

@@ -87,6 +87,7 @@ OBSERVED_SCOPE = (
     "declared scatter reductions",
     "column borrows",
     "step-endpoint schema and population",
+    "staged population births and deaths (spawn_agents, remove_agents)",
     "environment state reads and writes (GridEnvironment, SpaceEnvironment, NetworkEnvironment, Network)",
 )
 
@@ -300,6 +301,13 @@ class ContractCertificate:
     any severity: no observed conflict on the seams in ``observed_scope``.
     ``conditional_guarantee`` is established for the activation sweep described
     by ``certification`` when the runtime verifies the supported premises.
+    When a step uses sanctioned staged births or deaths
+    (:meth:`~ambr.model.Model.spawn_agents` /
+    :meth:`~ambr.model.Model.remove_agents`), ``staged_births`` and
+    ``staged_deaths`` record those counts and ``clean`` stays ``True`` if no
+    other conflict was observed; ``conditional_guarantee`` remains
+    ``"not_established"`` because dynamic-population steps are outside the
+    fixed-population single-sweep proof.
     """
 
     def __init__(self, step: int):
@@ -311,6 +319,8 @@ class ContractCertificate:
         self.certification: Optional[Dict[str, Any]] = None
         self.certification_reason: Optional[str] = None
         self.activations_traced = 0
+        self.staged_births = 0
+        self.staged_deaths = 0
 
     @property
     def ok(self) -> bool:
@@ -389,6 +399,8 @@ class ContractMonitor:
         # Step-entry snapshot for schema / population diff
         self._entry_schema: Optional[Dict[str, str]] = None
         self._entry_ids: Optional[Counter[Any]] = None
+        self._staged_spawn_ids: Set[Any] = set()
+        self._staged_removal_ids: Set[Any] = set()
         # Activation trace. A stage closes this trace without replay.
         self._current_stage: Optional[str] = None
         self._stage_open: bool = False
@@ -456,6 +468,8 @@ class ContractMonitor:
         """Arm tracking for a step body; ``snapshot`` is step-entry state."""
         self._entry_schema, ids = snapshot
         self._entry_ids = ids if isinstance(ids, Counter) else Counter(ids)
+        self._staged_spawn_ids = set()
+        self._staged_removal_ids = set()
         self._write_counts = {}
         self._dup_cells = set()
         self._buffered_cols = set()
@@ -577,6 +591,12 @@ class ContractMonitor:
             return "Some writes were outside the attributed activation trace."
         if not cert.clean:
             return "The monitor reported one or more contract violations."
+        if self._staged_spawn_ids or self._staged_removal_ids:
+            return (
+                f"The step applied staged population changes "
+                f"(births={cert.staged_births}, deaths={cert.staged_deaths}), "
+                f"which are outside the fixed-population single-sweep proof."
+            )
         if self._activation_sweeps != 1 or self._staged_activation_count or self._stage_open:
             return "Certification requires one fully traced single-phase activation sweep."
         if self._unswept_writes:
@@ -697,6 +717,18 @@ class ContractMonitor:
             elif type(value) in (list, tuple) and len(value) == len(target_ids):
                 for aid, item in zip(target_ids, value):
                     values[(column, aid)] = _value_key(item)
+
+    def record_staged_spawn(self, ids: Iterable[Any]) -> None:
+        """Record agent IDs created via sanctioned staged ``spawn_agents()``."""
+        if not self.active or self._in_replay:
+            return
+        self._staged_spawn_ids.update(ids)
+
+    def record_staged_removal(self, ids: Iterable[Any]) -> None:
+        """Record agent IDs removed via sanctioned staged ``remove_agents()``."""
+        if not self.active or self._in_replay:
+            return
+        self._staged_removal_ids.update(ids)
 
     def record_frame_replacement(self) -> None:
         """Mark a frame replacement whose cell effects are outside the trace."""
@@ -1316,14 +1348,19 @@ class ContractMonitor:
             ))
         born = exit_ids.keys() - self._entry_ids.keys()
         died = self._entry_ids.keys() - exit_ids.keys()
-        if born or died:
+        cert.staged_births = len(born & self._staged_spawn_ids)
+        cert.staged_deaths = len(died & self._staged_removal_ids)
+        unguarded_born = born - self._staged_spawn_ids
+        unguarded_died = died - self._staged_removal_ids
+        if unguarded_born or unguarded_died:
             cert.add(ContractViolation(
                 "population_mutation",
-                f"agent population changed mid-step (added={len(born)}, "
-                f"removed={len(died)}); verify lifecycle rules read the "
-                f"step-entry snapshot rather than partially-updated state.",
+                f"agent population changed mid-step (added={len(unguarded_born)}, "
+                f"removed={len(unguarded_died)}) outside spawn_agents()/remove_agents(); "
+                f"verify lifecycle rules read the step-entry snapshot rather than "
+                f"partially-updated state.",
                 severity=SEVERITY_WARNING,
-                ids=sorted(born | died),
+                ids=sorted(unguarded_born | unguarded_died),
             ))
 
     def _last_writer_swaps(

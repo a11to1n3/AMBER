@@ -272,6 +272,51 @@ Write paths the monitor sees
 * **Cross-path** -- the same column written via *both* OOP and lane/view in one
   step (``cross_path_write``).
 
+Dynamic populations (births and deaths)
+---------------------------------------
+
+Use :meth:`~ambr.model.Model.spawn_agents` and
+:meth:`~ambr.model.Model.remove_agents` inside ``step()`` / ``step_oop()`` /
+``step_vectorized()`` so births and deaths are staged and committed once at
+the step boundary (removals first, then spawns) with monotonic, never-reused
+IDs. Calling ``add_agents()``, ``agent.remove()``, or assigning
+``model.agents_df = ...`` directly mid-step still emits a
+``population_mutation`` warning (``cert.clean`` becomes ``False``).
+
+When a step uses staged births or deaths:
+
+* ``cert.staged_births`` and ``cert.staged_deaths`` record how many agents
+  entered and left via ``spawn_agents()`` / ``remove_agents()`` (also
+  serialized in :class:`~ambr.results.RunResults`).
+* ``duplicate_agent_id``, schema/dtype stability, ``duplicate_write``,
+  ``read_after_write``, ``activation_race``, and environment-state checks
+  remain enforced as usual; ``cert.clean`` stays ``True`` when no conflict
+  or unguarded population change occurred.
+* ``cert.conditional_guarantee`` remains ``"not_established"`` because
+  dynamic-population steps are outside the fixed-population single-sweep
+  proof, and ``cert.certification_reason`` states the staged counts.
+
+.. code-block:: python
+
+   import ambr as am
+
+   class BirthDeathModel(am.Model):
+       def setup(self):
+           self.add_agents(4, energy=2)
+
+       def step_vectorized(self):
+           e = self.agents.energy
+           dying = e <= 1
+           self.agents.energy = e - 1
+           self.remove_agents(mask=dying)
+           self.spawn_agents(1, energy=2)
+
+   results = BirthDeathModel({"steps": 3, "seed": 1}).run(contract="check")
+   cert = results["contract"][0]
+   assert cert.clean and cert.ok
+   assert cert.staged_births == 1
+   assert cert.conditional_guarantee == "not_established"
+
 Environment state coverage
 --------------------------
 

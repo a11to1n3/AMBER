@@ -364,7 +364,10 @@ class Population:
         if self._added:
             self._write_added()
         data = self._data
-        if data.is_empty():
+        if data.is_empty() and (
+            "step" not in data.columns
+            or data.schema == {"id": pl.Int64, "step": pl.Int64}
+        ):
             return new_df
         if any(data.schema.get(name, dtype) != dtype != pl.Null
                for name, dtype in new_df.schema.items()):
