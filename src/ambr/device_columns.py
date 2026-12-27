@@ -205,17 +205,31 @@ def model_uses_device_columns(model: "Model") -> bool:
 
 
 def device_resolve_positions(model: "Model", ids_on_device: Any) -> Any:
-    """Map agent ids to row positions without leaving the device when ids are 0..N-1."""
+    """Map agent ids to row positions without leaving the device when ids are 0..N-1 or sorted."""
     ex = active_execution(model)
     if ex is None:
         raise RuntimeError("device_resolve_positions requires an active GPU run")
     xp = ex.xp
     ids_on_device = xp.asarray(ids_on_device, dtype=xp.int64).ravel()
+    if int(ids_on_device.size) == 0:
+        return xp.empty(0, dtype=xp.int64)
     if ex.ids_are_arange:
-        n = model.population.data.height
+        n = int(ex.device_columns["id"].size) if "id" in ex.device_columns else model.population.data.height
         if xp.any((ids_on_device < 0) | (ids_on_device >= n)).item():
             raise KeyError("scatter target is outside the population")
         return ids_on_device
+    if ex.ids_are_sorted and "id" in ex.device_columns:
+        dev_ids = ex.device_columns["id"]
+        n = int(dev_ids.size)
+        if n == 0:
+            raise KeyError("scatter target is outside the population")
+        pos = xp.searchsorted(dev_ids, ids_on_device)
+        clipped = xp.minimum(pos, n - 1)
+        if not bool(xp.all((pos < n) & (dev_ids[clipped] == ids_on_device)).item()):
+            raise KeyError("scatter target is outside the population")
+        return pos.astype(xp.int64, copy=False)
+    if ex.device_rows_dirty:
+        sync_all_device_columns(model, dirty_only=True)
     from ._id_index import resolve_positions
 
     ids_host = np.asarray(to_host(ids_on_device), dtype=np.int64)
