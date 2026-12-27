@@ -199,6 +199,9 @@ def _contract_to_jsonable(value: list) -> List[Dict[str, Any]]:
                     "ids": [ _jsonable_id(i) for i in (getattr(v, "ids", []) or []) ],
                     "divergence_witness": getattr(v, "divergence_witness", None),
                     "divergence_reason": getattr(v, "divergence_reason", None),
+                    "env_kind": getattr(v, "env_kind", None),
+                    "target_key": _jsonable_target_key(getattr(v, "target_key", None)),
+                    "agent_id": _jsonable_id(getattr(v, "agent_id", None)),
                 }
             )
         out.append(
@@ -224,6 +227,14 @@ def _jsonable_id(value: Any) -> Any:
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)
+
+
+def _jsonable_target_key(value: Any) -> Any:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (tuple, list)):
+        return [_jsonable_target_key(item) for item in value]
+    return _jsonable_id(value)
 
 
 def _write_frame(

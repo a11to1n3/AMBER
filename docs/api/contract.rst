@@ -272,6 +272,72 @@ Write paths the monitor sees
 * **Cross-path** -- the same column written via *both* OOP and lane/view in one
   step (``cross_path_write``).
 
+Environment state coverage
+--------------------------
+
+When ``contract`` is ``"check"``, ``"warn"``, or ``"raise"``, AMBER emits
+structured read and write events at the environment seams below (and performs
+a single ``active_monitor(model)`` check with zero bookkeeping when ``off``).
+Environment violations carry ``env_kind``, ``target_key``, and ``agent_id``
+attributes on :class:`~ambr.contract.ContractViolation` (serialized to JSON in
+:class:`~ambr.results.RunResults`), and
+:meth:`ContractCertificate.environment_violations` filters them directly.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Environment
+     - Covered read seams
+     - Covered write seams
+     - Target key granularity
+   * - :class:`~ambr.environments.GridEnvironment`
+     - ``get_neighbors`` (agent IDs), ``get_distance`` (agent IDs),
+       ``get_agent_at_pos``, ``empty_positions``, ``get_random_empty_cell``,
+       ``get_empty_cells_in_radius``
+     - ``add_agent`` / ``add_agent_from_id``, ``remove_agent_from_pos``,
+       ``move_agent``
+     - ``("cell", pos)``, ``("agent", id)``, ``("occupancy", "*")``
+   * - :class:`~ambr.environments.SpaceEnvironment`
+     - ``positions_array``, ``get_neighbors``, ``get_distance`` (agent IDs)
+     - ``set_position``, ``move_agent``
+     - ``("agent", id)``, ``("positions", "*")``
+   * - :class:`~ambr.environments.NetworkEnvironment`
+     - ``nodes``, ``edges``, ``get_neighbors``, ``get_degree``,
+       ``get_distance``, ``get_clustering``, ``get_node_attr``
+     - ``add_node``, ``remove_node``, ``add_edge``, ``remove_edge``,
+       ``set_node_attr``, ``move_agent``
+     - ``("node", n)``, ``("node_attr", (n, k))``, ``("edge", (u, v))``,
+       ``("adj", n)``, ``("node_agents", n)``, ``("agent", id)``,
+       ``("nodes", "*")``, ``("edges", "*")``, ``("topology", "*")``
+   * - :class:`~ambr.network.Network`
+     - ``neighbors``, ``num_edges``, ``to_networkx``, ``count``, ``sum``,
+       ``mean``, ``min``, ``max``
+     - ``add_edges``, ``remove_edges``
+     - ``("edge", (u, v))``, ``("adj", id)``, ``("topology", "*")``
+
+Vacating an old grid cell, moving off a network node, or refreshing an edge
+endpoint's adjacency view is recorded with ``vacate=True``, so it flags
+read-after-write and write-after-read hazards without creating false positives
+between disjoint moves (for example, a cyclic swap in a snapshot-staged step).
+
+Observation limits outside automatic environment tracking:
+
+* Direct mutations on the underlying ``NetworkEnvironment.graph`` networkx
+  object (bypassing ``add_node`` / ``remove_node`` / ``add_edge`` /
+  ``remove_edge`` / ``set_node_attr``).
+* Raw NumPy/CuPy buffer mutations obtained outside AMBER's instrumented write
+  seams.
+* Arbitrary external Python dicts, lists, or third-party spatial indices kept
+  on user model attributes.
+
+To reproduce precision, recall, and step-time overhead across five
+external-framework-style model patterns (Mesa, AgentPy, and ``mesa-frames``
+variants, unmodified vs. snapshot-staged), run:
+
+.. code-block:: bash
+
+   python benchmarks/run_contract_external_benchmark.py --agents 100 --steps 8 --repeats 3
+
 Ordinary view assignments require unique target IDs. ``scatter_add`` and
 ``scatter_max`` accept repeated IDs. The monitor checks ID multiplicity at
 both step endpoints.

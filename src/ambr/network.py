@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
+from .contract import active_monitor
 from .gpu import to_host
 
 _DIRECTIONS = ("out", "in")
@@ -276,6 +277,9 @@ class Network:
         """
         import networkx as nx
 
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         graph = nx.DiGraph() if self._directed else nx.Graph()
         frame = self.model._frame_for_columns()
         if "id" in frame.columns:
@@ -305,6 +309,9 @@ class Network:
     @property
     def num_edges(self) -> int:
         """Number of edges (an undirected edge counts once)."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         out = self._out
         if self._directed:
             return int(len(out.rows))
@@ -370,6 +377,15 @@ class Network:
         if fresh.any():
             self._append(sources[fresh], targets[fresh], None if values is None else values[fresh])
         self._version = next(_STAMPS)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if len(a) > 256:
+                mon.record_env_write(self, "network", ("topology", "*"))
+            else:
+                for u, v in zip(a.tolist(), b.tolist()):
+                    mon.record_env_write(self, "network", ("edge", (u, v)))
+                    mon.record_env_write(self, "network", ("adj", u), vacate=True)
+                    mon.record_env_write(self, "network", ("adj", v), vacate=True)
 
     def _make_weighted(self) -> None:
         self._weighted = True
@@ -419,6 +435,15 @@ class Network:
             removed, entry_keys = _pair_codes((a, b), (ea, eb))
             setattr(self, f"_{name}", entries.select(~np.isin(entry_keys, removed)))
         self._version = next(_STAMPS)
+        mon = active_monitor(self.model)
+        if mon is not None:
+            if len(a) > 256:
+                mon.record_env_write(self, "network", ("topology", "*"))
+            else:
+                for u, v in zip(a.tolist(), b.tolist()):
+                    mon.record_env_write(self, "network", ("edge", (u, v)))
+                    mon.record_env_write(self, "network", ("adj", u), vacate=True)
+                    mon.record_env_write(self, "network", ("adj", v), vacate=True)
 
     # --- rows of the current population -------------------------------------
 
@@ -496,6 +521,9 @@ class Network:
         """
         from ._id_index import resolve_position
 
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("adj", int(agent_id)), agent_id=int(agent_id))
         rows = self._rows(direction)
         ids = rows["ids"]
         try:
@@ -547,6 +575,9 @@ class Network:
         return values
 
     def _prepare(self, column: Any, direction: str):
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         rows = self._rows(direction)
         values = self._values(column, len(rows["ids"]))
         gpu = self._on_device() or _is_cupy(values)
@@ -569,6 +600,9 @@ class Network:
 
     def count(self, *, direction: str = "out"):
         """Number of neighbours of each agent in the population."""
+        mon = active_monitor(self.model)
+        if mon is not None:
+            mon.record_env_read(self, "network", ("topology", "*"))
         rows = self._rows(direction)
         if self._on_device():
             return self._device_rows(rows)["counts"].copy()
