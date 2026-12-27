@@ -17,7 +17,7 @@ need API details beyond this skill.
 | Existing Mesa 3 model with one slow synchronous step | `with ambr.mesa.columns(self.agents, ...) as a:` (`pip install 'ambr[mesa]'`, Python 3.11+) |
 | New model, 10k–1M agents on CPU (Mac / Linux / Windows) | `am.Model` with `step_vectorized()` (`agents.where`, `.at[ids].scatter_add`) |
 | Single large run, 100k–10M agents on NVIDIA GPU | `model.gpu().run()` (`pip install 'ambr[gpu]'`) |
-| Thousands of runs for Bayesian calibration | `am.batch_simulate` + `am.sbi_batch_calibrate` (`pip install 'ambr[sbi]'`) on `BatchedWellMixedSIR`, `BatchedNetworkSIR`, `BatchedSpatialSEIR`, or any `am.Model` subclass (`n_workers`) |
+| Thousands of runs for Bayesian calibration | `am.batch_simulate` + `am.sbi_batch_calibrate` (`pip install 'ambr[sbi]'`) on `BatchedWellMixedSIR`, `BatchedNetworkSIR`, `BatchedSpatialSEIR`, `BatchedWealth`, `BatchedOpinion`, `BatchedSchelling`, or any `am.Model` subclass (`n_workers`, flat `(B, D)` or `(B, C, T)` summaries) |
 | Real population from Parquet / DuckDB / GeoPandas | `self.add_agents_from_table(source, ...)` |
 | 100k+ agents steered by 1–10 strategic LLM agents | Columnar background model + periodic `policy_fn(summary_dict)` callback |
 
@@ -28,7 +28,8 @@ need API details beyond this skill.
 3. **GPU columns:** Create numeric columns in `setup()` so `model.gpu().run()` keeps them device-resident in CuPy. Store flags as `0`/`1` integers (not nullable Booleans), and call `am.to_host(...)` before passing device arrays to NumPy, Polars, or matplotlib.
 4. **`ambr.mesa` IS Mesa 3.** Call `model.step()` and read `DataCollector` — do NOT call `model.run()` or `self.record_model()` on `ambr.mesa` models.
 5. **Reserved columns in `add_agents_from_table`:** Incoming `"step"` is dropped and incoming `"id"` is renamed to `source_id_column` (default `"source_id"`).
-6. **Verify parity:** Run `am.compare_modes(Model, params)` to compare loop/CPU/GPU outputs step by step, and `model.run(contract="check")` to detect activation-order races.
+6. **Verify parity:** Run `am.compare_modes(Model, params)` to compare loop/CPU/GPU outputs step by step, and `model.run(contract="check")` to detect activation-order races across both agent columns and environment state (`GridEnvironment`, `SpaceEnvironment`, `NetworkEnvironment`, `Network`).
+7. **Dynamic populations & keyed draws:** Use `self.spawn_agents(n, **cols)` and `self.remove_agents(ids=...|mask=...)` (staged to step boundaries during `step()`/`step_vectorized()`, immediate in `setup()` or after `self.flush_population_changes()`); removals auto-clean registered environments and CSR `Network` edges. Use `view.draw(event, index=0)` for vectorized draws matching `agent.draw(event, index=index)` bit-for-bit.
 
 ## Canonical Patterns
 
@@ -117,6 +118,28 @@ x = am.batch_simulate(
     n_agents=1_000, steps=30, batch_size=64, fixed_params={"i0_frac": 0.02}, seed=0,
 )
 assert x.shape == (2, 8)
+```
+
+### 5. Dynamic populations and vectorized keyed draws
+
+```python
+import numpy as np
+import ambr as am
+
+class PopModel(am.Model):
+    def setup(self):
+        self.add_agents(20, energy=2)
+
+    def step_vectorized(self):
+        if len(self.agents) == 0:
+            return
+        u = self.agents.draw("die")
+        self.remove_agents(mask=u < 0.2)
+        if len(self.agents) > 0:
+            self.spawn_agents(2, energy=2)
+
+res = PopModel({"steps": 4, "seed": 7, "show_progress": False}).run()
+assert res.agents.height >= 0
 ```
 
 For full recipes (GPU lane, `compare_modes`, custom `GPUEnsembleRunner` + `sbi_batch_calibrate`, DuckDB/GeoPandas, Hybrid LLM policymakers, and `am.animate`), read `references/recipes.md`.

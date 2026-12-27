@@ -1,7 +1,10 @@
 Contributing
 ============
 
-We welcome contributions to AMBER! This guide will help you get started.
+We welcome contributions to AMBER! For a concise quick-start checklist on
+GitHub, see ``CONTRIBUTING.md`` at the repository root and
+``.github/PULL_REQUEST_TEMPLATE.md``. Browse open ``good first issue`` and
+``help wanted`` issues on GitHub to find a starter task.
 
 Getting Started
 ---------------
@@ -17,7 +20,10 @@ Getting Started
 
 2. **Set Up Development Environment**
 
-   Create a virtual environment and install development dependencies:
+   Create a virtual environment and install development dependencies (plus any
+   optional extras needed for your task: ``[viz]``, ``[mesa]`` on Python
+   3.11+, ``[advanced]``, ``[sbi]``, ``[perf]``, ``[gpu]``, ``[docs]``, or
+   ``[pandas]``):
 
    .. code-block:: bash
 
@@ -27,11 +33,11 @@ Getting Started
 
 3. **Run Tests**
 
-   Make sure all tests pass before making changes:
+   Make sure the relevant tests pass before making changes:
 
    .. code-block:: bash
 
-      pytest tests/
+      pytest tests/ -q --no-cov
 
 Types of Contributions
 ----------------------
@@ -75,18 +81,27 @@ Development Workflow
    - Add tests for new functionality
    - Update documentation as needed
 
-3. **Test Your Changes**
+3. **Test and Check Your Changes**
+
+   Run the same checks that ``.github/workflows/ci.yml`` enforces on every PR:
 
    .. code-block:: bash
 
-      # Run all tests
-      pytest tests/
+      # Full test suite (or a targeted test file such as pytest tests/test_model.py)
+      pytest tests/ -q --no-cov
 
-      # Run specific test file
-      pytest tests/test_model.py
+      # Executable doc-fence and README example checks
+      pytest tests/test_doc_fences.py tests/test_readme_examples.py -q --no-cov
 
-      # Run with coverage
-      pytest tests/ --cov=ambr
+      # Lint and gradual type checking
+      ruff check src/ambr
+      mypy
+
+      # Documentation build (warnings are treated as errors)
+      sphinx-build -W --keep-going -b html docs docs/_build/html
+
+   When modifying device-column or CUDA code, verify on a CUDA GPU or with the
+   emulated GPU fixtures.
 
 4. **Commit Changes**
 
@@ -101,7 +116,7 @@ Development Workflow
 
       git push origin feature/your-feature-name
 
-   Then create a pull request on GitHub.
+   Then open a pull request on GitHub targeting ``dev`` (not ``main``).
 
 Code Style Guidelines
 ---------------------
@@ -139,7 +154,9 @@ Pull Request Guidelines
    - Screenshots for UI changes (if applicable)
 
 **Review Process**
-   - All PRs require review from maintainers
+   - Pull requests targeting ``dev`` require passing checks (**Ruff + mypy**
+     and **Tests (ubuntu-latest, 3.12)**), all review conversations resolved,
+     and approval from CODEOWNER (``@a11to1n3``)
    - Address feedback promptly
    - Keep PRs focused and reasonably sized
    - Be patient - reviews take time
