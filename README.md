@@ -24,6 +24,8 @@ NVIDIA GPU.**
 [Paper](https://arxiv.org/abs/2601.16292) ·
 [Changelog](https://github.com/a11to1n3/AMBER/blob/main/CHANGELOG.md)
 
+> **News (Dec 2026):** The [AMBER paper](https://arxiv.org/abs/2601.16292) has been accepted to **AAMAS 2027 (Findings)**.
+
 AMBER ABM (Agent-based Modeling with Blazingly Efficient Records) keeps the
 whole population in one Polars table, and each agent object is a view of its
 row. The same model can therefore run agent by agent, as whole-column
