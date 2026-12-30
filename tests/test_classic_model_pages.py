@@ -227,7 +227,9 @@ def test_the_wolf_sheep_page_states_what_its_runs_give():
 
 
 @pytest.mark.unit
-def test_the_wolf_sheep_page_prints_the_report_of_its_comparison():
+def test_the_wolf_sheep_page_prints_the_report_of_its_comparison(monkeypatch):
+    # Under coverage the report has a note that automatic batching is off.
+    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
     wolf_sheep = _example("wolf_sheep")
     report = wolf_sheep.compare()
     assert report.agree
