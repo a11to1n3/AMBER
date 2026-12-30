@@ -125,3 +125,28 @@ def test_project_is_named_amber_abm_in_package_metadata():
     assert 'title: "AMBER ABM: ' in citation
     assert 'summary: "AMBER ABM: ' in recipe
     assert 'name = "ambr"' in pyproject
+
+
+def test_paper_citation_matches_arxiv_metadata():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    docs_home = (ROOT / "docs" / "index.rst").read_text(encoding="utf-8")
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+
+    for text in (readme, docs_home):
+        assert "@misc{pham2026ambercolumnarframeworkagentbased," in text
+        assert "title={AMBER: A Columnar Framework for Agent-Based Modelling at Scale}," in text
+        assert "author={Anh-Duy Pham and Phuc Linh Ngo}," in text
+        assert "year={2026}," in text
+        assert "eprint={2601.16292}," in text
+        assert "archivePrefix={arXiv}," in text
+        assert "primaryClass={cs.MA}," in text
+        assert "url={https://arxiv.org/abs/2601.16292}," in text
+        assert "pham2026amber," not in text
+        assert "Columnar Architecture" not in text
+
+    assert "preferred-citation:" in citation
+    assert 'title: "AMBER: A Columnar Framework for Agent-Based Modelling at Scale"' in citation
+    assert "family-names: Pham" in citation
+    assert "family-names: Ngo" in citation
+    assert 'value: "arXiv:2601.16292"' in citation
+    assert 'url: "https://arxiv.org/abs/2601.16292"' in citation
