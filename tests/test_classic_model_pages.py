@@ -195,10 +195,10 @@ def test_the_wolf_sheep_page_states_what_its_runs_give():
     assert f'With ``"wolves": 0`` the grass alone limits the sheep: {sheep[-1]} of them' in words
 
     last_wolves = [counts(grass_regrowth=40, seed=seed)[1][-1] for seed in range(5)]
-    assert last_wolves.count(0) == 4
+    assert last_wolves == [0] * 5
     assert (
         'With ``"grass_regrowth": 40`` there are too few sheep to feed the wolves: with '
-        "four of the five seeds 0 to 4 the last wolf dies before step 300."
+        "each of the five seeds 0 to 4 the last wolf dies before step 300."
     ) in words
 
     # NetLogo's default parameters.
@@ -218,16 +218,47 @@ def test_the_wolf_sheep_page_states_what_its_runs_give():
         f"there are up to {max(wolves)} wolves, and {sheep[-1]} sheep at step 300."
     ) in words
 
-    sheep, wolves = counts(size=20, sheep=30, wolves=6, seed=0)
+    sheep, wolves = counts(size=20, sheep=30, wolves=6, seed=5)
     assert wolves[-1] == 0 and sheep[-1] > 0
     assert (
         'With ``"size": 20, "sheep": 30, "wolves": 6`` the counts are small enough for '
-        f"chance to end a kind: with the seed 0 the last wolf dies at step {wolves.index(0) + 1}."
+        f"chance to end a kind: with the seed 5 the last wolf dies at step {wolves.index(0) + 1}."
     ) in words
 
 
 @pytest.mark.unit
-def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten():
+def test_the_wolf_sheep_page_prints_the_report_of_its_comparison():
+    wolf_sheep = _example("wolf_sheep")
+    report = wolf_sheep.compare()
+    assert report.agree
+    (printed,) = re.findall(r"\.\. code-block:: text\n\n((?:(?:   .*)?\n)+)", _page("wolf_sheep"))
+    assert textwrap.dedent(printed).strip() == report.describe()
+    words = _words("wolf_sheep")
+    assert "``run()`` uses ``step_vectorized()``" in words
+    assert '``model.cpu(mode="oop").run()`` uses ``step_oop()``' in words
+    assert "passes the ids of the wolves and the grass as ``state``" in words
+
+
+@pytest.mark.unit
+def test_the_wolf_sheep_page_writes_the_run_as_one_html_file(tmp_path):
+    wolf_sheep = _example("wolf_sheep")
+    page = _page("wolf_sheep")
+    assert "python examples/wolf_sheep.py --animate wolf_sheep.html" in page
+    written = wolf_sheep.animate(tmp_path / "wolf_sheep.html", {"size": 8, "steps": 4})
+    text = written.read_text(encoding="utf-8")
+    assert written == tmp_path / "wolf_sheep.html" and text.lstrip().startswith("<!")
+    assert "Wolf-sheep predation" in text
+    # The script writes no file unless it is asked to.
+    before = sorted(tmp_path.iterdir())
+    wolf_sheep.main()
+    assert sorted(tmp_path.iterdir()) == before
+    wolf_sheep.main(["--animate", str(tmp_path / "asked.html")])
+    assert (tmp_path / "asked.html").is_file()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", ["oop", "vectorized"])
+def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten(mode):
     wolf_sheep = _example("wolf_sheep")
     words = _words("wolf_sheep")
     called, eaten = [], []
@@ -237,68 +268,120 @@ def test_the_wolf_sheep_page_describes_who_acts_first_and_who_is_eaten():
             called.append(self.id)
             super().step()
 
-        def remove(self):
-            eaten.append(self.id)
-            super().remove()
-
     class OneCell(wolf_sheep.WolfSheepModel):
         def setup(self):
             super().setup()
+            self.regrow[:] = 0
             self.add_agents(6, agent_class=Walker, x=0, y=0, energy=50.0)
 
-    # A grid of one cell: every wolf finds every sheep.
+        def remove_agents(self, ids=None, *, mask=None):
+            eaten.extend(np.atleast_1d(ids).tolist())
+            super().remove_agents(ids)
+
+    # A grid of one cell: every sheep finds the grass and every wolf every sheep.
     model = OneCell({
         **QUIET, "size": 1, "sheep": 0, "wolves": 2, "sheep_reproduce": 0.0,
         "wolf_reproduce": 0.0, "steps": 1, "seed": 0,
     })
-    model.run()
-    assert called == [2, 3, 4, 5, 6, 7]
+    model.cpu(mode=mode).run()
+    assert called == ([2, 3, 4, 5, 6, 7] if mode == "oop" else [])
     assert eaten == [7, 6]
     assert "The animals of a kind act in a fixed order" in words
     assert "a wolf eats the youngest sheep of its cell" in words
+    # The sheep that are left: the oldest has eaten the grass.
+    left = model.agents.of_type(wolf_sheep.Sheep)
+    assert left.ids.to_list() == [2, 3, 4, 5]
+    assert left.numpy("energy").tolist() == [49.0 + model.p.sheep_gain, 49.0, 49.0, 49.0]
+    assert "the oldest finds the grass" in words
 
 
 @pytest.mark.unit
-def test_the_wolf_sheep_page_describes_selections_as_they_behave():
-    # "of_type(Sheep)" holds the sheep of the moment it is made, and its
-    # step() reaches those that are still in the list when their turn comes.
+def test_the_wolf_sheep_page_describes_births_and_deaths_as_they_behave():
+    # remove_agents() and spawn_agents() only note a change within a step;
+    # the model makes the changes when the step ends, the deaths first.
     wolf_sheep = _example("wolf_sheep")
     words = _words("wolf_sheep")
-    called = []
+    called, seen, counted = [], [], []
 
     class Hunted(wolf_sheep.Sheep):
         def step(self):
             called.append(self.id)
-            # Each sheep takes the next one out, and gives birth.
-            if self.id + 1 < 6 and self.id % 2 == 0:
-                self.model.agents.by_id(self.id + 1).remove()
-            self.model.young.append((self.x, self.y, self.energy))
+            seen.append((len(self.model.agents), self.model.agents_df.height))
+            if self.model.t == 0:
+                # Each sheep with an even id takes the next one out, twice,
+                # and every sheep gives birth.
+                if self.id % 2 == 0:
+                    self.model.remove_agents(self.id + 1)
+                    self.model.remove_agents(self.id + 1)
+                self.model.spawn_agents(
+                    1, agent_class=Hunted, x=0, y=0, energy=float(self.id)
+                )
 
     class Flock(wolf_sheep.WolfSheepModel):
         def setup(self):
             self.regrow = np.zeros((self.p.size, self.p.size), dtype=np.int64)
-            self.young = []
             self.add_agents(6, agent_class=Hunted, x=0, y=0, energy=5.0)
 
-        def step(self):
-            self.agents.of_type(wolf_sheep.Sheep).step()
-            self.add_young(Hunted)
+        def step_oop(self):
+            sheep = self.agents.of_type(wolf_sheep.Sheep)
+            sheep.step()
+            # The list made before the calls is the list after them.
+            assert len(sheep) == len(self.agents.of_type(wolf_sheep.Sheep))
 
-    model = Flock({**QUIET, "size": 5, "steps": 1, "seed": 0})
-    model.run()
-    assert called == [0, 2, 4]
-    assert "a sheep that died earlier in the step is not called" in words
+        def update(self):
+            counted.append(len(self.agents))
+
+    model = Flock({**QUIET, "size": 5, "steps": 2, "seed": 0})
+    results = model.cpu(mode="oop").run()
+    # In the first step the dead are called and counted, and the young are not.
+    assert called[:6] == [0, 1, 2, 3, 4, 5] and seen[:6] == [(6, 6)] * 6
+    assert "the dead are still in ``self.agents`` and in the agent table, and the young are not" in words
     assert "the young of a step are not in the list" in words
-    assert sorted(agent.id for agent in model.agents) == [0, 2, 4, 6, 7, 8]
-    # "its row leaves the agent table"
-    assert sorted(model.agents_df["id"].to_list()) == [0, 2, 4, 6, 7, 8]
-    assert model.agents.numpy("energy").tolist() == [5.0] * 6
-    assert "its row leaves the agent table" in words
+    # In the second step the living of the first are called: three old, six young.
+    assert called[6:] == [0, 2, 4, 6, 7, 8, 9, 10, 11] and seen[6:] == [(9, 9)] * 9
+    assert "the model first takes out the dead and then adds the young" in words
+    assert "no later step calls it" in words
+    # The young have new ids in the order of the calls of their parents.
+    young = model.agents_df.filter(model.agents_df["id"] > 5).sort("id")
+    assert young["energy"].to_list() == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    assert "The young get new ids in the order of the calls" in words
+    assert "no later animal gets the id of a dead one" in words
+    # "the row of a dead animal has left the agent table"
+    assert sorted(agent.id for agent in model.agents) == [0, 2, 4, 6, 7, 8, 9, 10, 11]
+    assert sorted(model.agents_df["id"].to_list()) == [0, 2, 4, 6, 7, 8, 9, 10, 11]
+    assert len(model.agents.numpy("energy")) == 9
+    assert "the row of a dead animal has left the agent table" in words
+    assert sorted(results.agents["id"].to_list()) == [0, 2, 4, 6, 7, 8, 9, 10, 11]
+    assert "``results.agents`` holds the animals that are alive when the run ends" in words
+    # "update() runs after the changes are made, so it counts the living"
+    assert counted == [9, 9]
+    assert "``update()`` runs after the changes are made, so it counts the living" in words
 
-    for agent in list(model.agents):
-        agent.remove()
-    assert len(model.agents) == 0 and model.agents_df.height == 0
-    assert len(model.agents.of_type(wolf_sheep.Sheep)) == 0
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", ["oop", "vectorized"])
+def test_the_wolf_sheep_page_says_that_no_wolf_eats_a_starved_sheep(mode):
+    wolf_sheep = _example("wolf_sheep")
+    words = _words("wolf_sheep")
+
+    class OneCell(wolf_sheep.WolfSheepModel):
+        def setup(self):
+            super().setup()
+            self.regrow[:] = 5
+            # One step takes one unit of energy: the first sheep starves.
+            self.add_agents(2, agent_class=wolf_sheep.Sheep, x=0, y=0, energy=[0.5, 30.0])
+            self.add_agents(2, agent_class=wolf_sheep.Wolf, x=0, y=0, energy=10.0)
+
+    model = OneCell({
+        **QUIET, "size": 1, "sheep": 0, "wolves": 0, "sheep_reproduce": 0.0,
+        "wolf_reproduce": 0.0, "steps": 1, "seed": 0,
+    })
+    model.cpu(mode=mode).run()
+    # Both sheep are gone, and one wolf only has eaten.
+    assert model.agents_df["id"].to_list() == [2, 3]
+    assert model.agents.numpy("energy").tolist() == [9.0 + model.p.wolf_gain, 9.0]
+    assert "a wolf must not eat it" in words
+    assert "The model leaves it out of ``flock``" in words
 
 
 # -- Sugarscape ---------------------------------------------------------------
