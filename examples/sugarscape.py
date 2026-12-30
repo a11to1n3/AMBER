@@ -15,16 +15,32 @@ agents act one after another, in a random order. An agent
 3. uses up ``metabolism`` units of its sugar, and dies when none is left.
 
 Then the sugar of every cell grows back by ``growback`` units, up to the
-capacity of the cell.
+capacity of the cell. With ``replacement``, which is off by default, a new
+agent takes the place of every agent that died, on a free cell: this is the
+book's replacement rule, without its limit of age.
 
 ``Forager`` is an agent class with these rules as one method. An agent that
-dies calls ``self.remove()``, which takes it out of ``self.agents`` and its
-row out of the agent table. The model keeps the sugar, the capacity and the
-occupied cells as arrays, so an agent reads the cells in its sight without a
-search of the agent table.
+dies calls ``model.remove_agents()``, and the model calls
+``spawn_agents()`` for the new ones: within a step both calls only note the
+change, and the model takes the dead out of ``self.agents`` and of the agent
+table, and then adds the new agents, when the step ends. The model keeps the
+sugar, the capacity and the occupied cells as arrays, so an agent reads the
+cells in its sight without a search of the agent table.
+
+The agents take cells from each other, so the order in which they act is
+part of the model and its step is not written with arrays. ``compare()``
+runs the model with ``am.compare_modes()`` as ``run()`` does by default and
+with every agent method in plain Python, and checks that both give the same
+agents and the same sugar after every step.
+
+    python examples/sugarscape.py
+    python examples/sugarscape.py --animate sugarscape.html
 """
 
 from __future__ import annotations
+
+import argparse
+import sys
 
 import ambr as am
 import numpy as np
@@ -78,7 +94,7 @@ class Forager(am.Agent):
         self.sugar += most - self.metabolism
         if self.sugar <= 0:
             model.occupied[y, x] = False
-            self.remove()
+            model.remove_agents(self)
 
 
 class SugarscapeModel(am.Model):
@@ -90,6 +106,7 @@ class SugarscapeModel(am.Model):
         "max_vision": (int, 6),
         "max_metabolism": (int, 4),
         "growback": (int, 1),
+        "replacement": (bool, False),
         "steps": (int, 100),
         "seed": (int, 0),
     }
@@ -109,15 +126,35 @@ class SugarscapeModel(am.Model):
         x, y = cells % p.size, cells // p.size
         self.occupied = np.zeros((p.size, p.size), dtype=bool)
         self.occupied[y, x] = True
-        self.add_agents(
-            p.n,
-            agent_class=Forager,
-            x=x,
-            y=y,
-            vision=rng.integers(1, p.max_vision + 1, size=p.n),
-            metabolism=rng.integers(1, p.max_metabolism + 1, size=p.n),
-            sugar=rng.integers(5, 26, size=p.n),
-            harvest=0,
+        self.add_agents(p.n, agent_class=Forager, x=x, y=y, **self.endowment(p.n))
+
+    def endowment(self, n: int) -> dict:
+        """What ``n`` new agents start with, drawn at random."""
+        p, rng = self.p, self.rng
+        return {
+            "vision": rng.integers(1, p.max_vision + 1, size=n),
+            "metabolism": rng.integers(1, p.max_metabolism + 1, size=n),
+            "sugar": rng.integers(5, 26, size=n),
+            "harvest": np.zeros(n, dtype=np.int64),
+        }
+
+    def replace_the_dead(self):
+        """Note a new agent on a free cell for every agent that died in this step.
+
+        The dead are in the agent table until the step ends, with no sugar
+        left, and the new agents join it then. A step without deaths draws
+        nothing from ``self.rng``.
+        """
+        size, rng = self.p.size, self.rng
+        dead = int((self.agents.numpy("sugar") <= 0).sum())
+        if dead == 0:
+            return
+        free = np.flatnonzero(~self.occupied)
+        cells = rng.permutation(free)[:dead]
+        x, y = cells % size, cells // size
+        self.occupied[y, x] = True
+        self.spawn_agents(
+            len(cells), agent_class=Forager, x=x, y=y, **self.endowment(len(cells))
         )
 
     def grow_back(self):
@@ -125,6 +162,8 @@ class SugarscapeModel(am.Model):
 
     def step(self):
         self.activate_agents(mode="random")
+        if self.p.replacement:
+            self.replace_the_dead()
         self.grow_back()
 
     def update(self):
@@ -138,7 +177,50 @@ class SugarscapeModel(am.Model):
         self.record_model("sugar_on_grid", int(self.sugar.sum()))
 
 
-def main():
+def compare(parameters=None, steps: int = 30):
+    """Run the model in two modes and compare the runs after every step.
+
+    The reference calls every agent method in plain Python; the other run is
+    the default of ``run()``, with automatic batching on. The sugar and the
+    occupied cells are arrays of the model, so they are compared as
+    ``state``.
+    """
+    return am.compare_modes(
+        SugarscapeModel,
+        {"seed": 1, **(parameters or {})},
+        against="vectorized",
+        reference="oop",
+        steps=steps,
+        state=lambda model: {"sugar": model.sugar, "occupied": model.occupied},
+    )
+
+
+def animate(path, parameters=None):
+    """Record a run and write it to ``path`` as one HTML file to open in a browser."""
+    model = SugarscapeModel({"seed": 1, "show_progress": False, **(parameters or {})})
+    recording = am.animate(
+        model,
+        color="#e4572e",
+        cells=lambda model: model.sugar.T,
+        cells_cmap="cividis",
+        grid=(model.p.size, model.p.size),
+        chart=["agents", "mean_vision", "mean_metabolism"],
+        title="Sugarscape",
+    )
+    return recording.save(path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--animate",
+        metavar="FILE",
+        help="also record the run and write it to this HTML file",
+    )
+    args = parser.parse_args([] if argv is None else argv)
+
+    print(compare().describe())
+
     model = SugarscapeModel({"seed": 1, "show_progress": False})
     results = model.run()
     print(results.model.tail(3).to_dicts())
@@ -146,6 +228,9 @@ def main():
     for name in ("agents", "mean_vision", "mean_metabolism"):
         print(f"{name}: {first[name]:.4g} after step 1, {last[name]:.4g} after step {model.t}")
 
+    if args.animate:
+        print("wrote", animate(args.animate))
+
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

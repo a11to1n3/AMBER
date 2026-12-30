@@ -424,7 +424,7 @@ def _sugarscape_run(parameters, model_class=None):
     every step, per step the agents that died, and per step the sugar on the
     grid before the agents act, after they have acted, and after it has grown
     back. An agent is logged as its values of ``FORAGER_COLUMNS`` under its
-    id; one that died, as it was when it died.
+    id; one that died, as it was when the model was told of its death.
     """
     sugarscape = _example("sugarscape")
     agents, died, grids = [], [], []
@@ -443,6 +443,12 @@ def _sugarscape_run(parameters, model_class=None):
             died.append({})
             super().step()
 
+        def remove_agents(self, ids=None, *, mask=None):
+            assert isinstance(ids, sugarscape.Forager) and mask is None
+            assert ids.id not in died[-1] and ids in self.agents
+            died[-1][ids.id] = tuple(getattr(ids, name) for name in FORAGER_COLUMNS)
+            super().remove_agents(ids)
+
         def grow_back(self):
             grids[-1].append(self.sugar.copy())
             super().grow_back()
@@ -452,16 +458,8 @@ def _sugarscape_run(parameters, model_class=None):
             super().update()
             self.note()
 
-    def logged_remove(agent):
-        died[-1][agent.id] = tuple(getattr(agent, name) for name in FORAGER_COLUMNS)
-        am.Agent.remove(agent)
-
-    sugarscape.Forager.remove = logged_remove
-    try:
-        model = Recorded({"show_progress": False, **parameters})
-        results = model.run()
-    finally:
-        del sugarscape.Forager.remove
+    model = Recorded({"show_progress": False, **parameters})
+    results = model.run()
     return model, results, agents, died, grids
 
 
@@ -615,6 +613,99 @@ def test_sugar_hills_has_two_summits_and_bare_corners():
     model = sugarscape.SugarscapeModel({"size": 4, "n": 17, "show_progress": False})
     with pytest.raises(ValueError, match="exceeds grid capacity 16"):
         model.run()
+
+
+@pytest.mark.unit
+def test_sugarscape_takes_the_dead_out_when_the_step_ends():
+    sugarscape = _example("sugarscape")
+    seen = []
+
+    class Watched(sugarscape.SugarscapeModel):
+        def grow_back(self):
+            # After the agents have acted: the dead are in the list and in the
+            # table, with no sugar left and with their cells free.
+            x, y, sugar = self.agents.numpy("x", "y", "sugar")
+            seen.append((len(self.agents), int((sugar <= 0).sum()), int(self.occupied.sum())))
+            assert self.occupied[y[sugar > 0], x[sugar > 0]].all()
+            super().grow_back()
+
+    model, results, agents, died, _ = _sugarscape_run(SUGAR, Watched)
+    assert any(died)
+    for before, after, dead, (listed, starved, on_cells) in zip(agents, agents[1:], died, seen):
+        assert listed == len(before) and starved == len(dead)
+        assert on_cells == len(after) == len(before) - len(dead)
+    assert results.model["agents"].to_list() == [len(after) for after in agents[1:]]
+
+
+@pytest.mark.unit
+def test_sugarscape_with_replacement_puts_a_new_agent_for_every_dead_one():
+    size, n = SUGAR["size"], SUGAR["n"]
+    model, results, agents, died, _ = _sugarscape_run({**SUGAR, "replacement": True})
+    assert results.model["agents"].to_list() == [n] * SUGAR["steps"]
+    born_total, highest = 0, max(agents[0])
+    for before, after, dead in zip(agents, agents[1:], died):
+        born = set(after) - set(before)
+        # As many new agents as dead ones, with ids that nobody had.
+        assert len(born) == len(dead) and set(before) - set(after) == set(dead)
+        assert all(i > highest for i in born)
+        highest = max(highest, *after)
+        born_total += len(born)
+        cells = [(x, y) for x, y, *_ in after.values()]
+        assert len(set(cells)) == len(cells), "two agents share a cell"
+        for i in born:
+            x, y, vision, metabolism, sugar, harvest = after[i]
+            assert 0 <= x < size and 0 <= y < size
+            assert 1 <= vision <= 6 and 1 <= metabolism <= 4 and 5 <= sugar <= 25
+            assert harvest == 0
+    assert born_total > 20
+    occupied = np.zeros((size, size), dtype=bool)
+    for x, y, *_ in agents[-1].values():
+        occupied[y, x] = True
+    np.testing.assert_array_equal(model.occupied, occupied)
+
+    # Without the rule nobody is born, and the runs are the same up to the first death.
+    _, plain, plain_agents, plain_died, _ = _sugarscape_run(SUGAR)
+    first = next(k for k, dead in enumerate(died) if dead)
+    assert plain_agents[: first + 1] == agents[: first + 1] and plain_died[first] == died[first]
+    assert all(set(b) <= set(a) for a, b in zip(plain_agents, plain_agents[1:]))
+
+
+@pytest.mark.unit
+def test_sugarscape_with_replacement_on_a_full_grid_keeps_every_cell_taken():
+    sugarscape = _example("sugarscape")
+    model = sugarscape.SugarscapeModel(
+        {"size": 6, "n": 36, "steps": 12, "seed": 2, "replacement": True, "show_progress": False}
+    )
+    table = model.run().model
+    assert table["agents"].to_list() == [36] * 12 and model.occupied.all()
+    assert model.agents_df["id"].max() > 35
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("changed", [{}, {"replacement": True}, {"growback": 4}])
+def test_sugarscape_compare_finds_the_two_runs_identical(changed):
+    report = _example("sugarscape").compare({**SUGAR, **changed}, steps=20)
+    assert report.agree, report.describe()
+    assert report.steps == 20 and report.seed == SUGAR["seed"]
+    assert list(report) == ["vectorized"]
+
+
+@pytest.mark.unit
+def test_sugarscape_compare_reports_runs_that_differ():
+    sugarscape = _example("sugarscape")
+
+    class Uneven(sugarscape.SugarscapeModel):
+        def grow_back(self):
+            super().grow_back()
+            if self.mode == "oop" and self.t == 3:
+                self.sugar[0, 0] += 1
+
+    report = am.compare_modes(
+        Uneven, {**SUGAR}, steps=6, state=lambda model: {"sugar": model.sugar}
+    )
+    # The step that starts at t = 3 is step 4.
+    assert not report.agree
+    assert "first difference after step 4: state 'sugar'" in report.describe()
 
 
 @pytest.mark.unit
