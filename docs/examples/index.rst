@@ -287,9 +287,8 @@ find less sugar within their sight than they need.
 - Shows: agents that act one after another in a random order with
   ``activate_agents(mode="random")``; arrays of the model for the sugar and
   the occupied cells; agents that die with ``remove_agents()`` and, with the
-  replacement rule, are born with ``spawn_agents()`` when the step ends; two
-  runs compared with ``am.compare_modes()``; a run written as one HTML file
-  with ``am.animate()``
+  replacement rule, are born with ``spawn_agents()`` when the step ends; a
+  run written as one HTML file with ``am.animate()``
 
 .. _example-virus-on-network:
 

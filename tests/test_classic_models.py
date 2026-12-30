@@ -682,33 +682,6 @@ def test_sugarscape_with_replacement_on_a_full_grid_keeps_every_cell_taken():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("changed", [{}, {"replacement": True}, {"growback": 4}])
-def test_sugarscape_compare_finds_the_two_runs_identical(changed):
-    report = _example("sugarscape").compare({**SUGAR, **changed}, steps=20)
-    assert report.agree, report.describe()
-    assert report.steps == 20 and report.seed == SUGAR["seed"]
-    assert list(report) == ["vectorized"]
-
-
-@pytest.mark.unit
-def test_sugarscape_compare_reports_runs_that_differ():
-    sugarscape = _example("sugarscape")
-
-    class Uneven(sugarscape.SugarscapeModel):
-        def grow_back(self):
-            super().grow_back()
-            if self.mode == "oop" and self.t == 3:
-                self.sugar[0, 0] += 1
-
-    report = am.compare_modes(
-        Uneven, {**SUGAR}, steps=6, state=lambda model: {"sugar": model.sugar}
-    )
-    # The step that starts at t = 3 is step 4.
-    assert not report.agree
-    assert "first difference after step 4: state 'sugar'" in report.describe()
-
-
-@pytest.mark.unit
 def test_sugarscape_records_no_agent_when_all_have_starved():
     sugarscape = _example("sugarscape")
 

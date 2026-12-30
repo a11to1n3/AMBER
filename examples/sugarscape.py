@@ -28,10 +28,7 @@ sugar, the capacity and the occupied cells as arrays, so an agent reads the
 cells in its sight without a search of the agent table.
 
 The agents take cells from each other, so the order in which they act is
-part of the model and its step is not written with arrays. ``compare()``
-runs the model with ``am.compare_modes()`` as ``run()`` does by default and
-with every agent method in plain Python, and checks that both give the same
-agents and the same sugar after every step.
+part of the model and its step is not written with arrays.
 
     python examples/sugarscape.py
     python examples/sugarscape.py --animate sugarscape.html
@@ -177,24 +174,6 @@ class SugarscapeModel(am.Model):
         self.record_model("sugar_on_grid", int(self.sugar.sum()))
 
 
-def compare(parameters=None, steps: int = 30):
-    """Run the model in two modes and compare the runs after every step.
-
-    The reference calls every agent method in plain Python; the other run is
-    the default of ``run()``, with automatic batching on. The sugar and the
-    occupied cells are arrays of the model, so they are compared as
-    ``state``.
-    """
-    return am.compare_modes(
-        SugarscapeModel,
-        {"seed": 1, **(parameters or {})},
-        against="vectorized",
-        reference="oop",
-        steps=steps,
-        state=lambda model: {"sugar": model.sugar, "occupied": model.occupied},
-    )
-
-
 def animate(path, parameters=None):
     """Record a run and write it to ``path`` as one HTML file to open in a browser."""
     model = SugarscapeModel({"seed": 1, "show_progress": False, **(parameters or {})})
@@ -218,8 +197,6 @@ def main(argv=None):
         help="also record the run and write it to this HTML file",
     )
     args = parser.parse_args([] if argv is None else argv)
-
-    print(compare().describe())
 
     model = SugarscapeModel({"seed": 1, "show_progress": False})
     results = model.run()

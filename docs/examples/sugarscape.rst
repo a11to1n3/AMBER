@@ -69,8 +69,19 @@ have left and emptied.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.step
 
+The agents take cells from each other, so the order in which they act is part
+of the model. A step with arrays would need a rule for two agents that want
+the same cell, which is another model, so the example has no
+``step_vectorized()``.
+
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.grow_back
+
+The landscape is made by a function and is not a copy of the book's. The
+model takes it from its method ``landscape``:
+
+.. literalinclude:: ../../examples/sugarscape.py
+   :pyobject: sugar_hills
 
 New agents
 ~~~~~~~~~~
@@ -85,34 +96,6 @@ occupied at once.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.replace_the_dead
 
-Two runs compared
-~~~~~~~~~~~~~~~~~
-
-The agents take cells from each other, so the order in which they act is
-part of the model, and its step is not written with arrays. ``run()`` still
-has two modes for it: by default AMBER may run agent methods in batches, and
-``model.cpu(mode="oop").run()`` calls every one in plain Python.
-``am.compare_modes()`` runs the model in both, from the same seed, and
-compares the agent tables after setup and after every step. The sugar and
-the occupied cells are arrays of the model, so the example passes them as
-``state``:
-
-.. literalinclude:: ../../examples/sugarscape.py
-   :pyobject: compare
-
-The script prints the report:
-
-.. code-block:: text
-
-   Reference oop, 30 steps, seed 1
-     vectorized vs oop: identical after setup and all 30 steps
-
-The landscape is made by a function and is not a copy of the book's. The
-model takes it from its method ``landscape``:
-
-.. literalinclude:: ../../examples/sugarscape.py
-   :pyobject: sugar_hills
-
 Run it
 ------
 
@@ -120,10 +103,10 @@ Run it
 
    python examples/sugarscape.py
 
-The script prints the report of the comparison, the last rows of the
-recorded values, and the number of agents, their mean vision and their mean
-metabolism after the first and after the last step. The names and defaults
-of the parameters are in ``SugarscapeModel.params``.
+The script prints the last rows of the recorded values, and the number of
+agents, their mean vision and their mean metabolism after the first and after
+the last step. The names and defaults of the parameters are in
+``SugarscapeModel.params``.
 
 With ``--animate`` the script also records the run with ``am.animate()`` and
 writes it as one HTML file, which opens in a browser without a server:

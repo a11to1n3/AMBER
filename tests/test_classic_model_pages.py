@@ -365,21 +365,7 @@ def test_the_sugarscape_page_states_what_its_runs_give():
 
 
 @pytest.mark.unit
-def test_the_sugarscape_page_prints_the_report_of_its_comparison(monkeypatch):
-    # Under coverage the report has a note that automatic batching is off.
-    monkeypatch.setattr("ambr._auto_batch.gettrace", lambda: None)
-    sugarscape = _example("sugarscape")
-    report = sugarscape.compare()
-    assert report.agree
-    (printed,) = re.findall(r"\.\. code-block:: text\n\n((?:(?:   .*)?\n)+)", _page("sugarscape"))
-    assert textwrap.dedent(printed).strip() == report.describe()
-    words = _words("sugarscape")
-    assert '``model.cpu(mode="oop").run()`` calls every one in plain Python' in words
-    assert "the example passes them as ``state``" in words
-
-
-@pytest.mark.unit
-def test_the_sugarscape_page_writes_the_run_as_one_html_file(tmp_path):
+def test_the_sugarscape_page_writes_the_run_as_one_html_file(tmp_path, monkeypatch):
     sugarscape = _example("sugarscape")
     assert "python examples/sugarscape.py --animate sugarscape.html" in _page("sugarscape")
     written = sugarscape.animate(tmp_path / "sugarscape.html", {"size": 10, "n": 20, "steps": 4})
@@ -387,6 +373,7 @@ def test_the_sugarscape_page_writes_the_run_as_one_html_file(tmp_path):
     assert written == tmp_path / "sugarscape.html" and text.lstrip().startswith("<!")
     assert "Sugarscape" in text
     # The script writes no file unless it is asked to.
+    monkeypatch.chdir(tmp_path)
     before = sorted(tmp_path.iterdir())
     sugarscape.main()
     assert sorted(tmp_path.iterdir()) == before
