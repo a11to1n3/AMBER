@@ -198,14 +198,18 @@ WOLF_SHEEP = {
 }
 
 
-def _wolf_sheep_run(monkeypatch, parameters):
-    """Run wolf-sheep and keep a log of it.
+LANES = ("oop", "vectorized")
+
+
+def _wolf_sheep_run(monkeypatch, parameters, mode="oop"):
+    """Run wolf-sheep with one of its two steps and keep a log of it.
 
     Returns the model, its results, the living animals at the start and after
     every step, ``regrow`` at the same times, per step the ids of the animals
-    whose ``step`` was called, in the order of the calls, and per step the
-    animals that died. An animal is logged as ``(kind, x, y, energy)`` under
-    its id; one that died, as it was when it died.
+    whose ``step`` was called, in the order of the calls (``step_oop`` only),
+    and per step the animals that died. An animal is logged as
+    ``(kind, x, y, energy)`` under its id; one that died, as it was when the
+    model was told of its death.
     """
     wolf_sheep = _example("wolf_sheep")
     animals, grass, acted, died = [], [], [], []
@@ -219,38 +223,101 @@ def _wolf_sheep_run(monkeypatch, parameters):
             step(self)
         return wrapper
 
-    def logged_remove(self):
-        died[-1][self.id] = (type(self).__name__.lower(), self.x, self.y, self.energy)
-        gone.add(self.id)
-        am.Agent.remove(self)
-
     monkeypatch.setattr(wolf_sheep.Sheep, "step", logged(wolf_sheep.Sheep.step))
     monkeypatch.setattr(wolf_sheep.Wolf, "step", logged(wolf_sheep.Wolf.step))
-    monkeypatch.setattr(wolf_sheep.Animal, "remove", logged_remove)
 
     class Recorded(wolf_sheep.WolfSheepModel):
-        def note(self):
+        def rows(self):
             kinds = {agent.id: type(agent).__name__.lower() for agent in self.agents}
             ids, x, y, energy = (column.tolist() for column in _table(self, "id", "x", "y", "energy"))
-            animals.append({i: (kinds[i], *row) for i, *row in zip(ids, x, y, energy)})
+            return {i: (kinds[i], *row) for i, *row in zip(ids, x, y, energy)}
+
+        def note(self):
+            animals.append(self.rows())
             grass.append(self.regrow.copy())
 
         def setup(self):
             super().setup()
             self.note()
 
-        def step(self):
+        def remove_agents(self, ids=None, *, mask=None):
+            assert mask is None
+            ids = [ids.id] if isinstance(ids, am.Agent) else np.atleast_1d(ids).tolist()
+            rows = self.rows()
+            for i in ids:
+                assert i not in gone, f"{i} dies twice"
+                died[-1][i] = rows[i]
+                gone.add(i)
+            super().remove_agents(ids)
+
+        def step_oop(self):
             acted.append([])
             died.append({})
-            super().step()
+            super().step_oop()
+
+        def step_vectorized(self):
+            acted.append([])
+            died.append({})
+            super().step_vectorized()
 
         def update(self):
             super().update()
             self.note()
 
     model = Recorded({"show_progress": False, **parameters})
-    results = model.run()
+    results = model.cpu(mode=mode).run()
     return model, results, animals, grass, acted, died
+
+
+@pytest.mark.unit
+def test_wolf_sheep_gives_the_same_run_with_either_step(monkeypatch):
+    logs = [_wolf_sheep_run(monkeypatch, WOLF_SHEEP, mode) for mode in LANES]
+    (_, one, animals_1, grass_1, _, died_1), (_, two, animals_2, grass_2, _, died_2) = logs
+    assert one.model.equals(two.model)
+    assert animals_1 == animals_2 and died_1 == died_2
+    for a, b in zip(grass_1, grass_2):
+        np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("changed", [
+    {},
+    {"wolves": 0},
+    {"sheep": 0, "wolf_gain": 2.0},
+    {"size": 6, "sheep": 80, "wolves": 30, "sheep_reproduce": 0.3, "wolf_reproduce": 0.2},
+])
+def test_wolf_sheep_compare_finds_the_two_steps_identical(changed):
+    report = _example("wolf_sheep").compare({**WOLF_SHEEP, **changed}, steps=30)
+    assert report.agree, report.describe()
+    assert report.steps == 30 and report.seed == WOLF_SHEEP["seed"]
+    assert list(report) == ["vectorized"]
+
+
+@pytest.mark.unit
+def test_wolf_sheep_compare_reports_a_step_that_breaks_a_rule(monkeypatch):
+    # A crowded grid, so that cells have more than one sheep and wolf.
+    wolf_sheep = _example("wolf_sheep")
+    crowded = {
+        "size": 6, "sheep": 80, "wolves": 30, "sheep_reproduce": 0.3,
+        "wolf_reproduce": 0.2, "seed": 1,
+    }
+    place = wolf_sheep.place_on_cell
+    # Wolves that eat the oldest sheep of a cell, not the youngest.
+    monkeypatch.setattr(
+        wolf_sheep, "place_on_cell", lambda cell, ids, youngest_first=False: place(cell, ids)
+    )
+    report = wolf_sheep.compare(crowded, steps=20)
+    assert not report.agree
+
+
+@pytest.mark.unit
+def test_wolf_sheep_place_on_cell_counts_the_animals_of_each_cell():
+    place_on_cell = _example("wolf_sheep").place_on_cell
+    cell = np.array([4, 2, 4, 4, 2, 9])
+    ids = np.array([7, 3, 1, 5, 8, 0])
+    assert place_on_cell(cell, ids).tolist() == [2, 0, 0, 1, 1, 0]
+    assert place_on_cell(cell, ids, youngest_first=True).tolist() == [0, 1, 2, 1, 0, 0]
+    assert place_on_cell(cell[:0], ids[:0]).tolist() == []
 
 
 @pytest.mark.unit
@@ -264,13 +331,16 @@ def test_wolf_sheep_calls_every_living_animal_once_and_no_dead_one(monkeypatch):
         first_wolf = next((n for n, i in enumerate(calls) if i in wolves), len(calls))
         assert set(calls[:first_wolf]) == sheep
         assert set(calls[first_wolf:]) == wolves
+        # Each kind acts in the order of its ids; the young of the step do not act.
+        assert calls == sorted(sheep) + sorted(wolves)
     # Some animals die in the sweep in which they act.
     assert any(set(calls) & set(dead) for calls, dead in zip(acted, died))
 
 
 @pytest.mark.unit
-def test_wolf_sheep_records_the_number_of_living_animals(monkeypatch):
-    model, results, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
+@pytest.mark.parametrize("mode", LANES)
+def test_wolf_sheep_records_the_number_of_living_animals(monkeypatch, mode):
+    model, results, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP, mode)
     counts = results.model
     assert counts.height == 40
     for row, after, regrow in zip(counts.iter_rows(named=True), animals[1:], grass[1:]):
@@ -288,19 +358,22 @@ def test_wolf_sheep_records_the_number_of_living_animals(monkeypatch):
 
 
 @pytest.mark.unit
-def test_wolf_sheep_animals_walk_eat_breed_and_die_by_the_rules(monkeypatch):
+@pytest.mark.parametrize("mode", LANES)
+def test_wolf_sheep_animals_walk_eat_breed_and_die_by_the_rules(monkeypatch, mode):
     size, regrowth = WOLF_SHEEP["size"], WOLF_SHEEP["grass_regrowth"]
-    _, _, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP)
+    _, _, animals, grass, _, died = _wolf_sheep_run(monkeypatch, WOLF_SHEEP, mode)
     eaten_total = born_total = starved_total = 0
     gone, highest = set(), max(animals[0])
     for before, after, dead, regrow0, regrow1 in zip(
         animals, animals[1:], died, grass, grass[1:]
     ):
         # Every animal of the step's start is alive at its end or died in it;
-        # no dead animal comes back, and the young get new ids.
+        # no dead animal comes back. The young join when the step ends, with
+        # new ids, so none of them dies in the step of its birth.
         assert set(before) <= set(after) | set(dead)
         assert not (set(after) & set(dead)) and not ((set(after) | set(dead)) & gone)
-        born = (set(after) | set(dead)) - set(before)
+        assert set(dead) <= set(before)
+        born = set(after) - set(before)
         assert all(i > highest for i in born)
         born_total += len(born)
         for i in set(before) & set(after):
@@ -328,8 +401,11 @@ def test_wolf_sheep_animals_walk_eat_breed_and_die_by_the_rules(monkeypatch):
         for cell, count in eaten_at.items():
             assert count <= wolves_at[cell], f"{count} sheep eaten at {cell}"
         # And a wolf eats when there is a sheep on its cell: none is left over
-        # on a cell that has more wolves than sheep were eaten there.
-        left = {(x, y) for kind, x, y, _ in after.values() if kind == "sheep"}
+        # on a cell that has more wolves than sheep were eaten there. The
+        # young of the step are not there for the wolves yet.
+        left = {
+            (x, y) for i, (kind, x, y, _) in after.items() if kind == "sheep" and i in before
+        }
         for cell, count in wolves_at.items():
             if eaten_at[cell] < count:
                 assert cell not in left, f"a wolf at {cell} left a sheep"
@@ -350,9 +426,10 @@ def test_wolf_sheep_animals_walk_eat_breed_and_die_by_the_rules(monkeypatch):
 
 
 @pytest.mark.unit
-def test_wolf_sheep_young_get_half_of_the_energy_and_the_cell_of_a_parent(monkeypatch):
+@pytest.mark.parametrize("mode", LANES)
+def test_wolf_sheep_young_get_half_of_the_energy_and_the_cell_of_a_parent(monkeypatch, mode):
     _, _, animals, _, _, _ = _wolf_sheep_run(
-        monkeypatch, {**WOLF_SHEEP, "sheep_reproduce": 0.5, "wolves": 0, "steps": 6}
+        monkeypatch, {**WOLF_SHEEP, "sheep_reproduce": 0.5, "wolves": 0, "steps": 6}, mode
     )
     born = 0
     for before, after in zip(animals, animals[1:]):
@@ -384,9 +461,10 @@ def test_wolf_sheep_counts_no_animal_when_all_have_died(monkeypatch):
 
 
 @pytest.mark.unit
-def test_wolf_sheep_without_wolves_and_births_only_loses_sheep(monkeypatch):
+@pytest.mark.parametrize("mode", LANES)
+def test_wolf_sheep_without_wolves_and_births_only_loses_sheep(monkeypatch, mode):
     _, results, animals, _, _, died = _wolf_sheep_run(
-        monkeypatch, {**WOLF_SHEEP, "wolves": 0, "sheep_reproduce": 0.0}
+        monkeypatch, {**WOLF_SHEEP, "wolves": 0, "sheep_reproduce": 0.0}, mode
     )
     sheep = results.model["sheep"].to_list()
     assert sorted(sheep, reverse=True) == sheep and sheep[-1] < 60
@@ -424,7 +502,7 @@ def _sugarscape_run(parameters, model_class=None):
     every step, per step the agents that died, and per step the sugar on the
     grid before the agents act, after they have acted, and after it has grown
     back. An agent is logged as its values of ``FORAGER_COLUMNS`` under its
-    id; one that died, as it was when it died.
+    id; one that died, as it was when the model was told of its death.
     """
     sugarscape = _example("sugarscape")
     agents, died, grids = [], [], []
@@ -443,6 +521,12 @@ def _sugarscape_run(parameters, model_class=None):
             died.append({})
             super().step()
 
+        def remove_agents(self, ids=None, *, mask=None):
+            assert isinstance(ids, sugarscape.Forager) and mask is None
+            assert ids.id not in died[-1] and ids in self.agents
+            died[-1][ids.id] = tuple(getattr(ids, name) for name in FORAGER_COLUMNS)
+            super().remove_agents(ids)
+
         def grow_back(self):
             grids[-1].append(self.sugar.copy())
             super().grow_back()
@@ -452,16 +536,8 @@ def _sugarscape_run(parameters, model_class=None):
             super().update()
             self.note()
 
-    def logged_remove(agent):
-        died[-1][agent.id] = tuple(getattr(agent, name) for name in FORAGER_COLUMNS)
-        am.Agent.remove(agent)
-
-    sugarscape.Forager.remove = logged_remove
-    try:
-        model = Recorded({"show_progress": False, **parameters})
-        results = model.run()
-    finally:
-        del sugarscape.Forager.remove
+    model = Recorded({"show_progress": False, **parameters})
+    results = model.run()
     return model, results, agents, died, grids
 
 
@@ -615,6 +691,72 @@ def test_sugar_hills_has_two_summits_and_bare_corners():
     model = sugarscape.SugarscapeModel({"size": 4, "n": 17, "show_progress": False})
     with pytest.raises(ValueError, match="exceeds grid capacity 16"):
         model.run()
+
+
+@pytest.mark.unit
+def test_sugarscape_takes_the_dead_out_when_the_step_ends():
+    sugarscape = _example("sugarscape")
+    seen = []
+
+    class Watched(sugarscape.SugarscapeModel):
+        def grow_back(self):
+            # After the agents have acted: the dead are in the list and in the
+            # table, with no sugar left and with their cells free.
+            x, y, sugar = self.agents.numpy("x", "y", "sugar")
+            seen.append((len(self.agents), int((sugar <= 0).sum()), int(self.occupied.sum())))
+            assert self.occupied[y[sugar > 0], x[sugar > 0]].all()
+            super().grow_back()
+
+    model, results, agents, died, _ = _sugarscape_run(SUGAR, Watched)
+    assert any(died)
+    for before, after, dead, (listed, starved, on_cells) in zip(agents, agents[1:], died, seen):
+        assert listed == len(before) and starved == len(dead)
+        assert on_cells == len(after) == len(before) - len(dead)
+    assert results.model["agents"].to_list() == [len(after) for after in agents[1:]]
+
+
+@pytest.mark.unit
+def test_sugarscape_with_replacement_puts_a_new_agent_for_every_dead_one():
+    size, n = SUGAR["size"], SUGAR["n"]
+    model, results, agents, died, _ = _sugarscape_run({**SUGAR, "replacement": True})
+    assert results.model["agents"].to_list() == [n] * SUGAR["steps"]
+    born_total, highest = 0, max(agents[0])
+    for before, after, dead in zip(agents, agents[1:], died):
+        born = set(after) - set(before)
+        # As many new agents as dead ones, with ids that nobody had.
+        assert len(born) == len(dead) and set(before) - set(after) == set(dead)
+        assert all(i > highest for i in born)
+        highest = max(highest, *after)
+        born_total += len(born)
+        cells = [(x, y) for x, y, *_ in after.values()]
+        assert len(set(cells)) == len(cells), "two agents share a cell"
+        for i in born:
+            x, y, vision, metabolism, sugar, harvest = after[i]
+            assert 0 <= x < size and 0 <= y < size
+            assert 1 <= vision <= 6 and 1 <= metabolism <= 4 and 5 <= sugar <= 25
+            assert harvest == 0
+    assert born_total > 20
+    occupied = np.zeros((size, size), dtype=bool)
+    for x, y, *_ in agents[-1].values():
+        occupied[y, x] = True
+    np.testing.assert_array_equal(model.occupied, occupied)
+
+    # Without the rule nobody is born, and the runs are the same up to the first death.
+    _, plain, plain_agents, plain_died, _ = _sugarscape_run(SUGAR)
+    first = next(k for k, dead in enumerate(died) if dead)
+    assert plain_agents[: first + 1] == agents[: first + 1] and plain_died[first] == died[first]
+    assert all(set(b) <= set(a) for a, b in zip(plain_agents, plain_agents[1:]))
+
+
+@pytest.mark.unit
+def test_sugarscape_with_replacement_on_a_full_grid_keeps_every_cell_taken():
+    sugarscape = _example("sugarscape")
+    model = sugarscape.SugarscapeModel(
+        {"size": 6, "n": 36, "steps": 12, "seed": 2, "replacement": True, "show_progress": False}
+    )
+    table = model.run().model
+    assert table["agents"].to_list() == [36] * 12 and model.occupied.all()
+    assert model.agents_df["id"].max() > 35
 
 
 @pytest.mark.unit

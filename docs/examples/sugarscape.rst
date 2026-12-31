@@ -30,6 +30,11 @@ after another, in a random order. An agent
 Then the sugar of every cell grows back by ``growback`` units, up to the
 capacity of the cell.
 
+With ``replacement``, which is off by default, a new agent takes the place
+of every agent that died in the step, on a free cell and with a vision, a
+metabolism and a stock drawn as at the start. This is the replacement rule
+of the book, without its limit of age.
+
 The agents gather on the hills. Those that see far and need little are more
 likely to stay alive, so the mean vision of the living rises and their mean
 metabolism falls. Most deaths come in the first 25 steps, of agents that find
@@ -48,9 +53,11 @@ the cells in its sight by their indices, without a search of the agent table.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: Forager
 
-An agent that dies calls ``self.remove()``. It leaves ``self.agents``, and
-its row leaves the agent table, so the model's reporters read the living
-agents from ``self.agents``:
+An agent that dies frees its cell and calls ``model.remove_agents(self)``.
+Within the step the call only notes the death: the agent is still in
+``self.agents`` and in the agent table, with no sugar left. When the step
+ends the model takes the dead out of both. ``update()`` runs after that, so
+the model's reporters read the living agents from ``self.agents``:
 
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.update
@@ -62,6 +69,11 @@ have left and emptied.
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.step
 
+The agents take cells from each other, so the order in which they act is part
+of the model. A step with arrays would need a rule for two agents that want
+the same cell, which is another model, so the example has no
+``step_vectorized()``.
+
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: SugarscapeModel.grow_back
 
@@ -71,6 +83,19 @@ model takes it from its method ``landscape``:
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: sugar_hills
 
+New agents
+~~~~~~~~~~
+
+With ``replacement`` the model counts the dead of the step, which are the
+rows without sugar, and calls ``spawn_agents()`` with a column for every
+value of the new agents. Like a death, a birth is only noted within the
+step: the new agents join ``self.agents`` when the step ends, after the dead
+have left, and get ids that no agent had before. Their cells are marked as
+occupied at once.
+
+.. literalinclude:: ../../examples/sugarscape.py
+   :pyobject: SugarscapeModel.replace_the_dead
+
 Run it
 ------
 
@@ -79,9 +104,19 @@ Run it
    python examples/sugarscape.py
 
 The script prints the last rows of the recorded values, and the number of
-agents, their mean vision and their mean metabolism after the first and
-after the last step. The names and defaults of the parameters are in
+agents, their mean vision and their mean metabolism after the first and after
+the last step. The names and defaults of the parameters are in
 ``SugarscapeModel.params``.
+
+With ``--animate`` the script also records the run with ``am.animate()`` and
+writes it as one HTML file, which opens in a browser without a server:
+
+.. code-block:: bash
+
+   python examples/sugarscape.py --animate sugarscape.html
+
+.. literalinclude:: ../../examples/sugarscape.py
+   :pyobject: animate
 
 What to change
 --------------
@@ -103,6 +138,10 @@ alive.
 
 **Start with more or fewer agents.** Of 1,000 agents (``"n": 1000``) 428 are
 alive, and of 100 agents 62.
+
+**Replace the dead.** With ``"replacement": True`` there are 400 agents at
+every step, and 500 new agents come during the run. Without the rule 183
+agents die: some of the new agents starve as well.
 
 **Change the landscape.** A subclass can return any array of capacities from
 ``landscape``, as ``capacity[y, x]``. This one has a single hill in the

@@ -286,11 +286,14 @@ What the skill covers:
 ## Citation
 
 ```bibtex
-@article{pham2026amber,
-  title={AMBER: A Columnar Architecture for High-Performance Agent-Based Modeling in Python},
-  author={Pham, Anh-Duy},
-  journal={arXiv preprint arXiv:2601.16292},
-  year={2026}
+@misc{pham2026ambercolumnarframeworkagentbased,
+      title={AMBER: A Columnar Framework for Agent-Based Modelling at Scale},
+      author={Anh-Duy Pham and Phuc Linh Ngo},
+      year={2026},
+      eprint={2601.16292},
+      archivePrefix={arXiv},
+      primaryClass={cs.MA},
+      url={https://arxiv.org/abs/2601.16292},
 }
 ```
 
