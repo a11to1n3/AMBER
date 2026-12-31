@@ -610,6 +610,22 @@ def _snapshot(model, columns, state, copier: Optional[_Copier] = None
     return table, extra
 
 
+def _resolved_step_hook(model: Any, mode: str) -> Any:
+    """The underlying step function ``model`` dispatches in ``mode``."""
+    from .model import Model
+
+    if mode == "oop":
+        fn = model.step_oop
+        if getattr(fn, "__func__", None) is Model.step_oop:
+            fn = model.step
+    else:
+        fn = model.step_vectorized
+        if getattr(fn, "__func__", None) is Model.step_vectorized:
+            step = model.step
+            fn = model.step_oop if getattr(step, "__func__", None) is Model.step else step
+    return getattr(fn, "__func__", fn)
+
+
 def _run(factory: Callable[[], Any], name: str, cfg: Dict[str, Any], steps: int, contract: str,
          on_step: Callable[[Any], None], seed: Any = None):
     model = factory()
@@ -774,13 +790,17 @@ def compare_modes(
         ref_tables.append(table)
         ref_state.append(extra)
 
-    if _interpreter_instrumented() and any(cfg["auto_batch"] for _, cfg in [(ref_name, ref_cfg)] + resolved):
+    instrumented = _interpreter_instrumented()
+    if instrumented and any(cfg["auto_batch"] for _, cfg in [(ref_name, ref_cfg)] + resolved):
         report.notes.append(
             "A tracer or profiler is active (for example coverage or a debugger), so automatic "
             "batching is off: modes that differ only in auto_batch run the same Python loop.")
     ref_model, ref_results = _run(factory, ref_name, ref_cfg, steps, "check" if check else "off",
                                   record_reference)
     report.results[ref_name] = ref_results
+    ref_step_hook = _resolved_step_hook(ref_model, ref_cfg["mode"])
+    ref_auto = (getattr(ref_results, "info", None) or {}).get("auto_batch") or {}
+    ref_batches = int(ref_auto.get("batches", 0))
     if report.seed is None:
         report.seed = getattr(ref_model, "_keyed_seed", None)
     ref_cols = set().union(*(t.columns for t in ref_tables)) if ref_tables else set()
@@ -843,6 +863,35 @@ def compare_modes(
         cand_model, results = _run(factory, name, cfg, steps + ref_stopped, "off", compare_step,
                                    seed=report.seed)
         report.results[name] = results
+        cand_auto = (getattr(results, "info", None) or {}).get("auto_batch") or {}
+        cand_batches = int(cand_auto.get("batches", 0))
+        if (
+            not instrumented
+            and steps > 0
+            and cfg["device"] == ref_cfg["device"]
+            and (cfg["auto_batch"] or ref_cfg["auto_batch"])
+            and ref_batches == 0
+            and cand_batches == 0
+            and _resolved_step_hook(cand_model, cfg["mode"]) is ref_step_hook
+        ):
+            fallbacks = (cand_auto if cfg["auto_batch"] else ref_auto).get("fallbacks") or []
+            kinds = list(
+                dict.fromkeys(
+                    str(fb["kind"])
+                    for fb in fallbacks
+                    if isinstance(fb, Mapping) and fb.get("kind")
+                )
+            )
+            if kinds:
+                report.notes.append(
+                    f"Mode {name!r} shares the same step method as {ref_name!r} and ran 0 automatic "
+                    f"batches (fallback: {', '.join(kinds)}), so both runs executed the Python loop."
+                )
+            else:
+                report.notes.append(
+                    f"Mode {name!r} shares the same step method as {ref_name!r} and ran 0 automatic "
+                    "batches, so both runs executed the same step code."
+                )
         if cand_model._stop_requested and 0 < observed[0] <= steps:
             _record_stop(comp, observed[0], f"the candidate stopped after step {observed[0] - 1} "
                                             "and the reference did not")

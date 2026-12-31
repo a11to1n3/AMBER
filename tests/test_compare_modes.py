@@ -643,7 +643,7 @@ def test_mutable_cells_and_state_are_copied_when_read():
 
     report = compare_modes(Holders, {"seed": 1}, "vectorized", steps=3, state=state)
     assert report.agree, report.describe()
-    assert report.notes == [] or all("tracer" in n for n in report.notes)
+    assert not any("cannot be copied" in n for n in report.notes)
 
     def differs(model):
         return {"counts": {"a": model.counts["a"] + (model.mode != "oop" and model.t == 2)}}
@@ -777,3 +777,41 @@ def test_float_lists_use_the_tolerance_element_by_element():
     first, cols = first_difference(compare_tables(table, atol=1e-5))
     assert set(cols) == {"xs"} and [e[0] for e in cols["xs"].examples] == [2, 3]
     assert cols["xs"].max_abs_error is None
+
+
+def test_zero_batch_fallback_on_single_step_model_is_noted(untraced):
+    class RandomAging(am.Model):
+        def setup(self):
+            self.add_agents(self.p.n, agent_class=Person)
+
+        def step(self):
+            self.activate_agents(mode="random")
+
+    # Single-step random activation falls back to the Python loop on every sweep.
+    random_report = compare_modes(RandomAging, {"n": 100, "seed": 1}, "vectorized", steps=3)
+    assert random_report.agree
+    assert any(
+        "0 automatic batches" in n and "activation_order" in n for n in random_report.notes
+    )
+    assert "note:" in random_report.describe()
+
+    # Small populations also fall back with too_few_agents.
+    small_report = compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=2)
+    assert small_report.agree
+    assert any(
+        "0 automatic batches" in n and "too_few_agents" in n for n in small_report.notes
+    )
+
+    # When batches actually run, no 0-batch note is emitted.
+    batched_report = compare_modes(Aging, {"n": 200, "seed": 1}, "vectorized", steps=3)
+    assert batched_report.results["vectorized"].info["auto_batch"]["batches"] > 0
+    assert not any("0 automatic batches" in n for n in batched_report.notes)
+
+    # Dual-lane models run distinct step methods, so 0 batches is not flagged.
+    dual_report = compare_modes(Boltzmann, STAGED, "vectorized", steps=3)
+    assert dual_report.results["vectorized"].info["auto_batch"]["batches"] == 0
+    assert not any("0 automatic batches" in n for n in dual_report.notes)
+
+    # Zero-step comparisons do not run step(), so no 0-batch note is emitted.
+    zero_step_report = compare_modes(Aging, {"n": 10, "seed": 1}, "vectorized", steps=0)
+    assert not any("0 automatic batches" in n for n in zero_step_report.notes)
