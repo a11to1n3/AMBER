@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.14.1 - 2026-12-31
+
+- Verification & diagnostics:
+  - `compare_modes()` now records an explanatory note in `report.notes`
+    whenever automatic batching falls back to zero batches on a single-step
+    model (for example, under random activation order) instead of silently
+    reporting agreement between two identical Python loops (#256).
+- Examples & documentation:
+  - Modernized `examples/wolf_sheep.py` and `examples/sugarscape.py` to use
+    staged dynamic populations (`spawn_agents` / `remove_agents`),
+    `compare_modes()` parity checks (wolf-sheep), optional replacement
+    (Sugarscape), and `am.animate()` HTML export (#238, #253, #254).
+  - Updated the paper citation across `README.md`, `CITATION.cff`, and
+    `docs/index.rst` to the AAMAS 2027 Findings arXiv preprint
+    (`arXiv:2601.16292`) and added the AAMAS 2027 Findings acceptance
+    announcement (#250, #255).
+- CI & release automation:
+  - Bumped `softprops/action-gh-release` from `3.0.6` to `3.1.1` in
+    `.github/workflows/release.yml` (#256, superseding #251).
+
 ## v0.14.0 - 2026-12-27
 
 - Dynamic populations & vectorized keyed draws:
