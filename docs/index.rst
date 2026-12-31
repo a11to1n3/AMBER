@@ -167,6 +167,28 @@ Table of Contents
    contributing
    changelog
 
+Citation
+--------
+
+If you use AMBER in research, please cite the
+`AMBER paper <https://arxiv.org/abs/2601.16292>`_ (accepted to Findings of
+AAMAS 2027):
+
+.. code-block:: bibtex
+
+   @misc{pham2026ambercolumnarframeworkagentbased,
+         title={AMBER: A Columnar Framework for Agent-Based Modelling at Scale},
+         author={Anh-Duy Pham and Phuc Linh Ngo},
+         year={2026},
+         eprint={2601.16292},
+         archivePrefix={arXiv},
+         primaryClass={cs.MA},
+         url={https://arxiv.org/abs/2601.16292},
+   }
+
+To cite the software directly, see
+`CITATION.cff <https://github.com/a11to1n3/AMBER/blob/main/CITATION.cff>`_.
+
 Indices and tables
 ==================
 

@@ -262,8 +262,11 @@ the two counts rise and fall one after the other.
 - Script: `examples/wolf_sheep.py <https://github.com/a11to1n3/AMBER/blob/main/examples/wolf_sheep.py>`_
 - Explained in :doc:`wolf_sheep`, with what to change to experiment
 - Shows: two agent classes in ``self.agents``, one of them selected with
-  ``agents.of_type()``; agents that are added during the run with
-  ``add_agents()`` and leave it with ``agent.remove()``
+  ``agents.of_type()``; agents that are born with ``spawn_agents()`` and die
+  with ``remove_agents()`` when the step ends; keyed draws with ``draw()``;
+  the step as ``step_oop()`` and as ``step_vectorized()``, checked against
+  each other with ``am.compare_modes()``; a run written as one HTML file
+  with ``am.animate()``
 
 .. _example-sugarscape:
 

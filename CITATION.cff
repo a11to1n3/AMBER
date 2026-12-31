@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use AMBER in research, please cite this software."
+message: "If you use AMBER in research, please cite the paper below."
 type: software
 title: "AMBER ABM: Agent-based Modeling with Blazingly Efficient Records"
 abstract: >-
@@ -24,3 +24,22 @@ keywords:
   - polars
   - simulation
   - scientific computing
+preferred-citation:
+  type: generic
+  title: "AMBER: A Columnar Framework for Agent-Based Modelling at Scale"
+  authors:
+    - family-names: Pham
+      given-names: Anh-Duy
+      affiliation: "Universität Osnabrück"
+      orcid: "https://orcid.org/0000-0003-3832-9453"
+    - family-names: Ngo
+      given-names: Phuc Linh
+      affiliation: "Technische Universität Darmstadt"
+      orcid: "https://orcid.org/0009-0004-7433-0464"
+  year: 2026
+  doi: "10.48550/arXiv.2601.16292"
+  url: "https://arxiv.org/abs/2601.16292"
+  identifiers:
+    - type: other
+      value: "arXiv:2601.16292"
+      description: "arXiv preprint (cs.MA)"
