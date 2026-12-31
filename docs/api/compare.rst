@@ -111,7 +111,9 @@ first differing step, and ``report.notes`` says when the reference drew from
 a shared random stream. The notes also say when a tracer or profiler (for
 example coverage or a debugger) switched automatic batching off, so that a
 mode that differs from another only in ``auto_batch`` ran the same Python
-loop.
+loop. Likewise, when a candidate shares the same step method as the reference
+on the same device and runs zero automatic batches, ``report.notes`` records
+that both runs executed the Python loop along with the fallback reason.
 
 Limits
 ------
