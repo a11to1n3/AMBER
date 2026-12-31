@@ -425,6 +425,17 @@ def test_the_sugarscape_page_states_what_its_runs_give():
         f"{alive(n=100)}."
     ) in words
 
+    died = 400 - alive()
+    model = sugarscape.SugarscapeModel({**QUIET, "seed": 1, "replacement": True})
+    table = model.run().model
+    came = model.agents_df["id"].max() - 399
+    assert table["agents"].to_list() == [400] * 100 and came > died
+    assert (
+        'With ``"replacement": True`` there are 400 agents at every step, and '
+        f"{came} new agents come during the run. Without the rule {died} agents die: "
+        "some of the new agents starve as well."
+    ) in words
+
     (one_hill,) = _code_blocks("sugarscape")
     namespace = {"SugarscapeModel": sugarscape.SugarscapeModel, "np": np}
     exec(one_hill, namespace)
@@ -436,6 +447,71 @@ def test_the_sugarscape_page_states_what_its_runs_give():
     model = sugarscape.SugarscapeModel({**QUIET, "seed": 1, "growback": 4, "steps": 3})
     model.run()
     np.testing.assert_array_equal(model.sugar, model.capacity)
+
+
+@pytest.mark.unit
+def test_the_sugarscape_page_writes_the_run_as_one_html_file(tmp_path, monkeypatch):
+    sugarscape = _example("sugarscape")
+    assert "python examples/sugarscape.py --animate sugarscape.html" in _page("sugarscape")
+    written = sugarscape.animate(tmp_path / "sugarscape.html", {"size": 10, "n": 20, "steps": 4})
+    text = written.read_text(encoding="utf-8")
+    assert written == tmp_path / "sugarscape.html" and text.lstrip().startswith("<!")
+    assert "Sugarscape" in text
+    # The script writes no file unless it is asked to.
+    monkeypatch.chdir(tmp_path)
+    before = sorted(tmp_path.iterdir())
+    sugarscape.main()
+    assert sorted(tmp_path.iterdir()) == before
+    sugarscape.main(["--animate", str(tmp_path / "asked.html")])
+    assert (tmp_path / "asked.html").is_file()
+
+
+@pytest.mark.unit
+def test_the_sugarscape_page_describes_deaths_and_births_as_they_behave():
+    sugarscape = _example("sugarscape")
+    words = _words("sugarscape")
+    seen = []
+
+    class Barren(sugarscape.SugarscapeModel):
+        """No sugar grows, and every agent starts with one unit and needs one."""
+
+        def landscape(self):
+            return np.zeros((self.p.size, self.p.size), dtype=np.int64)
+
+        def setup(self):
+            super().setup()
+            self.agents.set(sugar=1, metabolism=1)
+
+        def replace_the_dead(self):
+            ids, sugar = self.agents.numpy("id", "sugar")
+            seen.append(("dead", len(self.agents), self.agents_df.height, sugar.tolist()))
+            super().replace_the_dead()
+            # The new agents are noted, their cells are taken, and they are not listed.
+            seen.append(("new", len(self.agents), int(self.occupied.sum()), ids.tolist()))
+
+        def update(self):
+            super().update()
+            seen.append(("update", len(self.agents), sorted(self.agents_df["id"].to_list())))
+
+    model = Barren({**QUIET, "size": 4, "n": 3, "steps": 1, "seed": 0, "replacement": True})
+    model.run()
+    dead, new, update = seen
+    # "the agent is still in self.agents and in the agent table, with no sugar left"
+    assert dead == ("dead", 3, 3, [0, 0, 0])
+    assert "the agent is still in ``self.agents`` and in the agent table, with no sugar left" in words
+    # "Their cells are marked as occupied at once."
+    assert new == ("new", 3, 3, [0, 1, 2])
+    assert "Their cells are marked as occupied at once." in words
+    # "the new agents join self.agents when the step ends, after the dead have
+    # left, and get ids that no agent had before"
+    assert update == ("update", 3, [3, 4, 5])
+    assert (
+        "the new agents join ``self.agents`` when the step ends, after the dead have left, "
+        "and get ids that no agent had before"
+    ) in words
+    assert "``update()`` runs after that" in words
+    x, y = model.agents.numpy("x", "y")
+    assert model.occupied.sum() == 3 and model.occupied[y, x].all()
 
 
 # -- Virus on a network -------------------------------------------------------
