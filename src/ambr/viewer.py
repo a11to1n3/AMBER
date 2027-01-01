@@ -1233,10 +1233,14 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             before = frames[max(number - 1, 0)]
             for g, other, style, word in zip((f, before), (before, f), _CUE_STYLES, ("new", "gone")):
                 changed = ~np.isin(blobs[g["ids"]], blobs[other["ids"]])
+                status += f" · {int(changed.sum()):,} {word}"
+                # Matplotlib 3.8 draws a marker for an empty scatter, which
+                # paints a cue-colored pixel on frames that have no such cue.
+                if not np.any(changed):
+                    continue
                 at, scale = project(positions(g["pos"])[changed])
                 wide = np.maximum(1.15 * sizes(g)[changed] * scale, 4)
                 axes.scatter(*at.T, s=(0.9 * wide) ** 2, linewidths=0.08 * wide, zorder=4, **style)
-                status += f" · {changed.sum():,} {word}"
 
         for x, side, words, weight in ((10, "left", doc["title"], "bold"),
                                        (width - 10, "right", status, "normal")):
