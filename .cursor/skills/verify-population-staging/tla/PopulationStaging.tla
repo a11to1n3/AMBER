@@ -17,9 +17,9 @@ EXTENDS Integers, FiniteSets
 
 CONSTANTS MaxId, MaxSpawnPerStep
 
-VARIABLES live, entryLive, stagedRemove, stagedSpawn, inStep, nextId, usedIds
+VARIABLES live, entryLive, stagedRemove, stagedSpawn, inStep, nextId, usedIds, removedIds
 
-vars == <<live, entryLive, stagedRemove, stagedSpawn, inStep, nextId, usedIds>>
+vars == <<live, entryLive, stagedRemove, stagedSpawn, inStep, nextId, usedIds, removedIds>>
 
 Ids == 0..MaxId
 
@@ -33,26 +33,27 @@ Init ==
   /\ inStep = FALSE
   /\ nextId = 2
   /\ usedIds = {0, 1}
+  /\ removedIds = {}
 
 BeginStep ==
   /\ ~inStep
   /\ nextId <= MaxId
   /\ inStep' = TRUE
   /\ entryLive' = live
-  /\ UNCHANGED <<live, stagedRemove, stagedSpawn, nextId, usedIds>>
+  /\ UNCHANGED <<live, stagedRemove, stagedSpawn, nextId, usedIds, removedIds>>
 
 Spawn ==
   /\ inStep
   /\ stagedSpawn < MaxSpawnPerStep
   /\ nextId + stagedSpawn <= MaxId
   /\ stagedSpawn' = stagedSpawn + 1
-  /\ UNCHANGED <<live, entryLive, stagedRemove, inStep, nextId, usedIds>>
+  /\ UNCHANGED <<live, entryLive, stagedRemove, inStep, nextId, usedIds, removedIds>>
 
 Remove(i) ==
   /\ inStep
   /\ i \in live
   /\ stagedRemove' = stagedRemove \cup {i}
-  /\ UNCHANGED <<live, entryLive, stagedSpawn, inStep, nextId, usedIds>>
+  /\ UNCHANGED <<live, entryLive, stagedSpawn, inStep, nextId, usedIds, removedIds>>
 
 Flush ==
   /\ inStep
@@ -63,6 +64,7 @@ Flush ==
         /\ usedIds' = usedIds \cup newborns
         /\ nextId' = nextId + newbornCount
         /\ entryLive' = remaining \cup newborns
+        /\ removedIds' = removedIds \cup stagedRemove
   /\ stagedRemove' = {}
   /\ stagedSpawn' = 0
   /\ inStep' = FALSE
@@ -73,7 +75,7 @@ FailStep ==
   /\ stagedRemove' = {}
   /\ stagedSpawn' = 0
   /\ inStep' = FALSE
-  /\ UNCHANGED <<entryLive, nextId, usedIds>>
+  /\ UNCHANGED <<entryLive, nextId, usedIds, removedIds>>
 
 ImmediateSpawn ==
   /\ ~inStep
@@ -82,13 +84,14 @@ ImmediateSpawn ==
   /\ usedIds' = usedIds \cup {nextId}
   /\ nextId' = nextId + 1
   /\ entryLive' = live \cup {nextId}
-  /\ UNCHANGED <<stagedRemove, stagedSpawn, inStep>>
+  /\ UNCHANGED <<stagedRemove, stagedSpawn, inStep, removedIds>>
 
 ImmediateRemove(i) ==
   /\ ~inStep
   /\ i \in live
   /\ live' = live \ {i}
   /\ entryLive' = live \ {i}
+  /\ removedIds' = removedIds \cup {i}
   /\ UNCHANGED <<stagedRemove, stagedSpawn, inStep, nextId, usedIds>>
 
 MidFlush ==
@@ -100,6 +103,7 @@ MidFlush ==
         /\ usedIds' = usedIds \cup newborns
         /\ nextId' = nextId + newbornCount
         /\ entryLive' = remaining \cup newborns
+        /\ removedIds' = removedIds \cup stagedRemove
   /\ stagedRemove' = {}
   /\ stagedSpawn' = 0
   /\ UNCHANGED inStep
@@ -124,6 +128,7 @@ TypeOK ==
   /\ inStep \in BOOLEAN
   /\ nextId \in 0..(MaxId + 1)
   /\ usedIds \subseteq Ids
+  /\ removedIds \subseteq Ids
 
 (* During a step, spawn/remove must not change the live roster until flush. *)
 RosterStable ==
@@ -133,6 +138,8 @@ RosterStable ==
 NoReuse ==
   /\ live \subseteq usedIds
   /\ \A i \in usedIds: i < nextId
+  /\ removedIds \subseteq usedIds
+  /\ live \cap removedIds = {}
 
 (* Staged removals only name agents that were live at the last roster snapshot. *)
 StagedFromLive ==

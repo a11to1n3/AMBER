@@ -47,7 +47,7 @@ If the check is a TLA+ model, read every TLC result with the pstack `/statechart
 - A mask that removes every current agent, then a spawn, leaves only the newborn.
 - A step that raises discards staged births and deaths.
 - `flush_population_changes()` applies pending changes immediately, removals first.
-- Outside a step, spawn and remove apply at once and do not reuse a removed id.
+- Outside a step, spawn and remove apply at once and do not reuse a removed id. After a staged step that leaves ids `[1, 2, 3, 4]`, removing `4` and spawning one agent yields `[1, 2, 3, 5]`.
 
 A failure prints `FAIL:` and the roster the model actually showed.
 
@@ -58,7 +58,7 @@ Bounds: ids `0..5`, at most 2 staged spawns per step.
 Invariants in `Inv`:
 
 - `RosterStable`: while `inStep` is true, `live` equals `entryLive`.
-- `NoReuse`: every live id is in `usedIds` and below `nextId`.
+- `NoReuse`: every live id is in `usedIds` and below `nextId`, and no id in `removedIds` is live again.
 - `StagedFromLive`: staged removals name agents from the current roster snapshot.
 
 Actions map to `BeginStep`/`Flush` (`run_step`), `Spawn` (`spawn_agents` in a step), `Remove` (`remove_agents` in a step), `FailStep` (exception path), `ImmediateSpawn` / `ImmediateRemove` (calls outside a step), `MidFlush` (`flush_population_changes`).

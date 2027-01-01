@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,38 @@ def _chrome_path() -> str | None:
         if found:
             return found
     return None
+
+
+WEBGL_START_FAILURE = "needs a browser with WebGL 2"
+
+
+def _chrome_flags(profile: Path) -> list[str]:
+    return [
+        "--headless=new",
+        "--no-sandbox",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--no-first-run",
+        "--disable-dev-shm-usage",
+        f"--user-data-dir={profile}",
+    ]
+
+
+def _stop_chrome(proc: subprocess.Popen[str]) -> tuple[str, str]:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    stdout, stderr = proc.communicate()
+    return stdout or "", stderr or ""
+
+
+def _rendered_page_text(html: str) -> str:
+    without_scripts = re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.I | re.S)
+    return re.sub(r"<style\b[^>]*>.*?</style>", "", without_scripts, flags=re.I | re.S)
 
 
 def cmd_wealth(args: argparse.Namespace) -> int:
@@ -371,18 +404,15 @@ def cmd_animate(args: argparse.Namespace) -> int:
     chrome = _chrome_path()
     payload["chrome"] = chrome
     payload["screenshot"] = None
+    payload["webgl_error"] = False
+    if screenshot.exists():
+        screenshot.unlink()
     if chrome:
         profile = run_dir / "chrome-profile"
         profile.mkdir(parents=True, exist_ok=True)
         cmd = [
             chrome,
-            "--headless=new",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--use-gl=swiftshader",
-            "--no-first-run",
-            "--disable-dev-shm-usage",
-            f"--user-data-dir={profile}",
+            *_chrome_flags(profile),
             "--window-size=1280,800",
             f"--screenshot={screenshot}",
             html_path.resolve().as_uri(),
@@ -395,24 +425,52 @@ def cmd_animate(args: argparse.Namespace) -> int:
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-        stdout, stderr = proc.communicate()
+        _, stderr = _stop_chrome(proc)
         payload["chrome_exit"] = proc.returncode
-        payload["chrome_stderr"] = (stderr or "")[-500:]
+        payload["chrome_stderr"] = stderr[-500:]
         if screenshot.exists() and screenshot.stat().st_size > 0:
             payload["screenshot"] = str(screenshot)
             payload["screenshot_bytes"] = screenshot.stat().st_size
+
+        dump_path = run_dir / "forest_fire.dom.html"
+        dump_profile = run_dir / "chrome-dump-profile"
+        dump_profile.mkdir(parents=True, exist_ok=True)
+        dump_cmd = [
+            chrome,
+            *_chrome_flags(dump_profile),
+            "--dump-dom",
+            html_path.resolve().as_uri(),
+        ]
+        with dump_path.open("w", encoding="utf-8") as dump_file:
+            dump_proc = subprocess.Popen(
+                dump_cmd, stdout=dump_file, stderr=subprocess.PIPE, text=True
+            )
+            dump_deadline = time.time() + 20
+            while time.time() < dump_deadline:
+                dump_file.flush()
+                if dump_path.exists() and dump_path.stat().st_size > 0:
+                    dumped_so_far = dump_path.read_text(encoding="utf-8", errors="replace")
+                    if "</html>" in dumped_so_far.lower():
+                        break
+                if dump_proc.poll() is not None:
+                    break
+                time.sleep(0.2)
+            _, dump_stderr = _stop_chrome(dump_proc)
+        payload["chrome_dump_exit"] = dump_proc.returncode
+        payload["chrome_dump_stderr"] = dump_stderr[-500:]
+        dumped = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.exists() else ""
+        rendered = _rendered_page_text(dumped)
+        payload["webgl_error"] = WEBGL_START_FAILURE in rendered
+        payload["player_started"] = (not payload["webgl_error"]) and ("<canvas" in dumped.lower())
     _write(EVIDENCE / "animate-viewer" / "results.json", json.dumps(payload, indent=2) + "\n")
     print(json.dumps(payload, indent=2))
     if payload["bytes"] < 1000 or not payload["has_canvas_or_webgl"]:
         return 1
     if chrome and not payload["screenshot"]:
+        return 1
+    if chrome and payload["webgl_error"]:
+        return 1
+    if chrome and not payload.get("player_started"):
         return 1
     return 0
 

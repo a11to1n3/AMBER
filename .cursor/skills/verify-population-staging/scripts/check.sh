@@ -12,7 +12,11 @@ python3 "$SKILL/scripts/check_code.py"
 
 mkdir -p "$CACHE"
 if [[ ! -f "$JAR" ]]; then
-  curl -fsSL -o "$JAR" "$TLC_URL"
+  tmp_jar="$(mktemp "$CACHE/tla2tools.jar.download.XXXXXX")"
+  trap 'rm -f "$tmp_jar"' EXIT
+  curl -fsSL -o "$tmp_jar" "$TLC_URL"
+  mv -f "$tmp_jar" "$JAR"
+  trap - EXIT
 fi
 
 WORKDIR="$(mktemp -d /tmp/ambr-tlc-run.XXXXXX)"

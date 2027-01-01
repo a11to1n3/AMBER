@@ -128,13 +128,13 @@ def check_outside_step_immediate() -> None:
 def check_ids_never_reused() -> None:
     model = Probe({"scenario": "stage", "steps": 1, "show_progress": False, "seed": 0})
     model.run()
-    model.remove_agents(ids=[3])
+    model.remove_agents(ids=[4])
     model.spawn_agents(1, energy=1)
     after = ids(model)
-    if 3 in after:
-        fail(f"removed id 3 came back: {after}")
-    if after != [1, 2, 4, 5]:
-        fail(f"id floor after reuse check was {after}, expected [1, 2, 4, 5]")
+    if 4 in after:
+        fail(f"removed id 4 came back: {after}")
+    if after != [1, 2, 3, 5]:
+        fail(f"id floor after reuse check was {after}, expected [1, 2, 3, 5]")
 
 
 def main() -> int:
