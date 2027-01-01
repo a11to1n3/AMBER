@@ -922,7 +922,6 @@ class Model(BaseModel):
         self._keyed_seed = randbits(128) if seed is None else int(seed)
         self.t = 0
         self._start_time = None
-        self._last_progress_time = None
         # Quiet by default (library-friendly); set show_progress=True for CLI demos.
         self._show_progress = parameters.get('show_progress', False)
         self._model_data = []
@@ -2360,16 +2359,6 @@ class Model(BaseModel):
         except Exception:
             return False
 
-    def _step_changed_replay_state(self) -> Optional[bool]:
-        """Whether model or private agent state differs from step entry.
-
-        None when either state cannot be captured or compared.
-        """
-        status, _where = self._step_replay_state_check()
-        if status == "unknown":
-            return None
-        return status == "changed"
-
     def _step_replay_state_check(self) -> Tuple[str, Optional[str]]:
         """Compare model and private agent state with its step-entry snapshot.
 
@@ -2704,7 +2693,6 @@ class Model(BaseModel):
         "_in_step",
         "_increasing_ids",
         "_keyed_seed",
-        "_last_progress_time",
         "_listed_agents",
         "_memories",
         "_model_data",

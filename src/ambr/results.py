@@ -49,8 +49,6 @@ PathLike = Union[str, Path]
 
 SCHEMA_VERSION = 1
 _MANIFEST_NAME = "manifest.json"
-# Legacy predictable temp name — never written to (symlink-attack surface).
-_MANIFEST_TMP_LEGACY = "manifest.json.tmp"
 _FRAMES_DIR = "frames"
 _JSON_DIR = "json"
 

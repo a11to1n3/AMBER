@@ -270,20 +270,6 @@ def device_scatter_write(
     model._contract.record_commit([col_name], target_ids)
 
 
-def device_scatter_add(
-    model: "Model",
-    col_name: str,
-    positions: Any,
-    delta: Any,
-    *,
-    positions_on_device: bool = False,
-) -> None:
-    """Scatter-add into a device-resident column."""
-    device_scatter_reduce(
-        model, col_name, positions, delta, "+", positions_on_device=positions_on_device
-    )
-
-
 def device_scatter_reduce(
     model: "Model",
     col_name: str,
@@ -343,7 +329,6 @@ def device_scatter_reduce(
 __all__ = [
     "DeviceColumn",
     "device_resolve_positions",
-    "device_scatter_add",
     "device_scatter_write",
     "model_uses_device_columns",
     "sync_all_device_columns",
