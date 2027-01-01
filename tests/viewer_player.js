@@ -103,6 +103,10 @@ document.body = new Element('body');
 function state(player) {
   const array = (values) => Array.from(values);
   const plane = player.scene.children.find((c) => c.isMesh);
+  const drawn = ({ attributes, drawRange }, name) => {
+    const { array: values, itemSize } = attributes[name];
+    return array(values.slice(0, drawRange.count * itemSize));
+  };
   return {
     positions: array(player.positions.slice(0, player.n * 3)),
     colors: array(player.colors.slice(0, player.n * 3)),
@@ -111,6 +115,15 @@ function state(player) {
       center: plane.position.toArray(),
       size: [plane.geometry.parameters.width, plane.geometry.parameters.height],
     } : null,
+    trails: player.trailGeometry ? {
+      positions: drawn(player.trailGeometry, 'position'),
+      colors: drawn(player.trailGeometry, 'acolor'),
+    } : null,
+    cues: player.cues ? {
+      entered: drawn(player.cues.entered.geometry, 'position'),
+      left: drawn(player.cues.left.geometry, 'position'),
+    } : null,
+    status: player.status.textContent,
     tip: player.tip.style.display === 'block' ? player.tip.textContent : null,
   };
 }

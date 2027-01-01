@@ -4,7 +4,7 @@
 step, and returns a :class:`Recording`. In Jupyter (JupyterLab, Notebook,
 VS Code, Colab) a recording displays as a player with play, pause, step and
 a frame slider. :meth:`Recording.save` writes the same player as one HTML
-file that opens offline in any current browser.
+file that opens offline in any current browser, or the frames as a GIF or MP4.
 
 Agents are drawn as circles, squares or shaded spheres at their ``x``/``y``
 (and optional ``z``) columns, or at their :class:`~ambr.GridEnvironment` /
@@ -29,6 +29,7 @@ frame's reuses it, so static positions or colors are stored once.
 from __future__ import annotations
 
 import base64
+import colorsys
 import html as _html
 import importlib.util
 import json
@@ -40,7 +41,9 @@ import zlib
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union,
+)
 
 import numpy as np
 
@@ -166,9 +169,19 @@ class Recording:
         )
 
     def save(self, path: Union[str, Path]) -> Path:
-        """Write the player to ``path`` as one HTML file and return the path."""
+        """Write the recording to ``path`` and return the path.
+
+        A path that ends in ``.gif`` or ``.mp4`` gets the scene of every frame
+        as an animation at the recording's ``fps``, without the legend, chart
+        and controls. A GIF needs matplotlib (``pip install "ambr[viz]"``); an
+        MP4 needs ``pip install "imageio[ffmpeg]"`` too. Any other path gets
+        the player as one HTML file, which needs no further packages.
+        """
         out = Path(path)
-        out.write_text(self.html(), encoding="utf-8")
+        if out.suffix.lower() in _EXPORT_NEEDS:
+            _export(self.document, out)
+        else:
+            out.write_text(self.html(), encoding="utf-8")
         return out
 
     def _repr_html_(self) -> str:
@@ -217,6 +230,8 @@ def animate(
     grid: Union[None, bool, Tuple[int, int]] = None,
     bounds: Optional[Sequence[Tuple[float, float]]] = None,
     every: int = 1,
+    trails: int = 0,
+    cues: bool = False,
     chart: Union[None, bool, Sequence[str]] = None,
     title: Optional[str] = None,
     height: int = 600,
@@ -285,6 +300,10 @@ def animate(
         bounds: ``[(xmin, xmax), (ymin, ymax)[, (zmin, zmax)]]``. Defaults to
             the grid, the model's space, or the recorded range.
         every: Record every ``every``-th step.
+        trails: Draw a fading line from each agent through its positions in
+            the last ``trails`` recorded frames.
+        cues: Mark the agents that entered since the previous recorded frame
+            with a ring, and those that left with a cross where they were.
         chart: Model reporters to plot under the scene: names, ``False`` for
             none, or ``None`` for the first four numeric reporters.
         title: Title shown over the scene.
@@ -300,6 +319,8 @@ def animate(
     """
     if every < 1:
         raise ValueError("every must be >= 1")
+    if trails < 0:
+        raise ValueError("trails must be >= 0")
     if theme not in ("auto", "light", "dark"):
         raise ValueError("theme must be 'auto', 'light' or 'dark'")
     _check_colors("palette", palette)
@@ -347,6 +368,10 @@ def animate(
         autoplay=autoplay, background=background,
     )
     document["theme"] = theme
+    if trails:
+        document["trails"] = int(trails)
+    if cues:
+        document["cues"] = True
     recording = Recording(document=document, results=results)
     if recording.nbytes > _LARGE_RECORDING_BYTES:
         warnings.warn(
@@ -1034,3 +1059,188 @@ def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
         "frames": out_frames,
         "blobs": blobs.items,
     }
+
+
+# --------------------------------------------------------------------------- #
+# Export to GIF and MP4
+# --------------------------------------------------------------------------- #
+
+
+#: The modules each format needs, with the name and the pip requirement of their packages.
+_EXPORT_NEEDS: Dict[str, List[Tuple[str, str, str]]] = {
+    ".gif": [("matplotlib", "matplotlib", "ambr[viz]"), ("PIL", "pillow", "pillow")],
+    ".mp4": [("matplotlib", "matplotlib", "ambr[viz]"),
+             ("imageio", "imageio", "imageio[ffmpeg]"),
+             ("imageio_ffmpeg", "imageio-ffmpeg", "imageio[ffmpeg]")],
+}
+#: The marks of agents that entered and left, as in the player.
+_CUE_STYLES: Tuple[Dict[str, str], Dict[str, str]] = (
+    {"marker": "o", "facecolors": "none", "edgecolors": "#009E73"},
+    {"marker": "x", "c": "#D55E00"},
+)
+
+
+def _export(doc: Mapping[str, Any], out: Path) -> None:
+    suffix = out.suffix.lower()
+    for module, package, requirement in _EXPORT_NEEDS[suffix]:
+        try:
+            importlib.import_module(module)
+        except ImportError as error:
+            raise ImportError(f"saving a {suffix} file needs {package}. "
+                              f'Install it with: pip install "{requirement}"') from error
+    fps = doc["fps"] or 10
+    if suffix == ".gif":
+        from PIL import Image
+
+        images = (Image.fromarray(image) for image in _images(doc))
+        # GIF times are in 1/100 s, and browsers slow down frames shorter than 2/100 s.
+        next(images).save(out, format="GIF", save_all=True, append_images=images, loop=0,
+                          duration=10 * max(round(100 / fps), 2))
+    else:
+        import imageio.v2 as imageio
+
+        with imageio.get_writer(str(out), format="FFMPEG", fps=fps, codec="libx264",
+                                macro_block_size=2) as writer:
+            for image in _images(doc):
+                writer.append_data(image)
+
+
+def _decode(blob: Mapping[str, Any]) -> np.ndarray:
+    raw = base64.b64decode(blob["b64"])
+    dtype = {"u8": np.uint8, "u16": np.uint16, "u32": np.uint32, "i32": np.int32}[blob["dtype"]]
+    return np.frombuffer(zlib.decompress(raw) if blob["z"] else raw, dtype=dtype)
+
+
+def _rgb(color: str) -> Tuple[float, ...]:
+    """Red, green and blue, from 0 to 1, of a color that ``_is_color`` accepts."""
+    from matplotlib.colors import to_rgb
+
+    if "(" not in color:
+        return to_rgb(color.lower())
+    a, b, c = (float(v) for v in re.findall(r"[+-]?[\d.]+", color)[:3])
+    if color.startswith("hsl"):
+        return colorsys.hls_to_rgb(a / 360 % 1, min(c / 100, 1), min(b / 100, 1))
+    return tuple(min(v / (100 if "%" in color else 255), 1) for v in (a, b, c))
+
+
+def _rgb_table(spec: Mapping[str, Any]) -> np.ndarray:
+    """The color of every byte that stands for a value."""
+    colors = spec["lut"] if spec["kind"] == "continuous" else spec["colors"]
+    return np.array([_rgb(c) for c in [*colors, *([spec["missing"]] if "missing" in spec else [])]])
+
+
+def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
+    """Draw every frame as an RGB image, in the view that the player opens with."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.collections import LineCollection
+    from matplotlib.figure import Figure
+
+    blobs = [_decode(b) for b in doc["blobs"]]
+    frames, dims, bounds = doc["frames"], doc["dims"], np.asarray(doc["bounds"], dtype=float)
+    center, extent = bounds.mean(axis=1), np.maximum(np.ptp(bounds, axis=1), 1e-9)
+
+    def positions(ref: int) -> np.ndarray:
+        return bounds[:, 0] + blobs[ref].reshape(-1, dims) / 65535.0 * extent + doc["offset"]
+
+    def sizes(f: Mapping[str, Any]) -> np.ndarray:
+        size = doc["size"]
+        if "size" not in f:
+            return np.full(f["n"], size["base"])
+        return size["min"] + blobs[f["size"]] / 255.0 * (size["max"] - size["min"])
+
+    # Video encoders need even sizes. The title and the step take the top 30 pixels.
+    height = max(int(doc["height"]), 100) // 2 * 2
+    scene = height - 30
+    aspect = 4 / 3 if dims == 3 else min(extent[0] / extent[1], 2)
+    width = max(int(scene * aspect), 400) // 2 * 2  # the text needs some room
+    # The camera of a 3D view: to its right, up, and back from the scene.
+    back = np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9])
+    right = np.cross([0.0, 0.0, 1.0], back) / np.linalg.norm(back[:2])
+    camera = np.array([right, np.cross(back, right), back])
+    half_angle = math.radians(20)
+    distance = 1.05 * np.linalg.norm(extent) / 2 / math.sin(half_angle)
+
+    def project(points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Pixel coordinates, and the pixels per world unit at each point."""
+        at = points - center
+        if dims == 3:
+            at = at @ camera.T
+            scale = scene / 2 / math.tan(half_angle) / (distance - at[:, 2])
+        else:
+            scale = np.full(len(at), min(width / extent[0], scene / extent[1]) / 1.06)
+        return at[:, :2] * scale[:, None] + [width / 2, scene / 2], scale
+
+    corners = np.array(np.meshgrid(*bounds)).reshape(dims, -1).T
+    outline = [(a, b) for i, a in enumerate(corners) for b in corners[:i] if (a != b).sum() == 1]
+    colors = _rgb_table(doc["color"])
+    cells = doc["cells"]
+    cell_colors = _rgb_table(cells["color"]) if cells else None
+    nodes = positions(doc["nodes"]["pos"]) if doc["nodes"] else None
+    named = all("ids" in f for f in frames)
+
+    ground: Any = _rgb(doc["background"] or ("#1c1c1e" if doc.get("theme") == "dark" else "#ffffff"))
+    light = max(ground) + min(ground) > 1
+    text, line = ("#1d1d1f", "#a1a1a8") if light else ("#f5f5f7", "#636366")
+    # At 72 dots per inch, matplotlib's points are pixels.
+    figure = Figure(figsize=(width / 72, height / 72), dpi=72, facecolor=ground)
+    canvas = FigureCanvasAgg(figure)
+    axes: Any = figure.add_axes((0, 0, 1, 1))
+
+    def lines(ends: Any, **style: Any) -> None:
+        flat: Any = project(np.asarray(ends, dtype=float).reshape(-1, dims))[0].reshape(-1, 2, 2)
+        axes.add_collection(LineCollection(flat, **style))
+
+    for number, f in enumerate(frames):
+        axes.clear()
+        axes.set_axis_off()
+        pos = positions(f["pos"])
+        rgb = colors[blobs[f["col"]]] if "col" in f else np.repeat(colors[:1], f["n"], axis=0)
+        status = f"t = {f['t']} · {f['n']:,} agents"
+        if cell_colors is not None:
+            (x0, y0), (x1, y1) = project(np.array(cells["bounds"]).T)[0]
+            image = cell_colors[blobs[f["cells"]]].reshape(cells["width"], cells["height"], 3)
+            axes.imshow(image.transpose(1, 0, 2), extent=(x0, x1, y0, y1), origin="lower",
+                        interpolation="nearest", aspect="auto", zorder=0)
+        lines(outline, colors=line, linewidths=1, zorder=1)
+        if doc["edges"]:
+            ends = (pos if nodes is None else nodes)[blobs[f["edges"]]]
+            lines(ends, colors=line, linewidths=1, alpha=0.45, zorder=1)
+
+        newer = pos
+        for age in range(min(doc.get("trails", 0), number) if named else 0):
+            before = frames[number - 1 - age]
+            _, row, there = np.intersect1d(blobs[f["ids"]], blobs[before["ids"]],
+                                           return_indices=True)
+            older = np.full_like(pos, np.nan)
+            older[row] = positions(before["pos"])[there]
+            older[np.isnan(newer)] = np.nan  # a trail stops at a frame that lacks the agent
+            drawn = ~np.isnan(older[:, 0])
+            lines(np.stack([newer[drawn], older[drawn]], axis=1), colors=rgb[drawn], linewidths=1.5,
+                  alpha=0.9 * (1 - age / doc["trails"]), zorder=2)
+            newer = older
+
+        at, scale = project(pos)
+        wide = np.maximum(sizes(f) * scale, 1.5)
+        order = np.argsort(scale, kind="stable")  # far agents first
+        axes.scatter(*at[order].T, s=(0.94 * wide[order]) ** 2, linewidths=0.06 * wide[order],
+                     marker="s" if doc["shape"] == "square" else "o", facecolors=rgb[order],
+                     edgecolors=0.72 * rgb[order], zorder=3)
+
+        if named and doc.get("cues"):
+            before = frames[max(number - 1, 0)]
+            for g, other, style, word in zip((f, before), (before, f), _CUE_STYLES, ("new", "gone")):
+                changed = ~np.isin(blobs[g["ids"]], blobs[other["ids"]])
+                at, scale = project(positions(g["pos"])[changed])
+                wide = np.maximum(1.8 * sizes(g)[changed] * scale, 10)
+                axes.scatter(*at.T, s=(0.8 * wide) ** 2, linewidths=0.12 * wide, zorder=4, **style)
+                status += f" · {changed.sum():,} {word}"
+
+        for x, side, words, weight in ((10, "left", doc["title"], "bold"),
+                                       (width - 10, "right", status, "normal")):
+            # matplotlib would read text between dollar signs as mathematics.
+            axes.text(x, height - 15, words.replace("$", r"\$"), ha=side, va="center",
+                      weight=weight, size=13, color=text, zorder=5)
+        axes.set_xlim(0, width)
+        axes.set_ylim(0, height)
+        canvas.draw()
+        yield np.array(canvas.buffer_rgba())[..., :3]
