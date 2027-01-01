@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Drive AMBER the way a user does: import ambr, run models, save the viewer.
+
+Evidence goes under VERIFY_AMBR_EVIDENCE (default /tmp/verify-ambr/evidence).
+Scratch run directories go under VERIFY_AMBR_RUNS (default /tmp/verify-ambr/runs).
+Cleanup removes run directories only. Evidence stays.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+EVIDENCE = Path(os.environ.get("VERIFY_AMBR_EVIDENCE", "/tmp/verify-ambr/evidence"))
+RUNS = Path(os.environ.get("VERIFY_AMBR_RUNS", "/tmp/verify-ambr/runs"))
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _run_dir(name: str) -> Path:
+    path = RUNS / name
+    if path.exists():
+        shutil.rmtree(path)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def cmd_doctor(_: argparse.Namespace) -> int:
+    report = {
+        "python": sys.version.split()[0],
+        "executable": sys.executable,
+        "cwd": os.getcwd(),
+    }
+    try:
+        import ambr as am
+        import numpy
+        import polars
+    except Exception as exc:
+        report["ok"] = False
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        print(json.dumps(report, indent=2))
+        return 1
+
+    report.update(
+        {
+            "ok": True,
+            "ambr": getattr(am, "__version__", None) or _pkg_version(),
+            "ambr_file": getattr(am, "__file__", None),
+            "numpy": numpy.__version__,
+            "polars": polars.__version__,
+            "status": am.status(),
+            "chrome": _chrome_path(),
+        }
+    )
+    print(json.dumps(report, indent=2, default=str))
+    return 0
+
+
+def _pkg_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("ambr")
+    except Exception:
+        return "unknown"
+
+
+def _chrome_path() -> str | None:
+    for name in ("google-chrome", "chromium", "chromium-browser", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+WEBGL_START_FAILURE = "needs a browser with WebGL 2"
+
+
+def _chrome_flags(profile: Path) -> list[str]:
+    return [
+        "--headless=new",
+        "--no-sandbox",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--no-first-run",
+        "--disable-dev-shm-usage",
+        f"--user-data-dir={profile}",
+    ]
+
+
+def _stop_chrome(proc: subprocess.Popen[str]) -> tuple[str, str]:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    stdout, stderr = proc.communicate()
+    return stdout or "", stderr or ""
+
+
+def _rendered_page_text(html: str) -> str:
+    without_scripts = re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.I | re.S)
+    return re.sub(r"<style\b[^>]*>.*?</style>", "", without_scripts, flags=re.I | re.S)
+
+
+def cmd_wealth(args: argparse.Namespace) -> int:
+    import ambr as am
+    import numpy as np
+
+    class WealthAgent(am.Agent):
+        def setup(self):
+            self.wealth = 10
+
+        def step(self):
+            if self.wealth > 0:
+                recipient = self.model.agents.random_agent()
+                recipient.wealth += 1
+                self.wealth -= 1
+
+    class WealthModel(am.Model):
+        def setup(self):
+            self.add_agents(self.p.n, agent_class=WealthAgent)
+
+        def step(self):
+            self.agents.step()
+
+        def update(self):
+            wealth = np.sort(self.agents.wealth.to_numpy())
+            richest = wealth[-(len(wealth) // 10) :]
+            self.record_model("richest_share", richest.sum() / wealth.sum())
+
+    run_dir = _run_dir("wealth")
+    results = WealthModel(
+        {"n": args.n, "steps": args.steps, "seed": args.seed, "show_progress": False}
+    ).run()
+    share = results.model["richest_share"]
+    payload = {
+        "n": args.n,
+        "steps": args.steps,
+        "seed": args.seed,
+        "rows": int(results.model.height),
+        "agents": int(results.agents.height),
+        "share_first": float(share[0]),
+        "share_last": float(share[-1]),
+        "columns": list(results.model.columns),
+        "agent_columns": list(results.agents.columns),
+        "wealth_sum": int(results.agents["wealth"].sum()),
+    }
+    out = EVIDENCE / "run-model"
+    _write(out / "results.json", json.dumps(payload, indent=2) + "\n")
+    _write(
+        out / "transcript.txt",
+        (
+            f"WealthModel n={args.n} steps={args.steps} seed={args.seed}\n"
+            f"The richest 10% own {share[0]:.0%} of the coins after step 1, "
+            f"{share[-1]:.0%} after step {len(share)}\n"
+            f"agent rows={payload['agents']} wealth_sum={payload['wealth_sum']}\n"
+        ),
+    )
+    _write(run_dir / "results.json", json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
+    if payload["rows"] != args.steps or payload["agents"] != args.n:
+        return 1
+    if payload["wealth_sum"] != args.n * 10:
+        return 1
+    if args.n == 1000 and args.steps == 200 and args.seed == 42:
+        if f"{share[0]:.0%}" != "12%" or f"{share[-1]:.0%}" != "28%":
+            return 1
+    return 0
+
+
+def cmd_vectorized(args: argparse.Namespace) -> int:
+    import ambr as am
+
+    class ColumnWealth(am.Model):
+        def setup(self):
+            self.add_agents(self.p.n, wealth=10)
+
+        def step_vectorized(self):
+            donors = self.agents.where(self.agents.wealth > 0)
+            donors.wealth -= 1
+            recipients = self.rng.choice(self.agents.ids.to_numpy(), size=len(donors))
+            self.agents.at[recipients].scatter_add(wealth=1)
+
+        def update(self):
+            self.record_model("total", int(self.agents.wealth.sum()))
+
+    run_dir = _run_dir("vectorized")
+    results = (
+        ColumnWealth({"n": args.n, "steps": args.steps, "seed": args.seed, "show_progress": False})
+        .cpu(mode="vectorized")
+        .run()
+    )
+    totals = [int(v) for v in results.model["total"].to_list()]
+    payload = {
+        "n": args.n,
+        "steps": args.steps,
+        "seed": args.seed,
+        "rows": int(results.model.height),
+        "agents": int(results.agents.height),
+        "totals": totals,
+        "wealth_sum": int(results.agents["wealth"].sum()),
+    }
+    out = EVIDENCE / "vectorized-run"
+    _write(out / "results.json", json.dumps(payload, indent=2) + "\n")
+    _write(run_dir / "results.json", json.dumps(payload, indent=2) + "\n")
+    print(json.dumps({k: payload[k] for k in payload if k != "totals"}, indent=2))
+    if payload["rows"] != args.steps or payload["agents"] != args.n:
+        return 1
+    if payload["wealth_sum"] != args.n * 10 or any(t != args.n * 10 for t in totals):
+        return 1
+    return 0
+
+
+def cmd_contract(_: argparse.Namespace) -> int:
+    import ambr as am
+
+    class OrderedGift(am.Model):
+        def setup(self):
+            self.add_agents(4, wealth=1)
+
+        def step(self):
+            self.agents.step()
+
+    class GiftAgent(am.Agent):
+        def setup(self):
+            self.wealth = 1
+
+        def step(self):
+            other = self.model.agents.random_agent()
+            other.wealth += 1
+            self.wealth -= 1
+
+    class RacingModel(am.Model):
+        def setup(self):
+            self.add_agents(8, agent_class=GiftAgent)
+
+        def step(self):
+            self.agents.step()
+
+    class OwnField(am.Model):
+        def setup(self):
+            self.add_agents(6, energy=3)
+
+        def step_vectorized(self):
+            self.agents.energy = self.agents.energy - 1
+
+    run_dir = _run_dir("contract")
+    clean = OwnField({"steps": 3, "seed": 1, "show_progress": False}).run(contract="check")
+    racing = RacingModel({"steps": 4, "seed": 1, "show_progress": False}).run(contract="check")
+    clean_certs = [
+        {"step": c.step, "ok": bool(c.ok), "violations": [v.kind for v in c.violations]}
+        for c in clean.contract
+    ]
+    race_certs = [
+        {"step": c.step, "ok": bool(c.ok), "violations": [v.kind for v in c.violations]}
+        for c in racing.contract
+    ]
+    payload = {
+        "clean_ok": all(c["ok"] for c in clean_certs) and len(clean_certs) == 3,
+        "clean": clean_certs,
+        "race_flagged": any(not c["ok"] for c in race_certs),
+        "race": race_certs,
+        "clean_energy": [int(v) for v in clean.agents["energy"].to_list()],
+    }
+    out = EVIDENCE / "contract-check"
+    _write(out / "results.json", json.dumps(payload, indent=2) + "\n")
+    _write(run_dir / "results.json", json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
+    if not payload["clean_ok"]:
+        return 1
+    if payload["clean_energy"] != [0, 0, 0, 0, 0, 0]:
+        return 1
+    return 0
+
+
+def cmd_population(_: argparse.Namespace) -> int:
+    import ambr as am
+
+    class BirthDeath(am.Model):
+        def setup(self):
+            self.add_agents(3, energy=1)
+            self.seen_during_step = None
+
+        def step_vectorized(self):
+            self.remove_agents(ids=[0])
+            self.spawn_agents(2, energy=5)
+            self.seen_during_step = sorted(int(i) for i in self.agents.ids.to_list())
+            self.record_model("during", len(self.seen_during_step))
+
+        def update(self):
+            self.record_model("after", int(len(self.agents)))
+            self.record_model(
+                "ids",
+                ",".join(str(int(i)) for i in sorted(self.agents.ids.to_list())),
+            )
+
+    run_dir = _run_dir("population")
+    model = BirthDeath({"steps": 1, "seed": 0, "show_progress": False})
+    results = model.run()
+    payload = {
+        "during_ids": model.seen_during_step,
+        "after_ids": sorted(int(i) for i in model.agents.ids.to_list()),
+        "after_energy": [int(v) for v in model.agents.energy.to_list()],
+        "recorded_during": int(results.model["during"][0]),
+        "recorded_after": int(results.model["after"][0]),
+        "recorded_ids": results.model["ids"][0],
+    }
+    out = EVIDENCE / "population-changes"
+    _write(out / "results.json", json.dumps(payload, indent=2) + "\n")
+    _write(run_dir / "results.json", json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
+    if payload["during_ids"] != [0, 1, 2]:
+        return 1
+    if payload["after_ids"] != [1, 2, 3, 4]:
+        return 1
+    if 0 in payload["after_ids"]:
+        return 1
+    return 0
+
+
+def cmd_animate(args: argparse.Namespace) -> int:
+    import ambr as am
+    import numpy as np
+
+    class ForestFireModel(am.Model):
+        def setup(self):
+            size = int(self.p.get("size", 12))
+            density = float(self.p.get("tree_density", 0.6))
+            self.size = size
+            occ = self.rng.random((size, size)) < density
+            ys, xs = np.nonzero(occ)
+            n = int(xs.size)
+            cond = np.zeros(n, dtype=np.int64)
+            for i, x in enumerate(xs):
+                if int(x) == 0:
+                    cond[i] = 1
+            self.add_agents(n, x=xs.astype(np.int64), y=ys.astype(np.int64), condition=cond)
+            self._index = {(int(x), int(y)): i for i, (x, y) in enumerate(zip(xs, ys))}
+
+        def step(self):
+            cond = self.agents.numpy("condition").copy()
+            xs = self.agents.numpy("x")
+            ys = self.agents.numpy("y")
+            burning_ids = np.flatnonzero(cond == 1)
+            if burning_ids.size == 0:
+                return
+            to_ignite = set()
+            for i in burning_ids:
+                x, y = int(xs[i]), int(ys[i])
+                for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                    j = self._index.get((x + dx, y + dy))
+                    if j is not None and cond[j] == 0:
+                        to_ignite.add(j)
+            cond[burning_ids] = 2
+            if to_ignite:
+                cond[list(to_ignite)] = 1
+            self.agents.set(condition=cond)
+
+        def update(self):
+            cond = self.agents.numpy("condition")
+            self.record_model("alive", int((cond == 0).sum()))
+            self.record_model("burning", int((cond == 1).sum()))
+            self.record_model("burned", int((cond == 2).sum()))
+
+    run_dir = _run_dir("animate")
+    html_path = run_dir / "forest_fire.html"
+    model = ForestFireModel(
+        {
+            "size": args.size,
+            "tree_density": 0.6,
+            "steps": args.steps,
+            "seed": 0,
+            "show_progress": False,
+        }
+    )
+    recording = am.animate(model, steps=args.steps, color="condition")
+    recording.save(str(html_path))
+    evidence_html = EVIDENCE / "animate-viewer" / "forest_fire.html"
+    evidence_html.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(html_path, evidence_html)
+    html = html_path.read_text(encoding="utf-8")
+    payload = {
+        "html": str(evidence_html),
+        "bytes": evidence_html.stat().st_size,
+        "has_canvas_or_webgl": ("canvas" in html.lower()) or ("webgl" in html.lower()) or ("three" in html.lower()),
+        "frames_hint": html.count("frame") + html.count("Frame"),
+        "model_rows": int(recording.results["model"].height) if recording.results is not None else None,
+    }
+    screenshot = EVIDENCE / "animate-viewer" / "forest_fire.png"
+    chrome = _chrome_path()
+    payload["chrome"] = chrome
+    payload["screenshot"] = None
+    payload["webgl_error"] = False
+    if screenshot.exists():
+        screenshot.unlink()
+    if chrome:
+        profile = run_dir / "chrome-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            chrome,
+            *_chrome_flags(profile),
+            "--window-size=1280,800",
+            f"--screenshot={screenshot}",
+            html_path.resolve().as_uri(),
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if screenshot.exists() and screenshot.stat().st_size > 0:
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        _, stderr = _stop_chrome(proc)
+        payload["chrome_exit"] = proc.returncode
+        payload["chrome_stderr"] = stderr[-500:]
+        if screenshot.exists() and screenshot.stat().st_size > 0:
+            payload["screenshot"] = str(screenshot)
+            payload["screenshot_bytes"] = screenshot.stat().st_size
+
+        dump_path = run_dir / "forest_fire.dom.html"
+        dump_profile = run_dir / "chrome-dump-profile"
+        dump_profile.mkdir(parents=True, exist_ok=True)
+        dump_cmd = [
+            chrome,
+            *_chrome_flags(dump_profile),
+            "--dump-dom",
+            html_path.resolve().as_uri(),
+        ]
+        with dump_path.open("w", encoding="utf-8") as dump_file:
+            dump_proc = subprocess.Popen(
+                dump_cmd, stdout=dump_file, stderr=subprocess.PIPE, text=True
+            )
+            dump_deadline = time.time() + 20
+            while time.time() < dump_deadline:
+                dump_file.flush()
+                if dump_path.exists() and dump_path.stat().st_size > 0:
+                    dumped_so_far = dump_path.read_text(encoding="utf-8", errors="replace")
+                    if "</html>" in dumped_so_far.lower():
+                        break
+                if dump_proc.poll() is not None:
+                    break
+                time.sleep(0.2)
+            _, dump_stderr = _stop_chrome(dump_proc)
+        payload["chrome_dump_exit"] = dump_proc.returncode
+        payload["chrome_dump_stderr"] = dump_stderr[-500:]
+        dumped = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.exists() else ""
+        rendered = _rendered_page_text(dumped)
+        payload["webgl_error"] = WEBGL_START_FAILURE in rendered
+        payload["player_started"] = (not payload["webgl_error"]) and ("<canvas" in dumped.lower())
+    _write(EVIDENCE / "animate-viewer" / "results.json", json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
+    if payload["bytes"] < 1000 or not payload["has_canvas_or_webgl"]:
+        return 1
+    if chrome and not payload["screenshot"]:
+        return 1
+    if chrome and payload["webgl_error"]:
+        return 1
+    if chrome and not payload.get("player_started"):
+        return 1
+    return 0
+
+
+def cmd_cleanup(_: argparse.Namespace) -> int:
+    if RUNS.exists():
+        shutil.rmtree(RUNS)
+    print(json.dumps({"removed_runs": str(RUNS), "evidence_kept": str(EVIDENCE)}))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="control-ambr")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor")
+    wealth = sub.add_parser("wealth")
+    wealth.add_argument("--n", type=int, default=1000)
+    wealth.add_argument("--steps", type=int, default=200)
+    wealth.add_argument("--seed", type=int, default=42)
+    vec = sub.add_parser("vectorized")
+    vec.add_argument("--n", type=int, default=1000)
+    vec.add_argument("--steps", type=int, default=20)
+    vec.add_argument("--seed", type=int, default=1)
+    sub.add_parser("contract")
+    sub.add_parser("population")
+    anim = sub.add_parser("animate")
+    anim.add_argument("--size", type=int, default=12)
+    anim.add_argument("--steps", type=int, default=8)
+    sub.add_parser("cleanup")
+
+    args = parser.parse_args()
+    commands = {
+        "doctor": cmd_doctor,
+        "wealth": cmd_wealth,
+        "vectorized": cmd_vectorized,
+        "contract": cmd_contract,
+        "population": cmd_population,
+        "animate": cmd_animate,
+        "cleanup": cmd_cleanup,
+    }
+    try:
+        return commands[args.cmd](args)
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
