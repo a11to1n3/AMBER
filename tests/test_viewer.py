@@ -1137,11 +1137,11 @@ def test_a_narrow_export_keeps_the_title_and_the_status_apart():
                   title="Population turnover and recovery")
     frame = np.asarray(list(_images(rec.document))[2], dtype=int)
     assert frame.shape[0] == 300 and frame.shape[1] == 400
+    # buffer_rgba stores the top of the frame in row 0, so the captions are in the first rows.
     ink = frame.min(axis=2) < 80
-    header = ink[-48:]
-    rows = np.flatnonzero(header.any(axis=1))
-    assert rows.size >= 2
-    # The title sits on the first line and the status on the second, so no row holds both.
-    title_rows = header[:, :180].any(axis=1)
-    status_rows = header[:, 220:].any(axis=1)
-    assert not np.any(title_rows & status_rows)
+    header = ink[:48]
+    title_rows = np.flatnonzero(header[:, :40].any(axis=1))
+    status_rows = np.flatnonzero(header[:, -40:].any(axis=1))
+    assert title_rows.size and status_rows.size
+    # The long title and the status do not fit on one line, so the status sits below the title.
+    assert title_rows.max() < status_rows.min()
