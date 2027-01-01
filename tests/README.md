@@ -61,7 +61,7 @@ pytest tests/test_model.py::TestModel::test_model_initialization
 pytest -v
 
 # Run with coverage
-pytest --cov=src/amber --cov-report=html
+pytest --cov=src/ambr --cov-report=html
 
 # Run only unit tests
 pytest -m unit

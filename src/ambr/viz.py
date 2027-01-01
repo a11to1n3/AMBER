@@ -35,16 +35,6 @@ def _require_mpl():
         )
 
 
-def _as_frame(obj: Any):
-    """Accept RunResults, mapping with 'model'/'agents', or a Polars/pandas frame."""
-    if obj is None:
-        raise ValueError("results/frame is None")
-    if hasattr(obj, "model") and not hasattr(obj, "columns"):
-        # RunResults-like
-        return obj
-    return obj
-
-
 def plot_timeseries(
     results: Any,
     columns: Optional[Sequence[str]] = None,
