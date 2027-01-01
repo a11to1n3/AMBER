@@ -300,10 +300,11 @@ def animate(
         bounds: ``[(xmin, xmax), (ymin, ymax)[, (zmin, zmax)]]``. Defaults to
             the grid, the model's space, or the recorded range.
         every: Record every ``every``-th step.
-        trails: Draw a fading line from each agent through its positions in
-            the last ``trails`` recorded frames.
+        trails: Draw a short fading trail from each agent through its positions
+            in the last ``trails`` recorded frames.
         cues: Mark the agents that entered since the previous recorded frame
-            with a ring, and those that left with a cross where they were.
+            with a small ring, and those that left with a small cross where
+            they were.
         chart: Model reporters to plot under the scene: names, ``False`` for
             none, or ``None`` for the first four numeric reporters.
         title: Title shown over the scene.
@@ -1074,9 +1075,9 @@ _EXPORT_NEEDS: Dict[str, List[Tuple[str, str, str]]] = {
              ("imageio_ffmpeg", "imageio-ffmpeg", "imageio[ffmpeg]")],
 }
 #: The marks of agents that entered and left, as in the player.
-_CUE_STYLES: Tuple[Dict[str, str], Dict[str, str]] = (
-    {"marker": "o", "facecolors": "none", "edgecolors": "#009E73"},
-    {"marker": "x", "c": "#D55E00"},
+_CUE_STYLES: Tuple[Dict[str, Any], Dict[str, Any]] = (
+    {"marker": "o", "facecolors": "none", "edgecolors": "#009E73", "alpha": 0.72},
+    {"marker": "x", "c": "#D55E00", "alpha": 0.72},
 )
 
 
@@ -1158,7 +1159,7 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
     right = np.cross([0.0, 0.0, 1.0], back) / np.linalg.norm(back[:2])
     camera = np.array([right, np.cross(back, right), back])
     half_angle = math.radians(20)
-    distance = 1.05 * np.linalg.norm(extent) / 2 / math.sin(half_angle)
+    distance = (1.12 if doc.get("cues") else 1.05) * np.linalg.norm(extent) / 2 / math.sin(half_angle)
 
     def project(points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """Pixel coordinates, and the pixels per world unit at each point."""
@@ -1167,7 +1168,8 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             at = at @ camera.T
             scale = scene / 2 / math.tan(half_angle) / (distance - at[:, 2])
         else:
-            scale = np.full(len(at), min(width / extent[0], scene / extent[1]) / 1.06)
+            pad = 1.14 if doc.get("cues") else 1.06
+            scale = np.full(len(at), min(width / extent[0], scene / extent[1]) / pad)
         return at[:, :2] * scale[:, None] + [width / 2, scene / 2], scale
 
     corners = np.array(np.meshgrid(*bounds)).reshape(dims, -1).T
@@ -1215,8 +1217,9 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             older[row] = positions(before["pos"])[there]
             older[np.isnan(newer)] = np.nan  # a trail stops at a frame that lacks the agent
             drawn = ~np.isnan(older[:, 0])
-            lines(np.stack([newer[drawn], older[drawn]], axis=1), colors=rgb[drawn], linewidths=1.5,
-                  alpha=0.9 * (1 - age / doc["trails"]), zorder=2)
+            fade = (1 - age / doc["trails"]) ** 1.4
+            lines(np.stack([newer[drawn], older[drawn]], axis=1), colors=rgb[drawn], linewidths=1.0,
+                  alpha=0.62 * fade, zorder=2)
             newer = older
 
         at, scale = project(pos)
@@ -1231,8 +1234,8 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             for g, other, style, word in zip((f, before), (before, f), _CUE_STYLES, ("new", "gone")):
                 changed = ~np.isin(blobs[g["ids"]], blobs[other["ids"]])
                 at, scale = project(positions(g["pos"])[changed])
-                wide = np.maximum(1.8 * sizes(g)[changed] * scale, 10)
-                axes.scatter(*at.T, s=(0.8 * wide) ** 2, linewidths=0.12 * wide, zorder=4, **style)
+                wide = np.maximum(1.15 * sizes(g)[changed] * scale, 4)
+                axes.scatter(*at.T, s=(0.9 * wide) ** 2, linewidths=0.08 * wide, zorder=4, **style)
                 status += f" · {changed.sum():,} {word}"
 
         for x, side, words, weight in ((10, "left", doc["title"], "bold"),

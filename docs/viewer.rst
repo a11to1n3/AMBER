@@ -94,12 +94,13 @@ without agents play like any other, and later agents have new ids.
    am.animate(model, trails=10, cues=True)
 
 ``cues=True`` marks the agents that entered since the previous recorded frame
-with a green ring and those that left with an orange cross where they were, and
-counts both next to the number of agents. An agent that loses or gets its
-position counts as one that left or entered. ``trails=k`` draws a fading line
-from each agent through its positions in the last ``k`` recorded frames. A
-trail goes with its agent, and joins recorded positions by straight lines, also
-when an agent crosses the edge of a periodic space.
+with a small green ring and those that left with a small orange cross where
+they were, and counts both next to the number of agents. The marks stay inside
+the view, including next to the edge of the drawn area. An agent that loses or
+gets its position counts as one that left or entered. ``trails=k`` draws a
+short fading trail from each agent through its positions in the last ``k``
+recorded frames. A trail goes with its agent, and joins recorded positions by
+straight lines, also when an agent crosses the edge of a periodic space.
 
 Both are drawn from the ids and positions that a recording holds anyway, so they
 do not make it larger. Ids that do not fit in 32 bits are not recorded, and the

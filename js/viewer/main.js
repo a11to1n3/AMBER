@@ -67,7 +67,7 @@ void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(p, p);
   if (uShape != 1 && r2 > 1.0) discard;
-  if (uShape == 3 && r2 < 0.6 || uShape == 4 && abs(abs(p.x) - abs(p.y)) > 0.3) discard;
+  if (uShape == 3 && r2 < 0.74 || uShape == 4 && abs(abs(p.x) - abs(p.y)) > 0.16) discard;
   vec3 c = vColor;
   if (uShape == 2) {
     vec3 n = vec3(p.x, -p.y, sqrt(max(1.0 - r2, 0.0)));
@@ -468,9 +468,10 @@ class Player {
         fragmentShader: FRAGMENT,
         // The scale is the agents' own uniform, which follows the zoom.
         uniforms: { ...this.material.uniforms,
-          uMinPx: { value: 10 * this.renderer.getPixelRatio() },
+          uMinPx: { value: 4 * this.renderer.getPixelRatio() },
           uShape: { value: SHAPES[shape] } },
-        transparent: true, // only to be drawn after the agents
+        transparent: true,
+        opacity: 0.72,
       }));
       marks.frustumCulled = false;
       marks.renderOrder = 2;
@@ -504,13 +505,13 @@ class Player {
     const [ex, ey, ez] = this.extent;
     if (this.dims === 3) {
       const radius = 0.5 * Math.sqrt(ex * ex + ey * ey + ez * ez);
-      const dist = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.05;
+      const dist = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * (this.cues ? 1.12 : 1.05);
       const dir = new THREE.Vector3(1.0, -1.4, 0.9).normalize();
       this.camera.position.set(cx + dir.x * dist, cy + dir.y * dist, cz + dir.z * dist);
       this.camera.near = dist / 1000;
       this.camera.far = dist * 100;
     } else {
-      const margin = 1.06;
+      const margin = this.cues ? 1.14 : 1.06;
       const half = Math.max(ey / 2, (ex / 2) * (h / w)) * margin;
       this.camera.top = half;
       this.camera.bottom = -half;
@@ -534,6 +535,11 @@ class Player {
       this.material.uniforms.uScale.value = (hPx * this.camera.zoom) / (this.camera.top - this.camera.bottom);
     }
     this.material.uniforms.uMinPx.value = 1.5 * this.renderer.getPixelRatio();
+    if (this.cues) {
+      for (const marks of Object.values(this.cues)) {
+        marks.material.uniforms.uMinPx.value = 4 * this.renderer.getPixelRatio();
+      }
+    }
   }
 
   blob(ref) {
@@ -578,7 +584,8 @@ class Player {
       const ids = this.blob(f.ids);
       const at = this.framePositions(f);
       const older = new Float32Array(this.n * 3).fill(NaN);
-      const alpha = Math.round(230 * (1 - age / this.trailLength));
+      const near = Math.round(190 * (1 - age / this.trailLength) ** 1.4);
+      const far = Math.round(190 * (1 - (age + 1) / this.trailLength) ** 1.4);
       for (let k = 0; k < f.n; k++) {
         const i = row.get(ids[k]);
         if (i === undefined || Number.isNaN(newer[i * 3])) continue;
@@ -589,8 +596,8 @@ class Player {
           acolor.array[count * 4 + d] = this.colors[i * 3 + d];
           acolor.array[count * 4 + 4 + d] = this.colors[i * 3 + d];
         }
-        acolor.array[count * 4 + 3] = alpha;
-        acolor.array[count * 4 + 7] = alpha;
+        acolor.array[count * 4 + 3] = near;
+        acolor.array[count * 4 + 7] = far;
         count += 2;
       }
       newer = older;
@@ -612,7 +619,7 @@ class Player {
       this.blob(f.ids).forEach((id, i) => {
         if (known.has(id)) return;
         position.array.set(at.subarray(i * 3, i * 3 + 3), count * 3);
-        asize.array[count] = 1.8 * this.sizeOf(f, i);
+        asize.array[count] = 1.15 * this.sizeOf(f, i);
         count += 1;
       });
       position.needsUpdate = true;

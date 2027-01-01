@@ -513,7 +513,8 @@ def test_trails_join_the_last_positions_of_the_same_agent():
     assert lines[6] == [(1.5, 0.5, 0.5), (1.5, 0.5, 2.5)]
     assert lines[7] == lines[2]  # whichever frame was shown before
     alpha = np.reshape(played["states"][2]["trails"]["colors"], (-1, 2, 4))[:, :, 3]
-    assert (alpha[:2] > alpha[2:]).all()  # older lines are fainter
+    assert (alpha[:, 0] > alpha[:, 1]).all()  # each segment fades toward the older end
+    assert alpha[0].mean() > alpha[-1].mean()  # older segments are fainter
 
 
 class Hidden(am.Model):
@@ -953,9 +954,12 @@ def test_exports_draw_the_trails_and_cues_of_the_player():
     assert drawn[2].any(axis=1).sum() <= 6
     hidden = (images(Hidden) != images(Hidden, trails=9)).any(axis=3)
     assert runs(hidden[4].any(axis=0)) == 1  # nothing from before the step without a position
-    for color, marked in (((0, 158, 115), [2, 5]), ((213, 94, 0), [2, 3])):
-        drawn = [(np.abs(image - color).max(axis=2) < 3).any() for image in cues]
-        assert np.flatnonzero(drawn).tolist() == marked
+    green = [((im[:, :, 1] > im[:, :, 0] + 20) & (im[:, :, 1] > im[:, :, 2])
+              & (im[:, :, 1] > 70)).any() for im in cues]
+    orange = [((im[:, :, 0] > 120) & (im[:, :, 1] < 150) & (im[:, :, 2] < 90)
+               & (im[:, :, 0] > im[:, :, 1] + 20)).any() for im in cues]
+    assert np.flatnonzero(green).tolist() == [2, 5]
+    assert np.flatnonzero(orange).tolist() == [2, 3]
 
 
 def test_an_mp4_is_written(tmp_path):
