@@ -898,14 +898,16 @@ def _trail_ends(start: np.ndarray, end: np.ndarray, bounds: np.ndarray,
     if not crossed.any():
         return [(start, end)]
     leave = 1.0
-    for d in np.flatnonzero(crossed):
+    for axis in np.flatnonzero(crossed):
+        d = int(axis)
         edge = bounds[d, 1] if wrapped[d] > 0 else bounds[d, 0]
         if wrapped[d] != 0:
             leave = min(leave, float((edge - start[d]) / wrapped[d]))
     leave = min(max(leave, 0.0), 1.0)
     exit_at = start + leave * wrapped
     entry = exit_at.copy()
-    for d in np.flatnonzero(crossed):
+    for axis in np.flatnonzero(crossed):
+        d = int(axis)
         entry[d] = bounds[d, 0] if wrapped[d] > 0 else bounds[d, 1]
     return [(start, exit_at), (entry, end)]
 
