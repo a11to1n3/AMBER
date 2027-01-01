@@ -123,6 +123,8 @@ function state(player) {
       entered: drawn(player.cues.entered.geometry, 'position'),
       left: drawn(player.cues.left.geometry, 'position'),
     } : null,
+    cueMinPx: player.cues ? player.cues.entered.material.uniforms.uMinPx.value : null,
+    cueOpacity: player.cues ? player.cues.entered.material.opacity : null,
     status: player.status.textContent,
     tip: player.tip.style.display === 'block' ? player.tip.textContent : null,
   };

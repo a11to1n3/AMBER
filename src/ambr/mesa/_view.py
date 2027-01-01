@@ -107,16 +107,20 @@ def _environment(value: Any) -> tuple[str | None, Any]:
         return "network", SimpleNamespace(graph=value.G)
     if hasattr(value, "all_cells") and hasattr(value, "dimensions"):
         size = tuple(int(width) for width in value.dimensions)
-        return "grid", SimpleNamespace(dimensions=size, width=size[0], height=size[-1])
+        return "grid", SimpleNamespace(dimensions=size, width=size[0], height=size[-1],
+                                       torus=bool(getattr(value, "torus", False)))
     if hasattr(value, "active_agents") and hasattr(value, "dimensions"):
         bounds = [(float(low), float(high)) for low, high in np.asarray(value.dimensions)]
-        return "space", SimpleNamespace(dimensions=len(bounds), bounds=bounds)
+        return "space", SimpleNamespace(dimensions=len(bounds), bounds=bounds,
+                                        torus=bool(getattr(value, "torus", False)))
     if hasattr(value, "x_min") and hasattr(value, "y_max"):
         bounds = [(value.x_min, value.x_max), (value.y_min, value.y_max)]
-        return "space", SimpleNamespace(dimensions=2, bounds=bounds)
+        return "space", SimpleNamespace(dimensions=2, bounds=bounds,
+                                        torus=bool(getattr(value, "torus", False)))
     if hasattr(value, "out_of_bounds") and hasattr(value, "width"):
         size = (int(value.width), int(value.height))
-        return "grid", SimpleNamespace(dimensions=size, width=size[0], height=size[1])
+        return "grid", SimpleNamespace(dimensions=size, width=size[0], height=size[1],
+                                       torus=bool(getattr(value, "torus", False)))
     return None, None
 
 

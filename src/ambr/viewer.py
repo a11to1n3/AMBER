@@ -232,6 +232,7 @@ def animate(
     every: int = 1,
     trails: int = 0,
     cues: bool = False,
+    periodic: Union[None, bool, Sequence[bool]] = None,
     chart: Union[None, bool, Sequence[str]] = None,
     title: Optional[str] = None,
     height: int = 600,
@@ -305,6 +306,12 @@ def animate(
         cues: Mark the agents that entered since the previous recorded frame
             with a small ring, and those that left with a small cross where
             they were.
+        periodic: Which axes wrap, so a trail splits at that edge instead of
+            crossing the view. ``True`` or ``False`` sets every axis; a
+            sequence sets them one by one. Defaults to the ``torus`` of the
+            model's :class:`~ambr.GridEnvironment` or
+            :class:`~ambr.SpaceEnvironment`. A long move on an axis that does
+            not wrap stays one straight line.
         chart: Model reporters to plot under the scene: names, ``False`` for
             none, or ``None`` for the first four numeric reporters.
         title: Title shown over the scene.
@@ -322,6 +329,9 @@ def animate(
         raise ValueError("every must be >= 1")
     if trails < 0:
         raise ValueError("trails must be >= 0")
+    if periodic is not None and not isinstance(periodic, (bool, np.bool_)) and (
+            isinstance(periodic, (str, bytes)) or not isinstance(periodic, Sequence)):
+        raise ValueError("periodic must be a bool or one bool per axis")
     if theme not in ("auto", "light", "dark"):
         raise ValueError("theme must be 'auto', 'light' or 'dark'")
     _check_colors("palette", palette)
@@ -371,6 +381,11 @@ def animate(
     document["theme"] = theme
     if trails:
         document["trails"] = int(trails)
+        axes = _periodic_axes(recorder, int(document["dims"]), periodic)
+        if any(axes):
+            document["periodic"] = axes
+    elif periodic is not None:
+        _periodic_axes(recorder, int(document["dims"]), periodic)
     if cues:
         document["cues"] = True
     recording = Recording(document=document, results=results)
@@ -842,6 +857,59 @@ def _chart(results: Any, chart: Union[None, bool, Sequence[str]]) -> Optional[Di
             "values": [[clean(v) for v in table[c].to_list()] for c in names]}
 
 
+def _periodic_axes(rec: _Recorder, dims: int,
+                   periodic: Union[None, bool, Sequence[bool]]) -> List[bool]:
+    """Which axes wrap: the caller's choice, else the model's torus."""
+    if periodic is None:
+        flags = [False] * dims
+        grid = rec.envs.get("grid")
+        space = rec.envs.get("space")
+        if dims == 2 and grid is not None and getattr(grid, "torus", False):
+            flags = [True, True]
+        if space is not None and getattr(space, "torus", False):
+            flags = [True] * dims
+        return flags
+    if isinstance(periodic, (bool, np.bool_)):
+        return [bool(periodic)] * dims
+    flags = [bool(flag) for flag in periodic]
+    if len(flags) != dims:
+        raise ValueError(f"periodic needs {dims} flags, one per axis")
+    return flags
+
+
+def _trail_ends(start: np.ndarray, end: np.ndarray, bounds: np.ndarray,
+                periodic: Sequence[bool]) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """The straight pieces of a trail, split where a periodic axis wraps."""
+    start = np.asarray(start, dtype=float)
+    end = np.asarray(end, dtype=float)
+    bounds = np.asarray(bounds, dtype=float)
+    span = bounds[:, 1] - bounds[:, 0]
+    wrapped = end - start
+    crossed = np.zeros(len(start), dtype=bool)
+    for d, wraps in enumerate(periodic):
+        if not wraps or span[d] <= 0:
+            continue
+        if wrapped[d] > span[d] / 2:
+            wrapped[d] -= span[d]
+            crossed[d] = True
+        elif wrapped[d] < -span[d] / 2:
+            wrapped[d] += span[d]
+            crossed[d] = True
+    if not crossed.any():
+        return [(start, end)]
+    leave = 1.0
+    for d in np.flatnonzero(crossed):
+        edge = bounds[d, 1] if wrapped[d] > 0 else bounds[d, 0]
+        if wrapped[d] != 0:
+            leave = min(leave, float((edge - start[d]) / wrapped[d]))
+    leave = min(max(leave, 0.0), 1.0)
+    exit_at = start + leave * wrapped
+    entry = exit_at.copy()
+    for d in np.flatnonzero(crossed):
+        entry[d] = bounds[d, 0] if wrapped[d] > 0 else bounds[d, 1]
+    return [(start, exit_at), (entry, end)]
+
+
 def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,
             labels: Optional[Mapping[Any, str]], cmap: Optional[str],
             vmin: Optional[float], vmax: Optional[float], size: Union[None, float, str],
@@ -1076,8 +1144,8 @@ _EXPORT_NEEDS: Dict[str, List[Tuple[str, str, str]]] = {
 }
 #: The marks of agents that entered and left, as in the player.
 _CUE_STYLES: Tuple[Dict[str, Any], Dict[str, Any]] = (
-    {"marker": "o", "facecolors": "none", "edgecolors": "#009E73", "alpha": 0.72},
-    {"marker": "x", "c": "#D55E00", "alpha": 0.72},
+    {"marker": "o", "facecolors": "none", "edgecolors": "#009E73", "alpha": 0.95},
+    {"marker": "x", "c": "#D55E00", "alpha": 0.95},
 )
 
 
@@ -1130,6 +1198,23 @@ def _rgb_table(spec: Mapping[str, Any]) -> np.ndarray:
     return np.array([_rgb(c) for c in [*colors, *([spec["missing"]] if "missing" in spec else [])]])
 
 
+def _text_width(words: str, weight: str) -> float:
+    """Width of export caption text, in pixels at 72 dpi."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(2, 1), dpi=72)
+    canvas = FigureCanvasAgg(figure)
+    artist = figure.text(0, 0, words.replace("$", r"\$"), weight=weight, size=13)
+    canvas.draw()
+    return float(artist.get_window_extent(canvas.get_renderer()).width)
+
+
+def _captions_fit(width: int, title: str, status: str) -> bool:
+    """Whether the title and the status share the top line without touching."""
+    return _text_width(title, "bold") + _text_width(status, "normal") + 28 <= width
+
+
 def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
     """Draw every frame as an RGB image, in the view that the player opens with."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -1149,10 +1234,11 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             return np.full(f["n"], size["base"])
         return size["min"] + blobs[f["size"]] / 255.0 * (size["max"] - size["min"])
 
-    # Video encoders need even sizes. The title and the step take the top 30 pixels.
+    # Video encoders need even sizes. The title and the step take the top of the frame.
     height = max(int(doc["height"]), 100) // 2 * 2
-    scene = height - 30
     aspect = 4 / 3 if dims == 3 else min(extent[0] / extent[1], 2)
+    header = 30
+    scene = height - header
     width = max(int(scene * aspect), 400) // 2 * 2  # the text needs some room
     # The camera of a 3D view: to its right, up, and back from the scene.
     back = np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9])
@@ -1179,6 +1265,20 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
     cell_colors = _rgb_table(cells["color"]) if cells else None
     nodes = positions(doc["nodes"]["pos"]) if doc["nodes"] else None
     named = all("ids" in f for f in frames)
+    periodic = list(doc.get("periodic") or [False] * dims)
+    captions = []
+    for number, f in enumerate(frames):
+        words = f"t = {f['t']} · {f['n']:,} agents"
+        if named and doc.get("cues"):
+            before = frames[max(number - 1, 0)]
+            entered = int((~np.isin(blobs[f["ids"]], blobs[before["ids"]])).sum())
+            left = int((~np.isin(blobs[before["ids"]], blobs[f["ids"]])).sum())
+            words += f" · {entered:,} new · {left:,} gone"
+        captions.append(words)
+    if any(not _captions_fit(width, doc["title"], words) for words in captions):
+        header = 48
+        scene = height - header
+        width = max(int(scene * aspect), 400) // 2 * 2
 
     ground: Any = _rgb(doc["background"] or ("#1c1c1e" if doc.get("theme") == "dark" else "#ffffff"))
     light = max(ground) + min(ground) > 1
@@ -1218,8 +1318,13 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
             older[np.isnan(newer)] = np.nan  # a trail stops at a frame that lacks the agent
             drawn = ~np.isnan(older[:, 0])
             fade = (1 - age / doc["trails"]) ** 1.4
-            lines(np.stack([newer[drawn], older[drawn]], axis=1), colors=rgb[drawn], linewidths=1.0,
-                  alpha=0.62 * fade, zorder=2)
+            pieces, shades = [], []
+            for i in np.flatnonzero(drawn):
+                for start, end in _trail_ends(newer[i], older[i], bounds, periodic):
+                    pieces.append((start, end))
+                    shades.append(rgb[i])
+            if pieces:
+                lines(pieces, colors=shades, linewidths=1.0, alpha=0.62 * fade, zorder=2)
             newer = older
 
         at, scale = project(pos)
@@ -1239,13 +1344,17 @@ def _images(doc: Mapping[str, Any]) -> Iterator[np.ndarray]:
                 if not np.any(changed):
                     continue
                 at, scale = project(positions(g["pos"])[changed])
-                wide = np.maximum(1.15 * sizes(g)[changed] * scale, 4)
-                axes.scatter(*at.T, s=(0.9 * wide) ** 2, linewidths=0.08 * wide, zorder=4, **style)
+                wide = np.maximum(1.15 * sizes(g)[changed] * scale, 9)
+                axes.scatter(*at.T, s=(0.9 * wide) ** 2, linewidths=np.maximum(1.5, 0.16 * wide),
+                             zorder=4, **style)
 
-        for x, side, words, weight in ((10, "left", doc["title"], "bold"),
-                                       (width - 10, "right", status, "normal")):
+        title_y = height - (16 if header == 48 else 15)
+        status_y = height - (34 if header == 48 else 15)
+        for x, side, words, weight, y in (
+                (10, "left", doc["title"], "bold", title_y),
+                (width - 10, "right", status, "normal", status_y)):
             # matplotlib would read text between dollar signs as mathematics.
-            axes.text(x, height - 15, words.replace("$", r"\$"), ha=side, va="center",
+            axes.text(x, y, words.replace("$", r"\$"), ha=side, va="center",
                       weight=weight, size=13, color=text, zorder=5)
         axes.set_xlim(0, width)
         axes.set_ylim(0, height)

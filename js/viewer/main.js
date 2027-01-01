@@ -52,22 +52,30 @@ uniform float uScale;
 uniform float uPerspective;
 uniform float uMinPx;
 varying vec3 vColor;
+varying float vPointSize;
 void main() {
   vColor = acolor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float px = uPerspective > 0.5 ? asize * uScale / max(-mv.z, 1e-6) : asize * uScale;
   gl_PointSize = max(px, uMinPx);
+  vPointSize = gl_PointSize;
 }`;
 
 const FRAGMENT = `
 uniform int uShape;
 varying vec3 vColor;
+varying float vPointSize;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(p, p);
   if (uShape != 1 && r2 > 1.0) discard;
-  if (uShape == 3 && r2 < 0.74 || uShape == 4 && abs(abs(p.x) - abs(p.y)) > 0.16) discard;
+  // Keep at least 1.6 px of stroke, even when the ring is only a few pixels across.
+  float stroke = max(0.28, 3.2 / max(vPointSize, 1.0));
+  float inner = 1.0 - stroke;
+  if (uShape == 3 && r2 < inner * inner) discard;
+  float arm = max(0.22, 2.4 / max(vPointSize, 1.0));
+  if (uShape == 4 && abs(abs(p.x) - abs(p.y)) > arm) discard;
   vec3 c = vColor;
   if (uShape == 2) {
     vec3 n = vec3(p.x, -p.y, sqrt(max(1.0 - r2, 0.0)));
@@ -93,6 +101,43 @@ void main() {
 const TRAIL_FRAGMENT = `
 varying vec4 vColor;
 void main() { gl_FragColor = vColor; }`;
+
+// Split a trail where a configured periodic axis wraps. A long move on an axis
+// that does not wrap stays one piece, even when it crosses half the view.
+function trailPieces(start, end, bounds, periodic) {
+  const wrapped = [];
+  const crossed = [];
+  let any = false;
+  for (let d = 0; d < bounds.length; d++) {
+    let delta = end[d] - start[d];
+    crossed[d] = false;
+    const span = bounds[d][1] - bounds[d][0];
+    if (periodic[d] && span > 0 && delta > span / 2) {
+      delta -= span;
+      crossed[d] = true;
+      any = true;
+    } else if (periodic[d] && span > 0 && delta < -span / 2) {
+      delta += span;
+      crossed[d] = true;
+      any = true;
+    }
+    wrapped[d] = delta;
+  }
+  if (!any) return [[start, end]];
+  let leave = 1;
+  for (let d = 0; d < bounds.length; d++) {
+    if (!crossed[d] || wrapped[d] === 0) continue;
+    const edge = wrapped[d] > 0 ? bounds[d][1] : bounds[d][0];
+    leave = Math.min(leave, (edge - start[d]) / wrapped[d]);
+  }
+  leave = Math.min(Math.max(leave, 0), 1);
+  const exitAt = start.map((value, d) => (d < wrapped.length ? value + leave * wrapped[d] : value));
+  const entry = exitAt.slice();
+  for (let d = 0; d < bounds.length; d++) {
+    if (crossed[d]) entry[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+  }
+  return [[start, exitAt], [entry, end]];
+}
 
 function el(tag, cls, parent, text) {
   const node = document.createElement(tag);
@@ -435,7 +480,8 @@ class Player {
   }
 
   buildTrails(capacity) {
-    const ends = capacity * this.trailLength * 2;
+    // A wrap on a periodic axis splits one step into two pieces.
+    const ends = capacity * this.trailLength * 4;
     const attribute = (array, size, normalized) => new THREE.BufferAttribute(array, size, normalized)
       .setUsage(THREE.DynamicDrawUsage);
     this.trailGeometry = new THREE.BufferGeometry();
@@ -468,10 +514,10 @@ class Player {
         fragmentShader: FRAGMENT,
         // The scale is the agents' own uniform, which follows the zoom.
         uniforms: { ...this.material.uniforms,
-          uMinPx: { value: 4 * this.renderer.getPixelRatio() },
+          uMinPx: { value: 9 * this.renderer.getPixelRatio() },
           uShape: { value: SHAPES[shape] } },
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.95,
       }));
       marks.frustumCulled = false;
       marks.renderOrder = 2;
@@ -537,7 +583,7 @@ class Player {
     this.material.uniforms.uMinPx.value = 1.5 * this.renderer.getPixelRatio();
     if (this.cues) {
       for (const marks of Object.values(this.cues)) {
-        marks.material.uniforms.uMinPx.value = 4 * this.renderer.getPixelRatio();
+        marks.material.uniforms.uMinPx.value = 9 * this.renderer.getPixelRatio();
       }
     }
   }
@@ -571,14 +617,26 @@ class Player {
   }
 
   // Join each agent's position to its positions in the frames before, fading with age. A trail
-  // stops at a frame that lacks the agent.
+  // stops at a frame that lacks the agent. On a periodic axis it splits at the edge.
   showTrails() {
-    const { frames } = this.data;
+    const { frames, bounds } = this.data;
+    const periodic = this.data.periodic || [];
     const { position, acolor } = this.trailGeometry.attributes;
     const row = new Map();
     this.blob(frames[this.frame].ids).forEach((id, i) => row.set(id, i));
     let count = 0;
     let newer = this.positions;
+    const write = (from, to, color, near, far) => {
+      for (let d = 0; d < 3; d++) {
+        position.array[count * 3 + d] = from[d];
+        position.array[count * 3 + 3 + d] = to[d];
+        acolor.array[count * 4 + d] = color[d];
+        acolor.array[count * 4 + 4 + d] = color[d];
+      }
+      acolor.array[count * 4 + 3] = near;
+      acolor.array[count * 4 + 7] = far;
+      count += 2;
+    };
     for (let age = 0; age < this.trailLength && age < this.frame; age++) {
       const f = frames[this.frame - 1 - age];
       const ids = this.blob(f.ids);
@@ -589,16 +647,13 @@ class Player {
       for (let k = 0; k < f.n; k++) {
         const i = row.get(ids[k]);
         if (i === undefined || Number.isNaN(newer[i * 3])) continue;
-        for (let d = 0; d < 3; d++) {
-          older[i * 3 + d] = at[k * 3 + d];
-          position.array[count * 3 + d] = newer[i * 3 + d];
-          position.array[count * 3 + 3 + d] = at[k * 3 + d];
-          acolor.array[count * 4 + d] = this.colors[i * 3 + d];
-          acolor.array[count * 4 + 4 + d] = this.colors[i * 3 + d];
+        const start = [newer[i * 3], newer[i * 3 + 1], newer[i * 3 + 2]];
+        const end = [at[k * 3], at[k * 3 + 1], at[k * 3 + 2]];
+        for (let d = 0; d < 3; d++) older[i * 3 + d] = end[d];
+        const color = [this.colors[i * 3], this.colors[i * 3 + 1], this.colors[i * 3 + 2]];
+        for (const [from, to] of trailPieces(start, end, bounds, periodic)) {
+          write(from, to, color, near, far);
         }
-        acolor.array[count * 4 + 3] = near;
-        acolor.array[count * 4 + 7] = far;
-        count += 2;
       }
       newer = older;
     }

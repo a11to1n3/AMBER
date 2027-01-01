@@ -100,7 +100,10 @@ the view, including next to the edge of the drawn area. An agent that loses or
 gets its position counts as one that left or entered. ``trails=k`` draws a
 short fading trail from each agent through its positions in the last ``k``
 recorded frames. A trail goes with its agent, and joins recorded positions by
-straight lines, also when an agent crosses the edge of a periodic space.
+straight lines. When an axis wraps, the trail splits at that edge and continues
+from the opposite edge. The wrap comes from ``periodic=``, or from the
+``torus`` of the model's grid or space. A long move on an axis that does not
+wrap stays one line.
 
 Both are drawn from the ids and positions that a recording holds anyway, so they
 do not make it larger. Ids that do not fit in 32 bits are not recorded, and the

@@ -1032,3 +1032,116 @@ def test_docs_example_records_the_forest_fire():
     assert recording.frames == 81 and doc["grid"] == [60, 60]
     assert doc["color"]["labels"] == ["tree", "burning", "burned"]
     assert set(doc["chart"]["names"]) == {"burning", "burned"}
+
+
+def _trail_segments(state):
+    return np.reshape(state["trails"]["positions"], (-1, 2, 3))
+
+
+def _segment_lengths(segments):
+    return np.linalg.norm(segments[:, 0, :2] - segments[:, 1, :2], axis=1)
+
+
+class LongMove(am.Model):
+    """One agent that crosses most of a bounded view in a single step."""
+
+    def setup(self):
+        self.add_agents(1, x=[1.0], y=[1.0])
+
+    def step(self):
+        self.agents.set(x=[8.0])
+
+
+class WrapMove(am.Model):
+    """One agent that steps across the edge of a periodic grid."""
+
+    def setup(self):
+        self.grid = am.GridEnvironment(self, 10, torus=True)
+        self.add_agents(1, x=[9.0], y=[4.0])
+
+    def step(self):
+        self.agents.set(x=[0.0])
+
+
+def test_a_long_move_stays_one_trail_when_the_view_does_not_wrap():
+    rec = animate(LongMove({"seed": 1}), steps=1, trails=1, bounds=[(0, 10), (0, 10)])
+    assert "periodic" not in rec.document
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 1
+    assert _segment_lengths(segments)[0] == pytest.approx(7.0, abs=1e-3)
+
+
+def test_a_periodic_trail_splits_at_the_configured_edge():
+    rec = animate(WrapMove({"seed": 1}), steps=1, trails=1)
+    assert rec.document["periodic"] == [True, True]
+    plain = animate(WrapMove({"seed": 1}), steps=1, trails=1, periodic=False)
+    assert "periodic" not in plain.document
+    straight = play(plain, ["show", 1])["states"][1]
+    assert len(_trail_segments(straight)) == 1
+    assert _segment_lengths(_trail_segments(straight))[0] == pytest.approx(9.0, abs=1e-3)
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 2
+    assert (_segment_lengths(segments) < 2).all()
+    xs = np.sort(segments[:, :, 0].ravel())
+    assert xs[0] == pytest.approx(0.0, abs=1e-3) and xs[-1] == pytest.approx(10.0, abs=1e-3)
+
+
+def test_wolf_sheep_trails_split_at_the_wrapped_grid():
+    example = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "wolf_sheep.py"))
+    model = example["WolfSheepModel"]({"seed": 1, "show_progress": False})
+    rec = animate(
+        model, steps=24, size=0.35, trails=10, cues=True, periodic=True,
+        color=lambda table: np.isin(table["id"].to_numpy(), example["wolf_ids"](model)),
+        palette={False: "#3b6fb6", True: "#d9822b"},
+        grid=(model.p.size, model.p.size),
+        title="Wolf-sheep predation",
+    )
+    assert rec.document["periodic"] == [True, True]
+    played = play(rec, ["show", 14])
+    assert played["errors"] == []
+    state = played["states"][1]
+    assert state["status"] == "151 agents · 5 new · 7 gone"
+    segments = _trail_segments(state)
+    # A one-cell step is at most a diagonal; a wrap drawn straight across is about 39.
+    assert (_segment_lengths(segments) < 2.5).all()
+    assert state["cueMinPx"] >= 9 and state["cueOpacity"] >= 0.9
+    assert len(state["cues"]["entered"]) == 5 * 3
+
+
+def test_small_birth_rings_stay_visible_in_the_export():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _images
+
+    example = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "wolf_sheep.py"))
+    model = example["WolfSheepModel"]({"seed": 1, "show_progress": False})
+    rec = animate(
+        model, steps=14, size=0.35, cues=True, height=200,
+        color=lambda table: np.isin(table["id"].to_numpy(), example["wolf_ids"](model)),
+        palette={False: "#3b6fb6", True: "#d9822b"},
+        grid=(model.p.size, model.p.size),
+    )
+    frame = np.asarray(list(_images(rec.document))[14], dtype=int)
+    green = (frame[:, :, 1] > frame[:, :, 0] + 20) & (frame[:, :, 1] > frame[:, :, 2]) & (frame[:, :, 1] > 70)
+    assert int(green.sum()) >= 20
+
+
+def test_a_narrow_export_keeps_the_title_and_the_status_apart():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _images
+
+    rec = animate(Turnover({"seed": 1}), steps=2, height=300, cues=True,
+                  title="Population turnover and recovery")
+    frame = np.asarray(list(_images(rec.document))[2], dtype=int)
+    assert frame.shape[0] == 300 and frame.shape[1] == 400
+    ink = frame.min(axis=2) < 80
+    header = ink[-48:]
+    rows = np.flatnonzero(header.any(axis=1))
+    assert rows.size >= 2
+    # The title sits on the first line and the status on the second, so no row holds both.
+    title_rows = header[:, :180].any(axis=1)
+    status_rows = header[:, 220:].any(axis=1)
+    assert not np.any(title_rows & status_rows)
