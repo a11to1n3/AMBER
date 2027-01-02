@@ -158,9 +158,52 @@ described on :doc:`viewer`. The model needs no changes:
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
 The player takes the places of the agents from Mesa's cell grids, networks and
-continuous spaces, and the lines of the chart from the model's
-``DataCollector``. The recording ends early when the model sets ``running`` to
-false, as this one does once every household is content.
+continuous spaces, the background from a ``PropertyLayer`` on the grid, and
+the lines of the chart from the model's ``DataCollector``. The recording ends
+early when the model sets ``running`` to false, as this one does once every
+household is content.
+
+A Mesa 3 model with a property layer needs no extra drawing argument:
+
+.. code-block:: python
+
+   import mesa
+   from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+
+   import ambr as am
+
+   class Grower(CellAgent):
+       def step(self):
+           self.cell.sugar += 1
+
+   class Field(mesa.Model):
+       def __init__(self):
+           super().__init__(rng=1)
+           self.grid = OrthogonalMooreGrid((4, 3), torus=False, random=self.random)
+           self.grid.create_property_layer("sugar", default_value=0.0)
+           for cell in list(self.grid.all_cells)[:3]:
+               Grower(self).cell = cell
+
+       def step(self):
+           self.agents.do("step")
+
+   recording = am.animate(Field(), steps=2, cells_cmap="cividis")
+   print(recording.document["cells"]["width"], recording.document["cells"]["height"])
+
+.. code-block:: text
+
+   4 3
+
+``animate`` draws the first two-dimensional layer on that grid other than
+Mesa's occupancy layer ``empty``. A layer on another grid is left undrawn,
+including an alias of that layer stored on the model. When every agent with
+a cell sits on one grid, that grid is the one drawn, even if another grid
+was assigned first. That recording keeps the same grid if the last of those
+agents is removed. If agents sit on more than one grid, or the agents have
+no cells, the first grid is used, as for Mesa placement in general. When
+``cells_palette`` and ``cells_cmap`` are omitted, a numeric background uses
+the gray color map and a string or boolean background uses gray category
+colors. Pass ``cells=`` to draw another array.
 
 Importing Mesa through AMBER
 ----------------------------

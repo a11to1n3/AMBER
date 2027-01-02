@@ -26,15 +26,25 @@ class MesaRun:
         self.t = int(model.time if steps is None else steps)
         self._step_observers: list[Callable[[Any], None]] = []
         self._stop_requested = False
+        self._held_grid: Any = None
 
     def _ambr_mesa_environments(self) -> dict[str, Any]:
         """The model's grid, space and network, under the names the viewer uses."""
         found: dict[str, Any] = {}
+        grid, environment = _active_grid(self.model, held=self._held_grid)
+        if grid is not None:
+            found["grid"] = environment
+            if _owned_grid(self.model, _grids(self.model)) is not None:
+                self._held_grid = grid
         for value in vars(self.model).values():
             kind, environment = _environment(value)
-            if kind:
+            if kind and kind != "grid":
                 found.setdefault(kind, environment)
         return found
+
+    def property_layers(self) -> dict[str, np.ndarray]:
+        """A copy of every PropertyLayer on the model, by name."""
+        return _property_layers(self.model)
 
     def run(self, steps: int | None = None) -> dict[str, Any]:
         """Step to ``steps``, or until the model sets ``running`` to false."""
@@ -99,6 +109,171 @@ class MesaRun:
                 return pl.DataFrame([pl.Series("t", range(first, self.t + 1), dtype=pl.Int64),
                                      *(column for column in columns if column is not None)])
         return None
+
+
+def _property_layers(model: Any) -> dict[str, np.ndarray]:
+    """Copies of the PropertyLayers on ``model`` and on its grids, by name."""
+    found: dict[str, np.ndarray] = {}
+    for value in vars(model).values():
+        for name, data in _layers_on(value).items():
+            found.setdefault(name, data)
+        data = _layer_data(value)
+        if data is not None:
+            found.setdefault(str(value.name), data)
+    return found
+
+
+def _layers_on(holder: Any) -> dict[str, np.ndarray]:
+    """Copies of the PropertyLayers registered on one grid, by name."""
+    found: dict[str, np.ndarray] = {}
+
+    def take(layer: Any) -> None:
+        data = _layer_data(layer)
+        if data is None:
+            return
+        found.setdefault(str(layer.name), data)
+
+    registered = getattr(holder, "_mesa_property_layers", None)
+    if isinstance(registered, dict):
+        for layer in registered.values():
+            take(layer)
+    classic = getattr(holder, "properties", None)
+    if isinstance(classic, dict):
+        for layer in classic.values():
+            take(layer)
+    return found
+
+
+def _grids(model: Any) -> list[tuple[Any, Any]]:
+    """Every Mesa grid on ``model``, in attribute order, with its viewer size."""
+    found: list[tuple[Any, Any]] = []
+    seen: set[int] = set()
+    for value in vars(model).values():
+        kind, environment = _environment(value)
+        if kind == "grid" and id(value) not in seen:
+            seen.add(id(value))
+            found.append((value, environment))
+    return found
+
+
+def _owns_cell(grid: Any, cell: Any) -> bool:
+    """Whether ``cell`` is one of ``grid``'s cells."""
+    cells = getattr(grid, "_cells", None)
+    if isinstance(cells, dict):
+        return any(held is cell for held in cells.values())
+    held = getattr(grid, "all_cells", None)
+    if held is None:
+        return False
+    try:
+        return any(item is cell for item in held)
+    except TypeError:
+        return False
+
+
+def _owned_grid(model: Any, grids: list[tuple[Any, Any]]) -> tuple[Any, Any] | None:
+    """The grid that holds every placed cell agent, when that grid is unique."""
+    owners: list[Any] = []
+    for agent in getattr(model, "agents", []):
+        cell = getattr(agent, "cell", None)
+        if cell is None:
+            continue
+        matches = [grid for grid, _environment in grids if _owns_cell(grid, cell)]
+        if len(matches) != 1:
+            return None
+        if matches[0] not in owners:
+            owners.append(matches[0])
+    if len(owners) != 1:
+        return None
+    grid = owners[0]
+    return next(item for item in grids if item[0] is grid)
+
+
+def _has_cell_agents(model: Any) -> bool:
+    """Whether any agent is placed on a cell."""
+    return any(getattr(agent, "cell", None) is not None for agent in getattr(model, "agents", []))
+
+
+def _active_grid(model: Any, held: Any = None) -> tuple[Any, Any] | tuple[None, None]:
+    """The grid ``animate`` places agents on, and its viewer environment.
+
+    When every agent with a cell sits on one grid, that grid is used even if
+    another grid was assigned first. If those agents are gone, ``held`` keeps
+    the grid already chosen for this recording. Otherwise the first grid is
+    kept, which is the placement rule already used for Mesa models.
+    """
+    grids = _grids(model)
+    owned = _owned_grid(model, grids)
+    if owned is not None:
+        grid, environment = owned
+        return grid, environment
+    if held is not None and not _has_cell_agents(model):
+        for grid, environment in grids:
+            if grid is held:
+                return grid, environment
+    if grids:
+        return grids[0]
+    return None, None
+
+
+def _layer_data(layer: Any) -> np.ndarray | None:
+    """The array of a Mesa PropertyLayer, or None when ``layer`` is something else."""
+    data = getattr(layer, "data", None)
+    name = getattr(layer, "name", None)
+    if not isinstance(data, np.ndarray) or not isinstance(name, str):
+        return None
+    if not (hasattr(layer, "dimensions") or (hasattr(layer, "width") and hasattr(layer, "height"))):
+        return None
+    return np.array(data, copy=True)
+
+
+def background_cells(model: Any) -> Callable[[Any], np.ndarray] | None:
+    """A ``cells`` reader for the first 2D user PropertyLayer, or None."""
+    if _background_layer(model) is None:
+        return None
+
+    def read(run: Any) -> np.ndarray:
+        mesa_model = getattr(run, "model", model)
+        held = getattr(run, "_held_grid", None)
+        found = _background_layer(mesa_model, held=held)
+        if found is None:
+            raise ValueError("the Mesa model's PropertyLayer is no longer on the grid")
+        return found
+
+    return read
+
+
+def _registered_layer_ids(model: Any) -> set[int]:
+    """Ids of PropertyLayers registered on any grid of ``model``."""
+    found: set[int] = set()
+    for value in vars(model).values():
+        registered = getattr(value, "_mesa_property_layers", None)
+        if isinstance(registered, dict):
+            found.update(id(layer) for layer in registered.values())
+        classic = getattr(value, "properties", None)
+        if isinstance(classic, dict):
+            found.update(id(layer) for layer in classic.values())
+    return found
+
+
+def _background_layer(model: Any, held: Any = None) -> np.ndarray | None:
+    """The first 2D user PropertyLayer on the active grid, matching its size."""
+    grid, environment = _active_grid(model, held=held)
+    if grid is None or environment is None:
+        return None
+    size = (int(environment.width), int(environment.height))
+    for name, data in _layers_on(grid).items():
+        if name != "empty" and data.ndim == 2 and tuple(data.shape) == size:
+            return data
+    registered = _registered_layer_ids(model)
+    for value in vars(model).values():
+        if id(value) in registered:
+            continue
+        data = _layer_data(value)
+        if data is None:
+            continue
+        if str(value.name) != "empty" and data.ndim == 2 and tuple(data.shape) == size:
+            return data
+    return None
 
 
 def _environment(value: Any) -> tuple[str | None, Any]:

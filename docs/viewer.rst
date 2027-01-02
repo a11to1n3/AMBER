@@ -18,7 +18,8 @@ Python packages beyond those AMBER installs.
    <iframe src="viewer/forest_fire.html" title="Forest fire player"
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
-``animate`` also records models written with Mesa. Two more players are on
+``animate`` also records models written with Mesa, including a
+``PropertyLayer`` drawn under the agents. Two more players are on
 :doc:`mesa_adapter` (the Schelling example that ships with Mesa) and :doc:`examples/spatial_seir` (Spatial SEIR
 epidemic). For an end-to-end table-ingestion and HTML replay script
 (GeoPandas/DuckDB with Polars fallback), see
@@ -107,7 +108,13 @@ with or without an agent.
 resource layer. It takes a function of the model, read at every recorded
 frame, and colors values as ``color`` does (``cells_palette``,
 ``cells_cmap``). The cells cover the model's grid or space, or ``bounds``;
-without any of these, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``:
+without any of these, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``. A Mesa
+model draws its first ``PropertyLayer`` on the agents' grid other than
+``empty`` when ``cells`` is omitted, in gray unless ``cells_palette`` or
+``cells_cmap`` is given. String layers stay categorical. When every agent
+with a cell sits on one grid, that grid is used even if another grid was
+assigned first. That recording keeps the same grid if the last of those
+agents is removed:
 
 .. code-block:: python
 

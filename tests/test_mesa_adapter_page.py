@@ -35,6 +35,15 @@ def test_the_life_example_prints_the_output_shown(tmp_path):
     assert len({line.split(" ", 1)[1] for line in lines}) == 1
 
 
+def test_the_property_layer_example_prints_the_grid_size(tmp_path):
+    _mesa()
+    snippet = next(block for block in _extract_rst(PAGE) if "create_property_layer" in block)
+    shown = PAGE.split("print(recording.document[\"cells\"][\"width\"]", 1)[1]
+    shown = shown.split(".. code-block:: text\n\n", 1)[1].split("\n\n", 1)[0]
+    lines = [line[3:] for line in shown.splitlines()]
+    assert _run(snippet, tmp_path).splitlines() == lines
+
+
 def test_the_page_the_script_and_the_notebook_have_the_same_step():
     script = (ROOT / "examples/mesa_with_columns.py").read_text(encoding="utf-8")
     notebook = json.loads((ROOT / "examples/from_mesa.ipynb").read_text(encoding="utf-8"))

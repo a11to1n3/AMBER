@@ -55,6 +55,11 @@ DEFAULT_PALETTE = [
 DEFAULT_COLOR = "#0072B2"
 #: Color of agents and cells whose value is missing: null or NaN.
 MISSING_COLOR = "#BDBDBD"
+#: Gray shades for an automatic Mesa PropertyLayer, so trails and cues stay visible.
+MESA_BACKGROUND_PALETTE = [
+    "#F2F2F2", "#D9D9D9", "#BFBFBF", "#A6A6A6", "#8C8C8C",
+    "#737373", "#595959", "#404040", "#262626", "#0D0D0D",
+]
 
 #: The color names of CSS, which the player knows. It also reads #rgb, #rrggbb, rgb() and hsl().
 _COLOR_NAMES = frozenset("""
@@ -237,7 +242,8 @@ def animate(
     ``model`` can also be a model written with Mesa 3. ``animate`` then calls
     its ``step()`` until ``steps`` is reached or ``running`` is false, and
     takes the agents' places from the model's grid, network or continuous
-    space and the chart from its ``DataCollector``. ``run_kwargs`` are refused.
+    space, the background from a ``PropertyLayer`` on the grid, and the chart
+    from its ``DataCollector``. ``run_kwargs`` are refused.
 
     Args:
         model: The model to run, written with AMBER or with Mesa.
@@ -276,7 +282,11 @@ def animate(
         cells: A function of the model returning a 2D array indexed
             ``[x, y]``, drawn under the agents (for example a property layer).
             It covers the model's grid or space, else ``bounds``; without
-            them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``.
+            them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``. For a Mesa
+            model, the first 2D ``PropertyLayer`` on the agents' grid other
+            than ``empty`` is drawn when ``cells`` is omitted, in gray unless
+            ``cells_palette`` or ``cells_cmap`` is given. String layers stay
+            categorical.
         cells_palette, cells_cmap: As ``palette`` and ``cmap``, for ``cells``.
         grid: ``(width, height)`` of a grid, ``False`` for none. Defaults to
             the model's :class:`~ambr.GridEnvironment`, or to a grid around
@@ -306,6 +316,7 @@ def animate(
     _check_colors("cells_palette", cells_palette)
     _check_colors("background", None if background is None else [background])
     mesa_model = None
+    auto_mesa_background = False
     if _is_mesa_model(model):
         if run_kwargs:
             raise TypeError(f"animate() of a Mesa model takes no {', '.join(map(repr, run_kwargs))}")
@@ -318,6 +329,11 @@ def animate(
             title = type(mesa_model).__name__
         if cells is not None:
             cells = _of_mesa_model(cells, mesa_model)
+        else:
+            from .mesa._view import background_cells
+
+            cells = background_cells(mesa_model)
+            auto_mesa_background = cells is not None
         if edges is None:
             edges = set(model._ambr_mesa_environments()) == {"network"} or None
         elif callable(edges):
@@ -339,6 +355,15 @@ def animate(
         model._step_observers.remove(recorder)
     if not recorder.frames:
         raise RuntimeError("the run recorded no frames")
+    # Integer and string layers otherwise take the agent palette, which trails
+    # and cues also use. Gray keeps those marks visible. String layers stay
+    # categorical: a color map cannot convert their values to numbers.
+    if (auto_mesa_background and cells_palette is None and cells_cmap is None):
+        arrays = [f["cells"].ravel() for f in recorder.frames if f.get("cells") is not None]
+        if _mesa_background_is_categorical(arrays):
+            cells_palette = MESA_BACKGROUND_PALETTE
+        else:
+            cells_cmap = "grays"
     document = _encode(
         recorder, model=model, results=results, palette=palette, labels=labels, cmap=cmap,
         vmin=vmin, vmax=vmax,
@@ -616,6 +641,19 @@ def _missing(values: np.ndarray) -> np.ndarray:
         return np.asarray([v is None or (isinstance(v, (float, np.floating)) and v != v)
                            for v in values], dtype=bool)
     return np.zeros(len(values), dtype=bool)
+
+
+def _mesa_background_is_categorical(arrays: List[np.ndarray]) -> bool:
+    """Whether an automatic Mesa background should keep categorical colors."""
+    values = [a for a in arrays if a is not None and len(a)]
+    sample = np.concatenate(values) if values else np.zeros(0)
+    absent = _missing(sample)
+    sample = sample[~absent]
+    if sample.dtype.kind == "O" and {type(v) for v in sample} <= {int, float}:
+        sample = np.asarray(sample.tolist())
+    if sample.dtype.kind in "bOUS" or (bool(absent.any()) and not len(sample)):
+        return True
+    return sample.dtype.kind in "iu" and len(np.unique(sample)) <= _CATEGORICAL_INT_LIMIT
 
 
 def _color_spec(arrays: List[np.ndarray], *, name: Optional[str], palette: Any, cmap: Optional[str],
