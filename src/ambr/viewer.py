@@ -880,15 +880,16 @@ def _periodic_axes(rec: _Recorder, dims: int,
 
 def _trail_ends(start: np.ndarray, end: np.ndarray, bounds: np.ndarray,
                 periodic: Sequence[bool]) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """The straight pieces of a trail, split where a periodic axis wraps."""
+    """The straight pieces of a trail, split at each periodic seam in crossing order."""
     start = np.asarray(start, dtype=float)
     end = np.asarray(end, dtype=float)
     bounds = np.asarray(bounds, dtype=float)
+    dims = len(bounds)
     span = bounds[:, 1] - bounds[:, 0]
-    wrapped = end - start
-    crossed = np.zeros(len(start), dtype=bool)
+    wrapped = np.array(end[:dims] - start[:dims], dtype=float)
+    crossed = np.zeros(dims, dtype=bool)
     for d, wraps in enumerate(periodic):
-        if not wraps or span[d] <= 0:
+        if d >= dims or not wraps or span[d] <= 0:
             continue
         if wrapped[d] > span[d] / 2:
             wrapped[d] -= span[d]
@@ -898,19 +899,54 @@ def _trail_ends(start: np.ndarray, end: np.ndarray, bounds: np.ndarray,
             crossed[d] = True
     if not crossed.any():
         return [(start, end)]
-    leave = 1.0
-    for axis in np.flatnonzero(crossed):
-        d = int(axis)
+
+    def point_at(t: float) -> np.ndarray:
+        point = np.array(start, dtype=float, copy=True)
+        point[:dims] = start[:dims] + t * wrapped
+        if len(point) > dims:
+            point[dims:] = start[dims:] + t * (end[dims:] - start[dims:])
+        return point
+
+    def fold(point: np.ndarray, axes: List[int]) -> np.ndarray:
+        point = point.copy()
+        for d in axes:
+            point[d] += -span[d] if wrapped[d] > 0 else span[d]
+        return point
+
+    hits: List[Tuple[float, int]] = []
+    drawn = np.array(start, dtype=float, copy=True)
+    done: List[int] = []
+    for d in range(dims):
+        if not crossed[d] or wrapped[d] == 0:
+            continue
         edge = bounds[d, 1] if wrapped[d] > 0 else bounds[d, 0]
-        if wrapped[d] != 0:
-            leave = min(leave, float((edge - start[d]) / wrapped[d]))
-    leave = min(max(leave, 0.0), 1.0)
-    exit_at = start + leave * wrapped
-    entry = exit_at.copy()
-    for axis in np.flatnonzero(crossed):
-        d = int(axis)
-        entry[d] = bounds[d, 0] if wrapped[d] > 0 else bounds[d, 1]
-    return [(start, exit_at), (entry, end)]
+        t = float((edge - start[d]) / wrapped[d])
+        if t <= 1e-12:
+            drawn[d] = bounds[d, 0] if wrapped[d] > 0 else bounds[d, 1]
+            done.append(d)
+        elif t <= 1 + 1e-12:
+            hits.append((min(t, 1.0), d))
+    hits.sort()
+
+    pieces: List[Tuple[np.ndarray, np.ndarray]] = []
+    index = 0
+    while index < len(hits):
+        t = hits[index][0]
+        group: List[int] = []
+        while index < len(hits) and abs(hits[index][0] - t) <= 1e-9:
+            group.append(hits[index][1])
+            index += 1
+        exit_at = fold(point_at(t), done)
+        if not np.allclose(drawn, exit_at):
+            pieces.append((drawn, exit_at))
+        entry = exit_at.copy()
+        for d in group:
+            entry[d] = bounds[d, 0] if wrapped[d] > 0 else bounds[d, 1]
+            done.append(d)
+        drawn = entry
+    if not pieces or not np.allclose(drawn, end):
+        pieces.append((drawn, np.array(end, dtype=float, copy=True)))
+    return pieces
 
 
 def _encode(rec: _Recorder, *, model: Any, results: Any, palette: Any,

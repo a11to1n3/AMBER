@@ -1090,6 +1090,92 @@ def test_a_periodic_trail_splits_at_the_configured_edge():
     assert xs[0] == pytest.approx(0.0, abs=1e-3) and xs[-1] == pytest.approx(10.0, abs=1e-3)
 
 
+class SeamMove(am.Model):
+    """One agent whose step crosses two seams of a 7 by 5 torus."""
+
+    def setup(self):
+        self.grid = am.GridEnvironment(self, (7, 5), torus=True)
+        self.add_agents(1, x=[6.0], y=[3.0])
+
+    def step(self):
+        self.agents.set(x=[0.0], y=[0.0])
+
+
+def _drawn_segments(segments):
+    return [np.round(segment[:, :2], 4).tolist() for segment in segments]
+
+
+def test_a_trail_splits_at_each_seam_in_crossing_order():
+    from ambr.viewer import _trail_ends
+
+    rec = animate(SeamMove({"seed": 1}), steps=1, trails=1)
+    assert rec.document["periodic"] == [True, True]
+    assert rec.document["bounds"] == [[0.0, 7.0], [0.0, 5.0]]
+    pieces = _trail_ends([6.5, 3.5], [0.5, 0.5], rec.document["bounds"], [True, True])
+    assert [np.round(point, 4).tolist() for piece in pieces for point in piece] == [
+        [6.5, 3.5], [7.0, 4.5], [0.0, 4.5], [0.25, 5.0], [0.25, 0.0], [0.5, 0.5]]
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    # The player joins the newer position back to the older one.
+    assert _drawn_segments(_trail_segments(played["states"][1])) == [
+        [[0.5, 0.5], [0.25, 0.0]],
+        [[0.25, 5.0], [0.0, 4.5]],
+        [[7.0, 4.5], [6.5, 3.5]],
+    ]
+
+
+def test_a_trail_through_a_periodic_corner_wraps_both_axes_together():
+    from ambr.viewer import _trail_ends
+
+    class Corner(am.Model):
+        def setup(self):
+            self.add_agents(1, x=[6.0], y=[4.0])
+
+        def step(self):
+            self.agents.set(x=[0.0], y=[0.0])
+
+    rec = animate(Corner({"seed": 1}), steps=1, trails=1, periodic=True,
+                  bounds=[(0, 7), (0, 5)], grid=False)
+    pieces = _trail_ends([6.0, 4.0], [0.0, 0.0], rec.document["bounds"], [True, True])
+    assert len(pieces) == 1
+    np.testing.assert_allclose(pieces[0][0], [6.0, 4.0])
+    np.testing.assert_allclose(pieces[0][1], [7.0, 5.0])
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    assert _drawn_segments(_trail_segments(played["states"][1])) == [[[7.0, 5.0], [6.0, 4.0]]]
+
+
+def test_a_3d_trail_splits_once_for_each_wrapped_axis():
+    from ambr.viewer import _trail_ends
+
+    bounds = [[0.0, 7.0], [0.0, 5.0], [0.0, 4.0]]
+    pieces = _trail_ends([6.5, 4.0, 3.2], [0.5, 0.4, 0.2], bounds, [True, True, True])
+    assert len(pieces) == 4
+    assert [np.round(piece[1], 4).tolist() for piece in pieces] == [
+        [7.0, 4.7, 3.7],
+        [0.2143, 5.0, 3.9143],
+        [0.3, 0.12, 4.0],
+        [0.5, 0.4, 0.2],
+    ]
+
+    class Volume(am.Model):
+        def setup(self):
+            self.space = am.SpaceEnvironment(
+                self, [(0.0, 7.0), (0.0, 5.0), (0.0, 4.0)], torus=True)
+            self.add_agents(1, x=[6.5], y=[4.0], z=[3.2])
+
+        def step(self):
+            self.agents.set(x=[0.5], y=[0.4], z=[0.2])
+
+    rec = animate(Volume({"seed": 1}), steps=1, trails=1, z="z",
+                  bounds=[(0, 7), (0, 5), (0, 4)])
+    assert rec.document["dims"] == 3 and rec.document["periodic"] == [True, True, True]
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 4
+
+
 def test_wolf_sheep_trails_split_at_the_wrapped_grid():
     example = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "wolf_sheep.py"))
     model = example["WolfSheepModel"]({"seed": 1, "show_progress": False})

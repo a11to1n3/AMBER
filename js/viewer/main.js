@@ -102,13 +102,15 @@ const TRAIL_FRAGMENT = `
 varying vec4 vColor;
 void main() { gl_FragColor = vColor; }`;
 
-// Split a trail where a configured periodic axis wraps. A long move on an axis
-// that does not wrap stays one piece, even when it crosses half the view.
+// Split a trail at each periodic seam, in the order the move crosses them.
+// Seams crossed together, as at a corner, wrap together. A long move on an
+// axis that does not wrap stays one piece, even when it crosses half the view.
 function trailPieces(start, end, bounds, periodic) {
+  const dims = bounds.length;
   const wrapped = [];
   const crossed = [];
   let any = false;
-  for (let d = 0; d < bounds.length; d++) {
+  for (let d = 0; d < dims; d++) {
     let delta = end[d] - start[d];
     crossed[d] = false;
     const span = bounds[d][1] - bounds[d][0];
@@ -124,19 +126,47 @@ function trailPieces(start, end, bounds, periodic) {
     wrapped[d] = delta;
   }
   if (!any) return [[start, end]];
-  let leave = 1;
-  for (let d = 0; d < bounds.length; d++) {
+  const spanOf = (d) => bounds[d][1] - bounds[d][0];
+  const pointAt = (t) => start.map((value, d) => (
+    d < dims ? value + t * wrapped[d] : value + t * (end[d] - start[d])));
+  const fold = (point, axes) => {
+    const next = point.slice();
+    for (const d of axes) next[d] += wrapped[d] > 0 ? -spanOf(d) : spanOf(d);
+    return next;
+  };
+  const same = (a, b) => a.every((value, d) => Math.abs(value - b[d]) <= 1e-9);
+  const hits = [];
+  const drawn = start.slice();
+  const done = [];
+  for (let d = 0; d < dims; d++) {
     if (!crossed[d] || wrapped[d] === 0) continue;
     const edge = wrapped[d] > 0 ? bounds[d][1] : bounds[d][0];
-    leave = Math.min(leave, (edge - start[d]) / wrapped[d]);
+    const t = (edge - start[d]) / wrapped[d];
+    if (t <= 1e-12) {
+      drawn[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+      done.push(d);
+    } else if (t <= 1 + 1e-12) {
+      hits.push([Math.min(t, 1), d]);
+    }
   }
-  leave = Math.min(Math.max(leave, 0), 1);
-  const exitAt = start.map((value, d) => (d < wrapped.length ? value + leave * wrapped[d] : value));
-  const entry = exitAt.slice();
-  for (let d = 0; d < bounds.length; d++) {
-    if (crossed[d]) entry[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const pieces = [];
+  let index = 0;
+  while (index < hits.length) {
+    const t = hits[index][0];
+    const group = [];
+    while (index < hits.length && Math.abs(hits[index][0] - t) <= 1e-9) group.push(hits[index++][1]);
+    const exitAt = fold(pointAt(t), done);
+    if (!same(drawn, exitAt)) pieces.push([drawn.slice(), exitAt]);
+    const entry = exitAt.slice();
+    for (const d of group) {
+      entry[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+      done.push(d);
+    }
+    drawn.splice(0, drawn.length, ...entry);
   }
-  return [[start, exitAt], [entry, end]];
+  if (!pieces.length || !same(drawn, end)) pieces.push([drawn.slice(), end.slice()]);
+  return pieces;
 }
 
 function el(tag, cls, parent, text) {
@@ -480,8 +510,8 @@ class Player {
   }
 
   buildTrails(capacity) {
-    // A wrap on a periodic axis splits one step into two pieces.
-    const ends = capacity * this.trailLength * 4;
+    // Each seam adds a piece: 3 in 2D, and 4 when all three axes wrap apart.
+    const ends = capacity * this.trailLength * 8;
     const attribute = (array, size, normalized) => new THREE.BufferAttribute(array, size, normalized)
       .setUsage(THREE.DynamicDrawUsage);
     this.trailGeometry = new THREE.BufferGeometry();
