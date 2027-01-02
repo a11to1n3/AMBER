@@ -261,6 +261,7 @@ def animate(path, parameters=None):
         cells=lambda model: (model.regrow == 0).T,
         cells_palette={False: "#efe9dc", True: "#cfe3b4"},
         grid=(model.p.size, model.p.size),
+        periodic=True,
         chart=["sheep", "wolves"],
         title="Wolf-sheep predation",
     )

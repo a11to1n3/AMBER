@@ -15,6 +15,11 @@ CPU.
    <iframe src="../viewer/spatial_seir.html" title="Spatial SEIR player"
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
+The player above leaves trails and cues off. Agents wrap on ``[0, world)``,
+and the model has no :class:`~ambr.SpaceEnvironment`, so ``animate`` does not
+see the wrap. To draw trails, pass ``trails=`` and ``periodic=True``. See
+:doc:`../viewer`.
+
 - Script: `examples/spatial_seir.py <https://github.com/a11to1n3/AMBER/blob/main/examples/spatial_seir.py>`_
 - Notebook: `examples/spatial_seir_sweep.ipynb <https://github.com/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`_
   (`open in Colab <https://colab.research.google.com/github/a11to1n3/AMBER/blob/main/examples/spatial_seir_sweep.ipynb>`__)

@@ -118,6 +118,11 @@ writes it as one HTML file, which opens in a browser without a server:
 .. literalinclude:: ../../examples/sugarscape.py
    :pyobject: animate
 
+That recording leaves trails and cues off. The grid wraps at its edges, and
+the model has no :class:`~ambr.GridEnvironment`, so ``animate`` does not see
+the wrap. To draw trails, pass ``trails=`` and ``periodic=True``. See
+:doc:`../viewer`.
+
 What to change
 --------------
 

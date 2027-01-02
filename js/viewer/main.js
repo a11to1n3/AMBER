@@ -8,7 +8,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const SHAPES = { circle: 0, square: 1, sphere: 2 };
+const SHAPES = { circle: 0, square: 1, sphere: 2, ring: 3, cross: 4 };
+const CUES = { entered: ['ring', '#009E73'], left: ['cross', '#D55E00'] };
 const SERIES_COLORS = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#E69F00', '#56B4E9'];
 const FPS_CHOICES = [2, 5, 10, 20, 30, 60];
 
@@ -51,21 +52,30 @@ uniform float uScale;
 uniform float uPerspective;
 uniform float uMinPx;
 varying vec3 vColor;
+varying float vPointSize;
 void main() {
   vColor = acolor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float px = uPerspective > 0.5 ? asize * uScale / max(-mv.z, 1e-6) : asize * uScale;
   gl_PointSize = max(px, uMinPx);
+  vPointSize = gl_PointSize;
 }`;
 
 const FRAGMENT = `
 uniform int uShape;
 varying vec3 vColor;
+varying float vPointSize;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(p, p);
   if (uShape != 1 && r2 > 1.0) discard;
+  // Keep at least 1.6 px of stroke, even when the ring is only a few pixels across.
+  float stroke = max(0.28, 3.2 / max(vPointSize, 1.0));
+  float inner = 1.0 - stroke;
+  if (uShape == 3 && r2 < inner * inner) discard;
+  float arm = max(0.22, 2.4 / max(vPointSize, 1.0));
+  if (uShape == 4 && abs(abs(p.x) - abs(p.y)) > arm) discard;
   vec3 c = vColor;
   if (uShape == 2) {
     vec3 n = vec3(p.x, -p.y, sqrt(max(1.0 - r2, 0.0)));
@@ -74,11 +84,90 @@ void main() {
   } else if (uShape == 1) {
     float edge = max(abs(p.x), abs(p.y));
     if (edge > 0.9) c = vColor * 0.82;
-  } else if (r2 > 0.78) {
+  } else if (uShape == 0 && r2 > 0.78) {
     c = vColor * 0.72;
   }
   gl_FragColor = vec4(c, 1.0);
 }`;
+
+const TRAIL_VERTEX = `
+attribute vec4 acolor;
+varying vec4 vColor;
+void main() {
+  vColor = acolor;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const TRAIL_FRAGMENT = `
+varying vec4 vColor;
+void main() { gl_FragColor = vColor; }`;
+
+// Split a trail at each periodic seam, in the order the move crosses them.
+// Seams crossed together, as at a corner, wrap together. A long move on an
+// axis that does not wrap stays one piece, even when it crosses half the view.
+function trailPieces(start, end, bounds, periodic) {
+  const dims = bounds.length;
+  const wrapped = [];
+  const crossed = [];
+  let any = false;
+  for (let d = 0; d < dims; d++) {
+    let delta = end[d] - start[d];
+    crossed[d] = false;
+    const span = bounds[d][1] - bounds[d][0];
+    if (periodic[d] && span > 0 && delta > span / 2) {
+      delta -= span;
+      crossed[d] = true;
+      any = true;
+    } else if (periodic[d] && span > 0 && delta < -span / 2) {
+      delta += span;
+      crossed[d] = true;
+      any = true;
+    }
+    wrapped[d] = delta;
+  }
+  if (!any) return [[start, end]];
+  const spanOf = (d) => bounds[d][1] - bounds[d][0];
+  const pointAt = (t) => start.map((value, d) => (
+    d < dims ? value + t * wrapped[d] : value + t * (end[d] - start[d])));
+  const fold = (point, axes) => {
+    const next = point.slice();
+    for (const d of axes) next[d] += wrapped[d] > 0 ? -spanOf(d) : spanOf(d);
+    return next;
+  };
+  const same = (a, b) => a.every((value, d) => Math.abs(value - b[d]) <= 1e-9);
+  const hits = [];
+  const drawn = start.slice();
+  const done = [];
+  for (let d = 0; d < dims; d++) {
+    if (!crossed[d] || wrapped[d] === 0) continue;
+    const edge = wrapped[d] > 0 ? bounds[d][1] : bounds[d][0];
+    const t = (edge - start[d]) / wrapped[d];
+    if (t <= 1e-12) {
+      drawn[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+      done.push(d);
+    } else if (t <= 1 + 1e-12) {
+      hits.push([Math.min(t, 1), d]);
+    }
+  }
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const pieces = [];
+  let index = 0;
+  while (index < hits.length) {
+    const t = hits[index][0];
+    const group = [];
+    while (index < hits.length && Math.abs(hits[index][0] - t) <= 1e-9) group.push(hits[index++][1]);
+    const exitAt = fold(pointAt(t), done);
+    if (!same(drawn, exitAt)) pieces.push([drawn.slice(), exitAt]);
+    const entry = exitAt.slice();
+    for (const d of group) {
+      entry[d] = wrapped[d] > 0 ? bounds[d][0] : bounds[d][1];
+      done.push(d);
+    }
+    drawn.splice(0, drawn.length, ...entry);
+  }
+  if (!pieces.length || !same(drawn, end)) pieces.push([drawn.slice(), end.slice()]);
+  return pieces;
+}
 
 function el(tag, cls, parent, text) {
   const node = document.createElement(tag);
@@ -403,6 +492,12 @@ class Player {
     this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...this.center),
       Math.hypot(...this.extent) / 2 + data.offset * 2);
 
+    // Trails and cues follow agents from frame to frame by id, so they need recorded ids.
+    const named = data.frames.every((f) => f.ids !== undefined);
+    this.trailLength = named ? Math.min(data.trails || 0, data.frames.length - 1) : 0;
+    if (this.trailLength > 0) this.buildTrails(capacity);
+    if (named && data.cues) this.buildCues(capacity);
+
     this.raycaster = new THREE.Raycaster();
     this.pointer = null;
     const canvas = this.renderer.domElement;
@@ -412,6 +507,53 @@ class Player {
       this.updateTip();
     });
     canvas.addEventListener('pointerleave', () => { this.pointer = null; this.tip.style.display = 'none'; });
+  }
+
+  buildTrails(capacity) {
+    // Each seam adds a piece: 3 in 2D, and 4 when all three axes wrap apart.
+    const ends = capacity * this.trailLength * 8;
+    const attribute = (array, size, normalized) => new THREE.BufferAttribute(array, size, normalized)
+      .setUsage(THREE.DynamicDrawUsage);
+    this.trailGeometry = new THREE.BufferGeometry();
+    this.trailGeometry.setAttribute('position', attribute(new Float32Array(ends * 3), 3));
+    this.trailGeometry.setAttribute('acolor', attribute(new Uint8Array(ends * 4), 4, true));
+    const lines = new THREE.LineSegments(this.trailGeometry, new THREE.ShaderMaterial({
+      vertexShader: TRAIL_VERTEX, fragmentShader: TRAIL_FRAGMENT, transparent: true, depthWrite: false }));
+    lines.frustumCulled = false;
+    this.scene.add(lines);
+    if (this.dims === 2) {
+      // All of a 2D scene is at one depth, so agents cover trails only if they are drawn later.
+      this.material.transparent = true;
+      this.points.renderOrder = 1;
+    }
+  }
+
+  buildCues(capacity) {
+    this.cues = {};
+    for (const [change, [shape, css]] of Object.entries(CUES)) {
+      const color = paletteBytes([css]);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage));
+      geometry.setAttribute('acolor', new THREE.BufferAttribute(
+        new Uint8Array(capacity * 3).map((_, i) => color[i % 3]), 3, true));
+      geometry.setAttribute('asize', new THREE.BufferAttribute(new Float32Array(capacity), 1)
+        .setUsage(THREE.DynamicDrawUsage));
+      const marks = new THREE.Points(geometry, new THREE.ShaderMaterial({
+        vertexShader: VERTEX,
+        fragmentShader: FRAGMENT,
+        // The scale is the agents' own uniform, which follows the zoom.
+        uniforms: { ...this.material.uniforms,
+          uMinPx: { value: 9 * this.renderer.getPixelRatio() },
+          uShape: { value: SHAPES[shape] } },
+        transparent: true,
+        opacity: 0.95,
+      }));
+      marks.frustumCulled = false;
+      marks.renderOrder = 2;
+      this.scene.add(marks);
+      this.cues[change] = marks;
+    }
   }
 
   resize() {
@@ -439,13 +581,13 @@ class Player {
     const [ex, ey, ez] = this.extent;
     if (this.dims === 3) {
       const radius = 0.5 * Math.sqrt(ex * ex + ey * ey + ez * ez);
-      const dist = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 1.05;
+      const dist = radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2)) * (this.cues ? 1.12 : 1.05);
       const dir = new THREE.Vector3(1.0, -1.4, 0.9).normalize();
       this.camera.position.set(cx + dir.x * dist, cy + dir.y * dist, cz + dir.z * dist);
       this.camera.near = dist / 1000;
       this.camera.far = dist * 100;
     } else {
-      const margin = 1.06;
+      const margin = this.cues ? 1.14 : 1.06;
       const half = Math.max(ey / 2, (ex / 2) * (h / w)) * margin;
       this.camera.top = half;
       this.camera.bottom = -half;
@@ -469,6 +611,11 @@ class Player {
       this.material.uniforms.uScale.value = (hPx * this.camera.zoom) / (this.camera.top - this.camera.bottom);
     }
     this.material.uniforms.uMinPx.value = 1.5 * this.renderer.getPixelRatio();
+    if (this.cues) {
+      for (const marks of Object.values(this.cues)) {
+        marks.material.uniforms.uMinPx.value = 9 * this.renderer.getPixelRatio();
+      }
+    }
   }
 
   blob(ref) {
@@ -484,6 +631,90 @@ class Player {
       const offset = d < dims ? data.offset : 0;
       for (let i = 0; i < n; i++) out[i * 3 + d] = d < dims ? lo + q[i * dims + d] * scale + offset : 0;
     }
+  }
+
+  framePositions(f) {
+    const out = new Float32Array(f.n * 3);
+    this.unpack(this.blob(f.pos), f.n, out);
+    return out;
+  }
+
+  // One byte per agent, linear between size.min and size.max.
+  sizeOf(f, i) {
+    const s = this.blob(f.size);
+    const { base, min, max } = this.data.size;
+    return s ? min + (s[i] / 255) * (max - min) : base;
+  }
+
+  // Join each agent's position to its positions in the frames before, fading with age. A trail
+  // stops at a frame that lacks the agent. On a periodic axis it splits at the edge.
+  showTrails() {
+    const { frames, bounds } = this.data;
+    const periodic = this.data.periodic || [];
+    const { position, acolor } = this.trailGeometry.attributes;
+    const row = new Map();
+    this.blob(frames[this.frame].ids).forEach((id, i) => row.set(id, i));
+    let count = 0;
+    let newer = this.positions;
+    const write = (from, to, color, near, far) => {
+      for (let d = 0; d < 3; d++) {
+        position.array[count * 3 + d] = from[d];
+        position.array[count * 3 + 3 + d] = to[d];
+        acolor.array[count * 4 + d] = color[d];
+        acolor.array[count * 4 + 4 + d] = color[d];
+      }
+      acolor.array[count * 4 + 3] = near;
+      acolor.array[count * 4 + 7] = far;
+      count += 2;
+    };
+    for (let age = 0; age < this.trailLength && age < this.frame; age++) {
+      const f = frames[this.frame - 1 - age];
+      const ids = this.blob(f.ids);
+      const at = this.framePositions(f);
+      const older = new Float32Array(this.n * 3).fill(NaN);
+      const near = Math.round(190 * (1 - age / this.trailLength) ** 1.4);
+      const far = Math.round(190 * (1 - (age + 1) / this.trailLength) ** 1.4);
+      for (let k = 0; k < f.n; k++) {
+        const i = row.get(ids[k]);
+        if (i === undefined || Number.isNaN(newer[i * 3])) continue;
+        const start = [newer[i * 3], newer[i * 3 + 1], newer[i * 3 + 2]];
+        const end = [at[k * 3], at[k * 3 + 1], at[k * 3 + 2]];
+        for (let d = 0; d < 3; d++) older[i * 3 + d] = end[d];
+        const color = [this.colors[i * 3], this.colors[i * 3 + 1], this.colors[i * 3 + 2]];
+        for (const [from, to] of trailPieces(start, end, bounds, periodic)) {
+          write(from, to, color, near, far);
+        }
+      }
+      newer = older;
+    }
+    position.needsUpdate = true;
+    acolor.needsUpdate = true;
+    this.trailGeometry.setDrawRange(0, count);
+  }
+
+  // Mark the agents that entered or left since the previous frame, the latter where they were.
+  showCues() {
+    const now = this.data.frames[this.frame];
+    const before = this.data.frames[this.frame - 1] || now;
+    const mark = ({ geometry }, f, other) => {
+      const known = new Set(this.blob(other.ids));
+      const at = this.framePositions(f);
+      const { position, asize } = geometry.attributes;
+      let count = 0;
+      this.blob(f.ids).forEach((id, i) => {
+        if (known.has(id)) return;
+        position.array.set(at.subarray(i * 3, i * 3 + 3), count * 3);
+        asize.array[count] = 1.15 * this.sizeOf(f, i);
+        count += 1;
+      });
+      position.needsUpdate = true;
+      asize.needsUpdate = true;
+      geometry.setDrawRange(0, count);
+      return count;
+    };
+    const entered = mark(this.cues.entered, now, before);
+    const left = mark(this.cues.left, before, now);
+    return ` · ${entered.toLocaleString()} new · ${left.toLocaleString()} gone`;
   }
 
   show(index) {
@@ -518,16 +749,10 @@ class Player {
     }
     this.colorAttr.needsUpdate = true;
 
-    // Sizes: one byte per agent, linear between size.min and size.max.
-    const s = this.blob(f.size);
-    if (s) {
-      const { min, max } = data.size;
-      for (let i = 0; i < n; i++) this.sizes[i] = min + (s[i] / 255) * (max - min);
-    } else {
-      this.sizes.fill(data.size.base, 0, n);
-    }
+    for (let i = 0; i < n; i++) this.sizes[i] = this.sizeOf(f, i);
     this.sizeAttr.needsUpdate = true;
     this.geometry.setDrawRange(0, n);
+    if (this.trailGeometry) this.showTrails();
 
     if (data.edges) {
       const e = this.blob(f.edges);
@@ -571,6 +796,7 @@ class Player {
     this.tLabel.textContent = `t = ${f.t} / ${data.frames[count - 1].t}`;
     let status = `${n.toLocaleString()} agents`;
     if (data.edges) status += ` · ${this.edgeCount.toLocaleString()} edges`;
+    if (this.cues) status += this.showCues();
     this.status.textContent = status;
     this.drawChart();
     this.updateTip();

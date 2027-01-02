@@ -8,6 +8,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import types
 import zlib
 from importlib import resources
 from pathlib import Path
@@ -446,6 +447,130 @@ def test_agents_placed_after_setup():
         assert doc["bounds"] == [[0.0, 5.0], [0.0, 4.0]]
 
 
+class Turnover(am.Model):
+    """Agents that move to the right. Step 2 replaces agent 0, step 3 removes all agents, and
+    step 5 brings two new ones."""
+
+    def setup(self):
+        self.spawn_agents(3, x=[0.5, 1.5, 2.5], y=[0.5, 1.5, 2.5], kind=["a", "b", "c"],
+                          w=[0.0, 0.5, 1.0])
+
+    def step(self):
+        step = self.t + 1
+        if len(self.agents_df):
+            self.agents.set(x=self.agents.numpy("x") + 1.0)
+        if step == 2:
+            self.remove_agents(0)
+            self.spawn_agents(1, x=[0.5], y=[3.5], kind=["a"], w=[0.5])
+        elif step == 3:
+            self.remove_agents(self.agents_df["id"].to_numpy())
+        elif step == 5:
+            self.spawn_agents(2, x=[0.5, 0.5], y=[0.5, 2.5], kind=["b", "c"], w=[0.0, 1.0])
+
+
+TURNOVER_IDS = [[0, 1, 2], [0, 1, 2], [1, 2, 3], [], [], [4, 5], [4, 5]]
+
+
+def chain(model):
+    ids = model.agents_df["id"].to_list()
+    return list(zip(ids, ids[1:]))
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"color": "kind"}, {"color": "w", "size": "w"}, {"edges": chain},
+    {"cells": lambda m: np.zeros((2, 2))}, {"trails": 3, "cues": True, "size": "w"},
+], ids=lambda o: "-".join(o) or "plain")
+def test_a_population_that_dies_out_and_returns(options):
+    rec = animate(Turnover({"seed": 1}), steps=6, **options)
+    doc = rec.document
+    assert [decode(doc, f["ids"]).tolist() for f in doc["frames"]] == TURNOVER_IDS
+    assert [f["n"] for f in doc["frames"]] == [3, 3, 3, 0, 0, 2, 2]
+    played = play(rec, *(["show", i] for i in range(7)))
+    assert played["errors"] == []
+    for f, state in zip(doc["frames"], played["states"][1:]):
+        at = np.reshape(state["positions"], (f["n"], 3))
+        np.testing.assert_allclose(at[:, :2], positions(doc, f), atol=1e-3)
+        assert state["status"].startswith(f"{f['n']} agents")
+
+
+def trail_lines(state):
+    """The trails as sorted lines (x now, x before, y)."""
+    ends = np.reshape(state["trails"]["positions"], (-1, 2, 3)).round(2)
+    assert (ends[:, 0, 1] == ends[:, 1, 1]).all()
+    return sorted((a[0], b[0], a[1]) for a, b in ends.tolist())
+
+
+def test_trails_join_the_last_positions_of_the_same_agent():
+    rec = animate(Turnover({"seed": 1}), steps=6, trails=2)
+    played = play(rec, *(["show", i] for i in (1, 2, 3, 4, 5, 6, 2)))
+    assert played["errors"] == []
+    lines = [trail_lines(s) for s in played["states"]]
+    assert lines[0] == []
+    assert lines[1] == [(1.5, 0.5, 0.5), (2.5, 1.5, 1.5), (3.5, 2.5, 2.5)]
+    # Agent 0 is gone with its trail, and agent 3, which has its row, starts without one.
+    assert lines[2] == [(2.5, 1.5, 1.5), (3.5, 2.5, 1.5), (3.5, 2.5, 2.5), (4.5, 3.5, 2.5)]
+    assert lines[3] == lines[4] == lines[5] == []
+    assert lines[6] == [(1.5, 0.5, 0.5), (1.5, 0.5, 2.5)]
+    assert lines[7] == lines[2]  # whichever frame was shown before
+    alpha = np.reshape(played["states"][2]["trails"]["colors"], (-1, 2, 4))[:, :, 3]
+    assert (alpha[:, 0] > alpha[:, 1]).all()  # each segment fades toward the older end
+    assert alpha[0].mean() > alpha[-1].mean()  # older segments are fainter
+
+
+class Hidden(am.Model):
+    """An agent that moves to the right and has no position after step 2."""
+
+    def setup(self):
+        self.add_agents(1, x=[0.5], y=[0.5])
+
+    def step(self):
+        self.agents.set(x=[np.nan if self.t == 1 else self.t + 1.5])
+
+
+def test_a_trail_stops_where_the_agent_had_no_position():
+    rec = animate(Hidden({"seed": 1}), steps=4, trails=10)
+    assert [f["n"] for f in rec.document["frames"]] == [1, 1, 0, 1, 1]
+    states = play(rec, ["show", 1], ["show", 3], ["show", 4])["states"]
+    assert [trail_lines(s) for s in states] == [[], [(1.5, 0.5, 0.5)], [], [(4.5, 3.5, 0.5)]]
+
+
+def test_cues_mark_agents_that_enter_and_leave():
+    rec = animate(Turnover({"seed": 1}), steps=6, cues=True)
+    played = play(rec, *(["show", i] for i in range(1, 7)))
+    assert played["errors"] == []
+    marks = [{change: np.reshape(at, (-1, 3))[:, :2].round(2).tolist()
+              for change, at in state["cues"].items()} for state in played["states"]]
+    none = {"entered": [], "left": []}
+    assert marks[:2] == [none, none]  # the agents of the first frame are not new
+    assert marks[2] == {"entered": [[0.5, 3.5]], "left": [[1.5, 0.5]]}
+    assert marks[3] == {"entered": [], "left": [[3.5, 1.5], [4.5, 2.5], [0.5, 3.5]]}
+    assert marks[4] == none
+    assert marks[5] == {"entered": [[0.5, 0.5], [0.5, 2.5]], "left": []}
+    assert marks[6] == none
+    assert played["states"][3]["status"] == "0 agents · 0 new · 3 gone"
+
+
+def test_trails_and_cues_need_recorded_ids():
+    rec = animate(Turnover({"seed": 1}), steps=6, trails=2, cues=True)
+    for f in rec.document["frames"]:
+        del f["ids"]  # as when ids do not fit in 32 bits
+    played = play(rec, ["show", 2])
+    assert played["errors"] == []
+    assert played["states"][1]["trails"] is None and played["states"][1]["cues"] is None
+    assert played["states"][1]["status"] == "3 agents"
+
+
+def test_trails_and_cues_add_no_data():
+    plain = animate(Turnover({"seed": 1}), steps=6)
+    assert "trails" not in plain.document and "cues" not in plain.document
+    off = animate(Turnover({"seed": 1}), steps=6, trails=0, cues=False)
+    assert off.document == plain.document and off.html() == plain.html()
+    on = animate(Turnover({"seed": 1}), steps=6, trails=5, cues=True)
+    assert on.document == {**plain.document, "trails": 5, "cues": True}
+    with pytest.raises(ValueError, match="trails must be"):
+        animate(Turnover({"seed": 1}), steps=1, trails=-1)
+
+
 def test_a_model_without_agents():
     class Empty(am.Model):
         def setup(self):
@@ -762,6 +887,96 @@ def test_save_writes_one_file(tmp_path):
     assert out.read_text(encoding="utf-8") == rec.html()
 
 
+EXPORT_MODULES = ("matplotlib", "PIL", "imageio", "imageio_ffmpeg")
+
+
+def test_html_needs_no_further_packages(tmp_path, monkeypatch):
+    for module in EXPORT_MODULES:
+        monkeypatch.setitem(sys.modules, module, None)  # importing it fails
+    rec = animate(Walkers({"seed": 1}), steps=1)
+    for name in ("walk.html", "walk.htm", "walk.HTML", "walk.txt", "walk"):
+        assert rec.save(tmp_path / name).read_text(encoding="utf-8") == rec.html()
+
+
+@pytest.mark.parametrize("name, missing, message", [
+    ("walk.gif", "matplotlib", r'needs matplotlib\..* pip install "ambr\[viz\]"'),
+    ("walk.GIF", "PIL", r'needs pillow\..* pip install "pillow"'),
+    ("walk.mp4", "matplotlib", r'needs matplotlib\..* pip install "ambr\[viz\]"'),
+    ("walk.mp4", "imageio", r'needs imageio\..* pip install "imageio\[ffmpeg\]"'),
+    ("walk.mp4", "imageio_ffmpeg", r'needs imageio-ffmpeg\..* pip install "imageio\[ffmpeg\]"'),
+])
+def test_export_names_the_missing_package(tmp_path, monkeypatch, name, missing, message):
+    rec = animate(Walkers({"seed": 1}), steps=1)
+    for module in EXPORT_MODULES:  # whichever of them are installed
+        monkeypatch.setitem(sys.modules, module, types.ModuleType(module))
+    monkeypatch.setitem(sys.modules, missing, None)
+    with pytest.raises(ImportError, match=message):
+        rec.save(tmp_path / name)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"size": "w", "trails": 3, "cues": True, "title": "$1 to $2"},
+    {"z": "w", "trails": 3, "cues": True, "theme": "dark"},
+    {"edges": chain, "cells": lambda m: np.full((2, 3), np.nan), "bounds": [(0, 7), (0, 4)]},
+], ids=lambda o: "-".join(o) or "plain")
+def test_a_gif_shows_every_frame(tmp_path, options):
+    pytest.importorskip("matplotlib")
+    image = pytest.importorskip("PIL.Image")
+    rec = animate(Turnover({"seed": 1}), steps=6, color="rgb(255, 0, 255)", height=201, fps=20,
+                  **options)
+    with image.open(rec.save(tmp_path / "herd.gif")) as gif:
+        assert gif.n_frames == rec.frames and gif.size[1] == 200
+        assert gif.info["duration"] == 50 and gif.info["loop"] == 0
+        for number, f in enumerate(rec.document["frames"]):
+            gif.seek(number)
+            red, green, blue = np.moveaxis(np.asarray(gif.convert("RGB"), dtype=int), 2, 0)
+            assert ((red > 200) & (green < 60) & (blue > 200)).any() == (f["n"] > 0)
+
+
+def test_exports_draw_the_trails_and_cues_of_the_player():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _images
+
+    def images(model=Turnover, **options):
+        rec = animate(model({"seed": 1}), steps=6, color="black", height=200, **options)
+        return np.array([*_images(rec.document)], dtype=int)
+
+    def runs(changed):
+        """How many runs of neighbours are true."""
+        return int(np.diff(changed, prepend=False).sum() + changed[-1]) // 2
+
+    plain, trails, cues = images(), images(trails=2), images(cues=True)
+    drawn = (plain != trails).any(axis=3)
+    assert np.flatnonzero(drawn.any(axis=(1, 2))).tolist() == [1, 2, 6]
+    # Level lines, one for each agent that was there before: agent 3 has none at step 2.
+    assert [runs(rows) for rows in drawn[[1, 2, 6]].any(axis=2)] == [3, 2, 2]
+    assert drawn[2].any(axis=1).sum() <= 6
+    hidden = (images(Hidden) != images(Hidden, trails=9)).any(axis=3)
+    assert runs(hidden[4].any(axis=0)) == 1  # nothing from before the step without a position
+    green = [((im[:, :, 1] > im[:, :, 0] + 20) & (im[:, :, 1] > im[:, :, 2])
+              & (im[:, :, 1] > 70)).any() for im in cues]
+    orange = [((im[:, :, 0] > 120) & (im[:, :, 1] < 150) & (im[:, :, 2] < 90)
+               & (im[:, :, 0] > im[:, :, 1] + 20)).any() for im in cues]
+    assert np.flatnonzero(green).tolist() == [2, 5]
+    assert np.flatnonzero(orange).tolist() == [2, 3]
+
+
+def test_an_mp4_is_written(tmp_path):
+    for module in ("matplotlib", "imageio", "imageio_ffmpeg"):
+        pytest.importorskip(module)
+    rec = animate(Turnover({"seed": 1}), steps=3, height=120, trails=2, cues=True)
+    assert rec.save(tmp_path / "herd.mp4").stat().st_size > 0
+
+
+def test_exports_read_colors_as_the_player_does():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _rgb
+
+    for color, shown in COLORS.items():
+        assert np.multiply(_rgb(color), 255) == pytest.approx(shown, abs=0.5)
+
+
 def test_options_are_checked():
     with pytest.raises(ValueError, match="theme must be"):
         animate(Walkers({"seed": 1}), steps=1, theme="blue")
@@ -817,3 +1032,202 @@ def test_docs_example_records_the_forest_fire():
     assert recording.frames == 81 and doc["grid"] == [60, 60]
     assert doc["color"]["labels"] == ["tree", "burning", "burned"]
     assert set(doc["chart"]["names"]) == {"burning", "burned"}
+
+
+def _trail_segments(state):
+    return np.reshape(state["trails"]["positions"], (-1, 2, 3))
+
+
+def _segment_lengths(segments):
+    return np.linalg.norm(segments[:, 0, :2] - segments[:, 1, :2], axis=1)
+
+
+class LongMove(am.Model):
+    """One agent that crosses most of a bounded view in a single step."""
+
+    def setup(self):
+        self.add_agents(1, x=[1.0], y=[1.0])
+
+    def step(self):
+        self.agents.set(x=[8.0])
+
+
+class WrapMove(am.Model):
+    """One agent that steps across the edge of a periodic grid."""
+
+    def setup(self):
+        self.grid = am.GridEnvironment(self, 10, torus=True)
+        self.add_agents(1, x=[9.0], y=[4.0])
+
+    def step(self):
+        self.agents.set(x=[0.0])
+
+
+def test_a_long_move_stays_one_trail_when_the_view_does_not_wrap():
+    rec = animate(LongMove({"seed": 1}), steps=1, trails=1, bounds=[(0, 10), (0, 10)])
+    assert "periodic" not in rec.document
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 1
+    assert _segment_lengths(segments)[0] == pytest.approx(7.0, abs=1e-3)
+
+
+def test_a_periodic_trail_splits_at_the_configured_edge():
+    rec = animate(WrapMove({"seed": 1}), steps=1, trails=1)
+    assert rec.document["periodic"] == [True, True]
+    plain = animate(WrapMove({"seed": 1}), steps=1, trails=1, periodic=False)
+    assert "periodic" not in plain.document
+    straight = play(plain, ["show", 1])["states"][1]
+    assert len(_trail_segments(straight)) == 1
+    assert _segment_lengths(_trail_segments(straight))[0] == pytest.approx(9.0, abs=1e-3)
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 2
+    assert (_segment_lengths(segments) < 2).all()
+    xs = np.sort(segments[:, :, 0].ravel())
+    assert xs[0] == pytest.approx(0.0, abs=1e-3) and xs[-1] == pytest.approx(10.0, abs=1e-3)
+
+
+class SeamMove(am.Model):
+    """One agent whose step crosses two seams of a 7 by 5 torus."""
+
+    def setup(self):
+        self.grid = am.GridEnvironment(self, (7, 5), torus=True)
+        self.add_agents(1, x=[6.0], y=[3.0])
+
+    def step(self):
+        self.agents.set(x=[0.0], y=[0.0])
+
+
+def _drawn_segments(segments):
+    return [np.round(segment[:, :2], 4).tolist() for segment in segments]
+
+
+def test_a_trail_splits_at_each_seam_in_crossing_order():
+    from ambr.viewer import _trail_ends
+
+    rec = animate(SeamMove({"seed": 1}), steps=1, trails=1)
+    assert rec.document["periodic"] == [True, True]
+    assert rec.document["bounds"] == [[0.0, 7.0], [0.0, 5.0]]
+    pieces = _trail_ends([6.5, 3.5], [0.5, 0.5], rec.document["bounds"], [True, True])
+    assert [np.round(point, 4).tolist() for piece in pieces for point in piece] == [
+        [6.5, 3.5], [7.0, 4.5], [0.0, 4.5], [0.25, 5.0], [0.25, 0.0], [0.5, 0.5]]
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    # The player joins the newer position back to the older one.
+    assert _drawn_segments(_trail_segments(played["states"][1])) == [
+        [[0.5, 0.5], [0.25, 0.0]],
+        [[0.25, 5.0], [0.0, 4.5]],
+        [[7.0, 4.5], [6.5, 3.5]],
+    ]
+
+
+def test_a_trail_through_a_periodic_corner_wraps_both_axes_together():
+    from ambr.viewer import _trail_ends
+
+    class Corner(am.Model):
+        def setup(self):
+            self.add_agents(1, x=[6.0], y=[4.0])
+
+        def step(self):
+            self.agents.set(x=[0.0], y=[0.0])
+
+    rec = animate(Corner({"seed": 1}), steps=1, trails=1, periodic=True,
+                  bounds=[(0, 7), (0, 5)], grid=False)
+    pieces = _trail_ends([6.0, 4.0], [0.0, 0.0], rec.document["bounds"], [True, True])
+    assert len(pieces) == 1
+    np.testing.assert_allclose(pieces[0][0], [6.0, 4.0])
+    np.testing.assert_allclose(pieces[0][1], [7.0, 5.0])
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    assert _drawn_segments(_trail_segments(played["states"][1])) == [[[7.0, 5.0], [6.0, 4.0]]]
+
+
+def test_a_3d_trail_splits_once_for_each_wrapped_axis():
+    from ambr.viewer import _trail_ends
+
+    bounds = [[0.0, 7.0], [0.0, 5.0], [0.0, 4.0]]
+    pieces = _trail_ends([6.5, 4.0, 3.2], [0.5, 0.4, 0.2], bounds, [True, True, True])
+    assert len(pieces) == 4
+    assert [np.round(piece[1], 4).tolist() for piece in pieces] == [
+        [7.0, 4.7, 3.7],
+        [0.2143, 5.0, 3.9143],
+        [0.3, 0.12, 4.0],
+        [0.5, 0.4, 0.2],
+    ]
+
+    class Volume(am.Model):
+        def setup(self):
+            self.space = am.SpaceEnvironment(
+                self, [(0.0, 7.0), (0.0, 5.0), (0.0, 4.0)], torus=True)
+            self.add_agents(1, x=[6.5], y=[4.0], z=[3.2])
+
+        def step(self):
+            self.agents.set(x=[0.5], y=[0.4], z=[0.2])
+
+    rec = animate(Volume({"seed": 1}), steps=1, trails=1, z="z",
+                  bounds=[(0, 7), (0, 5), (0, 4)])
+    assert rec.document["dims"] == 3 and rec.document["periodic"] == [True, True, True]
+    played = play(rec, ["show", 1])
+    assert played["errors"] == []
+    segments = _trail_segments(played["states"][1])
+    assert len(segments) == 4
+
+
+def test_wolf_sheep_trails_split_at_the_wrapped_grid():
+    example = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "wolf_sheep.py"))
+    model = example["WolfSheepModel"]({"seed": 1, "show_progress": False})
+    rec = animate(
+        model, steps=24, size=0.35, trails=10, cues=True, periodic=True,
+        color=lambda table: np.isin(table["id"].to_numpy(), example["wolf_ids"](model)),
+        palette={False: "#3b6fb6", True: "#d9822b"},
+        grid=(model.p.size, model.p.size),
+        title="Wolf-sheep predation",
+    )
+    assert rec.document["periodic"] == [True, True]
+    played = play(rec, ["show", 14])
+    assert played["errors"] == []
+    state = played["states"][1]
+    assert state["status"] == "151 agents · 5 new · 7 gone"
+    segments = _trail_segments(state)
+    # A one-cell step is at most a diagonal; a wrap drawn straight across is about 39.
+    assert (_segment_lengths(segments) < 2.5).all()
+    assert state["cueMinPx"] >= 9 and state["cueOpacity"] >= 0.9
+    assert len(state["cues"]["entered"]) == 5 * 3
+
+
+def test_small_birth_rings_stay_visible_in_the_export():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _images
+
+    example = runpy.run_path(str(Path(__file__).resolve().parents[1] / "examples" / "wolf_sheep.py"))
+    model = example["WolfSheepModel"]({"seed": 1, "show_progress": False})
+    rec = animate(
+        model, steps=14, size=0.35, cues=True, height=200,
+        color=lambda table: np.isin(table["id"].to_numpy(), example["wolf_ids"](model)),
+        palette={False: "#3b6fb6", True: "#d9822b"},
+        grid=(model.p.size, model.p.size),
+    )
+    frame = np.asarray(list(_images(rec.document))[14], dtype=int)
+    green = (frame[:, :, 1] > frame[:, :, 0] + 20) & (frame[:, :, 1] > frame[:, :, 2]) & (frame[:, :, 1] > 70)
+    assert int(green.sum()) >= 20
+
+
+def test_a_narrow_export_keeps_the_title_and_the_status_apart():
+    pytest.importorskip("matplotlib")
+    from ambr.viewer import _images
+
+    rec = animate(Turnover({"seed": 1}), steps=2, height=300, cues=True,
+                  title="Population turnover and recovery")
+    frame = np.asarray(list(_images(rec.document))[2], dtype=int)
+    assert frame.shape[0] == 300 and frame.shape[1] == 400
+    # buffer_rgba stores the top of the frame in row 0, so the captions are in the first rows.
+    ink = frame.min(axis=2) < 80
+    header = ink[:48]
+    title_rows = np.flatnonzero(header[:, :40].any(axis=1))
+    status_rows = np.flatnonzero(header[:, -40:].any(axis=1))
+    assert title_rows.size and status_rows.size
+    # The long title and the status do not fit on one line, so the status sits below the title.
+    assert title_rows.max() < status_rows.min()

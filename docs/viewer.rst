@@ -81,6 +81,44 @@ drawn in gray and named "missing".
 point between 0.35 and 1.65 times the default diameter. ``shape`` is
 ``"circle"``, ``"square"`` or ``"sphere"``.
 
+Births, deaths and trails
+-------------------------
+
+A frame holds the agents present after its step, so agents that
+:meth:`~ambr.Model.spawn_agents` and :meth:`~ambr.Model.remove_agents` add and
+remove come and go in the player. A population may die out and return: frames
+without agents play like any other, and later agents have new ids.
+
+.. code-block:: python
+
+   am.animate(model, trails=10, cues=True)
+
+``trails`` and ``cues`` are off unless you ask for them: the defaults are
+``trails=0`` and ``cues=False``. ``cues=True`` marks the agents that entered
+since the previous recorded frame with a small green ring and those that left
+with a small orange cross where they were, and counts both next to the number
+of agents. The marks stay inside the view, including next to the edge of the
+drawn area. An agent that loses or gets its position counts as one that left
+or entered. ``trails=k`` draws a short fading trail from each agent through
+its positions in the last ``k`` recorded frames. A trail goes with its agent,
+and joins recorded positions by straight lines. When an axis wraps, the trail
+splits at that edge and continues from the opposite edge. ``periodic=True``
+or ``periodic=False`` sets every axis; a sequence sets them one by one, as in
+``periodic=(True, False)``. Without ``periodic=``, the wrap comes from the
+``torus`` of the model's grid or space. A long move on an axis that does not
+wrap stays one line. ``periodic=`` changes the drawing only when trails are
+on.
+
+A model that wraps coordinates itself, and has no grid or space with
+``torus``, is not seen as periodic. Sugarscape, Spatial SEIR and
+``examples/flocking.py`` are such models. Pass ``periodic=True`` when their
+trails are on. Wolf-sheep wraps the same way, and its example passes
+``periodic=True``.
+
+Both are drawn from the ids and positions that a recording holds anyway, so they
+do not make it larger. Ids that do not fit in 32 bits are not recorded, and the
+player then shows neither.
+
 Networks and cell layers
 ------------------------
 
@@ -129,6 +167,24 @@ Drag to pan (2D) or rotate (3D), scroll to zoom. **Space** plays and pauses,
 fits the view. Hovering over an agent shows its id and color value. The player
 follows the browser's light or dark setting; ``theme="light"`` or
 ``theme="dark"`` fixes it, and ``background=`` sets the scene color.
+
+Saving a GIF or a video
+-----------------------
+
+:meth:`Recording.save <ambr.viewer.Recording.save>` writes an animation when the
+path ends in ``.gif`` or ``.mp4``, and the HTML player for any other path:
+
+.. code-block:: python
+
+   recording.save("forest_fire.gif")  # pip install "ambr[viz]" pillow
+   recording.save("forest_fire.mp4")  # pip install "ambr[viz]" "imageio[ffmpeg]"
+
+A GIF needs ``ambr[viz]`` and Pillow. An MP4 needs ``ambr[viz]`` and
+``imageio[ffmpeg]``. The HTML player needs none of them. They show
+the scene as the player opens it, with the title, the step, the number of agents,
+and any trails and cues, but no legend, chart or controls. ``height`` sets the
+height in pixels and ``fps`` the speed. ``theme="auto"`` is light, and spheres
+are drawn as flat circles.
 
 Size of a recording
 -------------------

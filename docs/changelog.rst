@@ -6,6 +6,24 @@ All notable changes to AMBER will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+[Unreleased]
+------------
+
+* Browser viewer:
+
+  * :func:`~ambr.animate` can draw trails and birth and death cues. Both stay
+    off unless ``trails=`` or ``cues=True`` is passed. A trail splits at a
+    wrapping edge. The wrap comes from ``periodic=``, or from the ``torus`` of
+    the model's grid or space. ``periodic=True`` or ``False`` sets every axis,
+    and a sequence sets them one by one. A model that wraps coordinates itself
+    and has no such torus, such as Sugarscape, Spatial SEIR or
+    ``examples/flocking.py``, needs ``periodic=True`` when trails are on
+    (#237).
+  * :meth:`Recording.save <ambr.viewer.Recording.save>` writes a GIF or an MP4
+    when the path ends in ``.gif`` or ``.mp4``. A GIF needs ``ambr[viz]`` and
+    Pillow. An MP4 also needs ``imageio[ffmpeg]``. The HTML player still needs
+    no extra packages (#237).
+
 [0.14.1] - 2026-12-31
 ---------------------
 

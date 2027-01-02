@@ -17,6 +17,8 @@ These are the oldest versions on which the full test suite passes; CI runs
 it on Polars 1.18.0, NumPy 1.21.6 and networkx 2.6 with Python 3.10.
 
 Optional plotting (``ambr[viz]``) pulls in **matplotlib** >= 3.3.0.
+A GIF written by ``Recording.save`` also needs **Pillow**. An MP4 also needs
+``imageio[ffmpeg]``. The HTML player needs none of these.
 CI and documentation builds should set ``MPLBACKEND=Agg`` when a
 non-interactive backend is required; AMBER never forces a matplotlib backend.
 
@@ -92,6 +94,12 @@ AMBER extras (install what you need):
 
    # Plot helpers (matplotlib; import ambr never pulls it until plot_* is used)
    pip install 'ambr[viz]'
+
+   # Viewer GIF (matplotlib and Pillow)
+   pip install 'ambr[viz]' pillow
+
+   # Viewer MP4 (matplotlib and imageio with ffmpeg)
+   pip install 'ambr[viz]' 'imageio[ffmpeg]'
 
    # Results as pandas DataFrames (pandas + pyarrow)
    pip install 'ambr[pandas]'
