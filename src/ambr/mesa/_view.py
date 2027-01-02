@@ -108,6 +108,18 @@ class MesaRun:
 def _property_layers(model: Any) -> dict[str, np.ndarray]:
     """Copies of the PropertyLayers on ``model`` and on its grids, by name."""
     found: dict[str, np.ndarray] = {}
+    for value in vars(model).values():
+        for name, data in _layers_on(value).items():
+            found.setdefault(name, data)
+        data = _layer_data(value)
+        if data is not None:
+            found.setdefault(str(value.name), data)
+    return found
+
+
+def _layers_on(holder: Any) -> dict[str, np.ndarray]:
+    """Copies of the PropertyLayers registered on one grid, by name."""
+    found: dict[str, np.ndarray] = {}
 
     def take(layer: Any) -> None:
         data = _layer_data(layer)
@@ -115,17 +127,24 @@ def _property_layers(model: Any) -> dict[str, np.ndarray]:
             return
         found.setdefault(str(layer.name), data)
 
-    for value in vars(model).values():
-        registered = getattr(value, "_mesa_property_layers", None)
-        if isinstance(registered, dict):
-            for layer in registered.values():
-                take(layer)
-        classic = getattr(value, "properties", None)
-        if isinstance(classic, dict):
-            for layer in classic.values():
-                take(layer)
-        take(value)
+    registered = getattr(holder, "_mesa_property_layers", None)
+    if isinstance(registered, dict):
+        for layer in registered.values():
+            take(layer)
+    classic = getattr(holder, "properties", None)
+    if isinstance(classic, dict):
+        for layer in classic.values():
+            take(layer)
     return found
+
+
+def _active_grid(model: Any) -> tuple[Any, tuple[int, int]] | tuple[None, None]:
+    """The grid ``animate`` places agents on, and its ``(width, height)``."""
+    for value in vars(model).values():
+        kind, environment = _environment(value)
+        if kind == "grid":
+            return value, (int(environment.width), int(environment.height))
+    return None, None
 
 
 def _layer_data(layer: Any) -> np.ndarray | None:
@@ -154,9 +173,18 @@ def background_cells(model: Any) -> Callable[[Any], np.ndarray] | None:
 
 
 def _background_layer(model: Any) -> np.ndarray | None:
-    """The first 2D PropertyLayer that is not Mesa's occupancy layer ``empty``."""
-    for name, data in _property_layers(model).items():
-        if name != "empty" and data.ndim == 2:
+    """The first 2D user PropertyLayer on the active grid, matching its size."""
+    grid, size = _active_grid(model)
+    if grid is None or size is None:
+        return None
+    for name, data in _layers_on(grid).items():
+        if name != "empty" and data.ndim == 2 and tuple(data.shape) == size:
+            return data
+    for value in vars(model).values():
+        data = _layer_data(value)
+        if data is None:
+            continue
+        if str(value.name) != "empty" and data.ndim == 2 and tuple(data.shape) == size:
             return data
     return None
 

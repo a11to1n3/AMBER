@@ -194,8 +194,10 @@ A Mesa 3 model with a property layer needs no extra drawing argument:
 
    4 3
 
-``animate`` draws the first two-dimensional layer other than Mesa's occupancy
-layer ``empty``. Pass ``cells=`` to draw another array.
+``animate`` draws the first two-dimensional layer on that grid other than
+Mesa's occupancy layer ``empty``. A layer on another grid is left undrawn.
+When ``cells_palette`` and ``cells_cmap`` are omitted, that background uses
+the gray color map. Pass ``cells=`` to draw another array.
 
 Importing Mesa through AMBER
 ----------------------------

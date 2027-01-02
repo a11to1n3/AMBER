@@ -32,6 +32,13 @@ def test_without_mesa_the_error_names_the_package_to_install():
     assert output.startswith("mesa | ") and "pip install 'ambr[mesa]'" in output
 
 
+def test_import_ambr_does_not_load_mesa():
+    code = "import ambr, sys; print('mesa' in sys.modules)"
+    output = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                            check=True).stdout
+    assert output.strip() == "False"
+
+
 if importlib.util.find_spec("mesa") is not None:
     import mesa
     from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
@@ -447,6 +454,29 @@ def test_animate_draws_a_property_layer_under_the_agents():
 
 
 @NEEDS_MESA
+def test_a_non_square_property_layer_keeps_x_y_and_updates():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((4, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=0.0)
+            self.grid.sugar.data[3, 0] = 10.0
+            self.grid.sugar.data[0, 1] = 4.0
+
+        def step(self):
+            self.grid.sugar.data[:] = 0.0
+            self.grid.sugar.data[3, 1] = 10.0
+
+    document = am.animate(Field(), steps=1, cells_cmap="cividis").document
+    assert document["cells"]["width"] == 4 and document["cells"]["height"] == 2
+    assert document["grid"] == [4, 2]
+    first = _decode_cells(document, document["frames"][0]).reshape(4, 2)
+    last = _decode_cells(document, document["frames"][-1]).reshape(4, 2)
+    assert first[3, 0] == 255 and first[0, 1] == 102 and first[3, 1] == 0
+    assert last[3, 1] == 255 and last[3, 0] == 0 and last[0, 1] == 0
+
+
+@NEEDS_MESA
 def test_animate_leaves_the_occupancy_layer_undrawn():
     document = am.animate(Walk(), steps=1).document
     assert document["cells"] is None
@@ -462,6 +492,24 @@ def test_explicit_cells_override_a_property_layer():
 
     document = am.animate(Field(), steps=1, cells=lambda m: np.zeros((2, 2))).document
     assert set(_decode_cells(document, document["frames"][0]).tolist()) == {0}
+
+
+@NEEDS_MESA
+def test_animate_draws_the_first_user_layer_unless_cells_overrides():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=1.0)
+            self.grid.create_property_layer("spice", default_value=7.0)
+
+        def step(self):
+            pass
+
+    default = am.animate(Field(), steps=1).document
+    chosen = am.animate(Field(), steps=1, cells=lambda m: m.grid.spice.data).document
+    assert default["cells"]["color"]["vmin"] == 1.0
+    assert chosen["cells"]["color"]["vmin"] == 7.0
 
 
 @NEEDS_MESA
@@ -498,3 +546,115 @@ def test_a_3d_property_layer_is_not_drawn():
 
     document = am.animate(Field(), steps=1).document
     assert document["cells"] is None
+
+
+@NEEDS_MESA
+def test_animate_skips_a_layer_on_another_grid():
+    class Field(mesa.Model):
+        def __init__(self, other_size):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=False, random=self.random)
+            self.other = OrthogonalMooreGrid(other_size, torus=False, random=self.random)
+            self.other.create_property_layer("heat", default_value=1.0)
+            CellAgent(self).cell = next(iter(self.grid.all_cells))
+
+        def step(self):
+            pass
+
+    for other_size in ((3, 4), (7, 5)):
+        model = Field(other_size)
+        document = am.animate(model, steps=1).document
+        assert document["cells"] is None
+        assert document["grid"] == [7, 5]
+        assert model.steps == 1
+
+
+@NEEDS_MESA
+def test_animate_draws_the_active_grid_layer_when_another_grid_has_one():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=2.0)
+            self.other = OrthogonalMooreGrid((3, 4), torus=False, random=self.random)
+            self.other.create_property_layer("heat", default_value=9.0)
+            CellAgent(self).cell = next(iter(self.grid.all_cells))
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    assert document["cells"]["width"] == 7 and document["cells"]["height"] == 5
+    assert document["cells"]["color"]["vmin"] == 2.0
+    assert document["grid"] == [7, 5]
+
+
+@NEEDS_MESA
+def test_an_integer_auto_layer_uses_gray_instead_of_trail_colors():
+    class Walker(CellAgent):
+        def __init__(self, model):
+            super().__init__(model)
+            self.path = [(4, 1), (2, 3), None]
+
+        def step(self):
+            dest = self.path.pop(0)
+            if dest is None:
+                self.remove()
+            else:
+                self.cell = self.model.grid._cells[dest]
+
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=True, random=self.random)
+            self.grid.create_property_layer("mark", default_value=0, dtype=int)
+            self.grid.mark.data[2, 3] = 1
+            Walker(self).cell = self.grid._cells[(1, 1)]
+
+        def step(self):
+            self.agents.do("step")
+
+    document = am.animate(Field(), steps=3).document
+    color = document["cells"]["color"]
+    drawn = {color["lut"][0], color["lut"][-1]} if color["kind"] == "continuous" else set(
+        color["colors"])
+    assert "#0072B2" not in drawn and "#D55E00" not in drawn
+    first = _decode_cells(document, document["frames"][0]).reshape(7, 5)
+    assert first[2, 3] != first[0, 0]
+
+
+@NEEDS_MESA
+def test_explicit_cell_colors_are_kept_for_an_automatic_mesa_layer():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("mark", default_value=0, dtype=int)
+            self.grid.mark.data[1, 0] = 1
+
+        def step(self):
+            pass
+
+    mapped = am.animate(Field(), steps=1, cells_palette={0: "white", 1: "black"}).document
+    assert mapped["cells"]["color"]["kind"] == "categorical"
+    assert mapped["cells"]["color"]["colors"] == ["white", "black"]
+    shaded = am.animate(Field(), steps=1, cells_cmap="cividis").document
+    assert shaded["cells"]["color"]["kind"] == "continuous"
+    assert shaded["cells"]["color"]["lut"][0] != am.animate(Field(), steps=1).document[
+        "cells"]["color"]["lut"][0]
+
+
+@NEEDS_MESA
+def test_explicit_integer_cells_keep_the_default_palette():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("mark", default_value=0, dtype=int)
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1, cells=lambda m: m.grid.mark.data).document
+    assert document["cells"]["color"]["kind"] == "categorical"
+    assert document["cells"]["color"]["colors"] == ["#0072B2"]

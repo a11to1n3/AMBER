@@ -278,8 +278,9 @@ def animate(
             ``[x, y]``, drawn under the agents (for example a property layer).
             It covers the model's grid or space, else ``bounds``; without
             them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``. For a Mesa
-            model, the first 2D ``PropertyLayer`` other than ``empty`` is
-            drawn when ``cells`` is omitted.
+            model, the first 2D ``PropertyLayer`` on the agents' grid other
+            than ``empty`` is drawn when ``cells`` is omitted, in gray unless
+            ``cells_palette`` or ``cells_cmap`` is given.
         cells_palette, cells_cmap: As ``palette`` and ``cmap``, for ``cells``.
         grid: ``(width, height)`` of a grid, ``False`` for none. Defaults to
             the model's :class:`~ambr.GridEnvironment`, or to a grid around
@@ -325,6 +326,10 @@ def animate(
             from .mesa._view import background_cells
 
             cells = background_cells(mesa_model)
+            # Integer layers otherwise take the agent palette, which trails and
+            # cues also use. Gray keeps those marks visible on the background.
+            if cells is not None and cells_palette is None and cells_cmap is None:
+                cells_cmap = "grays"
         if edges is None:
             edges = set(model._ambr_mesa_environments()) == {"network"} or None
         elif callable(edges):

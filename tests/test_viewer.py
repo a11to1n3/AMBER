@@ -598,6 +598,18 @@ def test_layout_places_agents_without_coordinates():
         animate(Bare({"seed": 1}), steps=1)
 
 
+def test_integer_cells_keep_the_default_palette():
+    class Field(am.Model):
+        def setup(self):
+            self.add_agents(1, x=[0], y=[0])
+
+    cells = np.zeros((3, 2), dtype=int)
+    cells[1, 0] = 1
+    doc = animate(Field({"seed": 1}), steps=1, cells=lambda m: cells, grid=(3, 2)).document
+    assert doc["cells"]["color"]["kind"] == "categorical"
+    assert doc["cells"]["color"]["colors"] == ["#0072B2", "#D55E00"]
+
+
 def test_cell_layer_is_indexed_x_then_y():
     def cells(model):
         return np.arange(12).reshape(3, 4) % 3
