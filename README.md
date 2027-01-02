@@ -91,15 +91,19 @@ pip install ambr
 Python 3.10 to 3.14, with Polars 1.18, NumPy 1.21 and networkx 2.6 or later
 (pip installs them). Optional extras: `ambr[gpu]` (CuPy; or install the CuPy
 wheel for your CUDA, such as `cupy-cuda13x`), `ambr[perf]` (Numba and SciPy),
-`ambr[viz]` (matplotlib), `ambr[pandas]` (results as pandas DataFrames),
+`ambr[viz]` (matplotlib; a GIF from the viewer also needs Pillow, and an MP4 also needs `imageio[ffmpeg]`), `ambr[pandas]` (results as pandas DataFrames),
 `ambr[mesa]` (columns and the player for Mesa models; Python 3.11 or later),
 `ambr[sbi]` (Simulation-Based Inference with `sbi` and PyTorch over GPU ensembles), and
 `ambr[advanced]` (SMAC calibration with a RandomForest surrogate).
 
 To watch agents that have positions, `am.animate(model, steps=50)` runs the
 model and plays the run in Jupyter, and `.save("run.html")` writes the player
-to one file (three.js, no extra packages; see the
-[viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html)).
+to one file (three.js, no extra packages). `trails=` and `cues=True` are off
+unless you pass them. A model that wraps its own coordinates, with no grid or
+space torus, needs `periodic=True` when trails are on. `.save("run.gif")`
+needs `ambr[viz]` and Pillow, and `.save("run.mp4")` also needs
+`imageio[ffmpeg]`. See the
+[viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html).
 
 Using Claude Code, Cursor, Codex, or Gemini CLI? Install the
 [AMBER Agent Skill](#using-amber-with-ai-coding-assistants)
@@ -232,8 +236,11 @@ Call `self.stop()` inside `setup()`, `step()`, `update()`, or an agent method to
 - **Mode parity**: `am.compare_modes(Model, params)` checks step-by-step
   agreement across Python loop, vectorized CPU, and GPU runs.
 - **Browser viewer**: `am.animate(model, steps=...)` records AMBER or
-  Mesa models and plays them in Jupyter or a saved HTML file (three.js;
-  [viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html)).
+  Mesa models and plays them in Jupyter or a saved HTML file (three.js).
+  Trails and cues are optional. A wrapping model with no grid or space torus
+  needs `periodic=True` when trails are on. GIF and MP4 export need the
+  packages named in the
+  [viewer guide](https://ambr.readthedocs.io/en/latest/viewer.html).
 
 ## Performance
 

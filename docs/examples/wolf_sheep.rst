@@ -175,6 +175,11 @@ writes it as one HTML file, which opens in a browser without a server:
 .. literalinclude:: ../../examples/wolf_sheep.py
    :pyobject: animate
 
+That recording leaves trails and cues off. The grid wraps at its edges, and
+the model has no :class:`~ambr.GridEnvironment`, so the call passes
+``periodic=True``. That setting matters when trails are on. See
+:doc:`../viewer`.
+
 What to change
 --------------
 

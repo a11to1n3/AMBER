@@ -173,8 +173,9 @@ class Recording:
 
         A path that ends in ``.gif`` or ``.mp4`` gets the scene of every frame
         as an animation at the recording's ``fps``, without the legend, chart
-        and controls. A GIF needs matplotlib (``pip install "ambr[viz]"``); an
-        MP4 needs ``pip install "imageio[ffmpeg]"`` too. Any other path gets
+        and controls. A GIF needs matplotlib and Pillow
+        (``pip install "ambr[viz]" pillow``); an MP4 needs
+        ``pip install "imageio[ffmpeg]"`` too. Any other path gets
         the player as one HTML file, which needs no further packages.
         """
         out = Path(path)

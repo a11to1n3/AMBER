@@ -63,8 +63,10 @@ Features
 * **Mode parity**: ``am.compare_modes(Model, params)`` checks step-by-step
   agreement across Python loop, vectorized CPU, and GPU runs.
 * **Browser viewer**: ``am.animate(model, steps=...)`` records AMBER or
-  Mesa models and plays them in Jupyter or a saved HTML file (three.js);
-  see :doc:`viewer`.
+  Mesa models and plays them in Jupyter or a saved HTML file (three.js).
+  Trails and cues are off unless asked for. A wrapping model with no grid or
+  space torus needs ``periodic=True`` when trails are on. ``Recording.save``
+  also writes a GIF or an MP4; see :doc:`viewer`.
 
 Quick Start
 -----------
