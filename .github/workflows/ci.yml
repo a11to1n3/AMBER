@@ -187,10 +187,7 @@ jobs:
         pip install -e ".[dev,advanced,viz]"
         pip install pip-audit
     - name: Audit installed environment
-      run: |
-        # Temporary ignore for Pillow 13.0.0 ImageMath DoS (unused by AMBER; fixed in Pillow 13.1.0).
-        # Remove once pillow>=13.1.0 is published on PyPI (tracked in #228).
-        pip-audit --progress-spinner=off --ignore-vuln CVE-2026-137940
+      run: pip-audit --progress-spinner=off
 
   test-badges:
     runs-on: ubuntu-latest
