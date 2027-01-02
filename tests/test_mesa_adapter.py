@@ -388,3 +388,113 @@ def test_animate_records_continuous_spaces():
 
     document = am.animate(Drift(), steps=2).document
     assert document["bounds"] == [[0.0, 10.0], [0.0, 8.0]] and document["grid"] is None
+
+
+def _decode_cells(document, frame):
+    import base64
+    import zlib
+
+    blob = document["blobs"][frame["cells"]]
+    raw = base64.b64decode(blob["b64"])
+    if blob["z"]:
+        raw = zlib.decompress(raw)
+    return np.frombuffer(raw, dtype=np.uint8)
+
+
+@NEEDS_MESA
+def test_property_layers_are_read_as_copies():
+    from ambr.mesa._view import MesaRun
+
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=0.0)
+            self.grid.sugar.data[1, 0] = 4.0
+
+    model = Field()
+    layers = MesaRun(model, [], every_field=False).property_layers()
+    assert set(layers) == {"empty", "sugar"}
+    assert layers["sugar"].shape == (3, 2) and layers["sugar"][1, 0] == 4.0
+    layers["sugar"][1, 0] = 0.0
+    assert model.grid.sugar.data[1, 0] == 4.0
+
+
+@NEEDS_MESA
+def test_animate_draws_a_property_layer_under_the_agents():
+    class Grower(CellAgent):
+        def step(self):
+            self.cell.sugar += 1
+
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=0.0)
+            self.grid.sugar.data[0, 0] = 2.0
+            Grower(self).cell = next(iter(self.grid.all_cells))
+
+        def step(self):
+            self.agents.do("step")
+
+    document = am.animate(Field(), steps=2, cells_cmap="cividis").document
+    assert document["cells"]["width"] == 3 and document["cells"]["height"] == 2
+    assert document["cells"]["color"]["kind"] == "continuous"
+    first = _decode_cells(document, document["frames"][0])
+    last = _decode_cells(document, document["frames"][-1])
+    assert first.tolist() != last.tolist()
+    assert document["grid"] == [3, 2]
+
+
+@NEEDS_MESA
+def test_animate_leaves_the_occupancy_layer_undrawn():
+    document = am.animate(Walk(), steps=1).document
+    assert document["cells"] is None
+
+
+@NEEDS_MESA
+def test_explicit_cells_override_a_property_layer():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((2, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=1.0)
+
+    document = am.animate(Field(), steps=1, cells=lambda m: np.zeros((2, 2))).document
+    assert set(_decode_cells(document, document["frames"][0]).tolist()) == {0}
+
+
+@NEEDS_MESA
+def test_animate_draws_a_classic_property_layer():
+    MultiGrid = pytest.importorskip("mesa.space").MultiGrid
+    PropertyLayer = pytest.importorskip("mesa.space").PropertyLayer
+
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = MultiGrid(3, 2, torus=False)
+            layer = PropertyLayer("spice", 3, 2, default_value=0.0)
+            layer.data[2, 1] = 5.0
+            self.grid.add_property_layer(layer)
+
+        def step(self):
+            self.grid.properties["spice"].data[2, 1] += 1
+
+    document = am.animate(Field(), steps=1).document
+    assert document["cells"]["width"] == 3 and document["cells"]["height"] == 2
+    assert document["cells"]["color"]["vmax"] == 6.0
+
+
+@NEEDS_MESA
+def test_a_3d_property_layer_is_not_drawn():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((2, 2, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("heat", default_value=1.0)
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    assert document["cells"] is None

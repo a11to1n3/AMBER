@@ -237,7 +237,8 @@ def animate(
     ``model`` can also be a model written with Mesa 3. ``animate`` then calls
     its ``step()`` until ``steps`` is reached or ``running`` is false, and
     takes the agents' places from the model's grid, network or continuous
-    space and the chart from its ``DataCollector``. ``run_kwargs`` are refused.
+    space, the background from a ``PropertyLayer`` on the grid, and the chart
+    from its ``DataCollector``. ``run_kwargs`` are refused.
 
     Args:
         model: The model to run, written with AMBER or with Mesa.
@@ -276,7 +277,9 @@ def animate(
         cells: A function of the model returning a 2D array indexed
             ``[x, y]``, drawn under the agents (for example a property layer).
             It covers the model's grid or space, else ``bounds``; without
-            them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``.
+            them, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``. For a Mesa
+            model, the first 2D ``PropertyLayer`` other than ``empty`` is
+            drawn when ``cells`` is omitted.
         cells_palette, cells_cmap: As ``palette`` and ``cmap``, for ``cells``.
         grid: ``(width, height)`` of a grid, ``False`` for none. Defaults to
             the model's :class:`~ambr.GridEnvironment`, or to a grid around
@@ -318,6 +321,10 @@ def animate(
             title = type(mesa_model).__name__
         if cells is not None:
             cells = _of_mesa_model(cells, mesa_model)
+        else:
+            from .mesa._view import background_cells
+
+            cells = background_cells(mesa_model)
         if edges is None:
             edges = set(model._ambr_mesa_environments()) == {"network"} or None
         elif callable(edges):

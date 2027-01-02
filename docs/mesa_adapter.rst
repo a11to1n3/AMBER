@@ -158,9 +158,44 @@ described on :doc:`viewer`. The model needs no changes:
            style="width:100%;height:602px;border:0" loading="lazy"></iframe>
 
 The player takes the places of the agents from Mesa's cell grids, networks and
-continuous spaces, and the lines of the chart from the model's
-``DataCollector``. The recording ends early when the model sets ``running`` to
-false, as this one does once every household is content.
+continuous spaces, the background from a ``PropertyLayer`` on the grid, and
+the lines of the chart from the model's ``DataCollector``. The recording ends
+early when the model sets ``running`` to false, as this one does once every
+household is content.
+
+A Mesa 3 model with a property layer needs no extra drawing argument:
+
+.. code-block:: python
+
+   import mesa
+   from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
+
+   import ambr as am
+
+   class Grower(CellAgent):
+       def step(self):
+           self.cell.sugar += 1
+
+   class Field(mesa.Model):
+       def __init__(self):
+           super().__init__(rng=1)
+           self.grid = OrthogonalMooreGrid((4, 3), torus=False, random=self.random)
+           self.grid.create_property_layer("sugar", default_value=0.0)
+           for cell in list(self.grid.all_cells)[:3]:
+               Grower(self).cell = cell
+
+       def step(self):
+           self.agents.do("step")
+
+   recording = am.animate(Field(), steps=2, cells_cmap="cividis")
+   print(recording.document["cells"]["width"], recording.document["cells"]["height"])
+
+.. code-block:: text
+
+   4 3
+
+``animate`` draws the first two-dimensional layer other than Mesa's occupancy
+layer ``empty``. Pass ``cells=`` to draw another array.
 
 Importing Mesa through AMBER
 ----------------------------

@@ -36,6 +36,10 @@ class MesaRun:
                 found.setdefault(kind, environment)
         return found
 
+    def property_layers(self) -> dict[str, np.ndarray]:
+        """A copy of every PropertyLayer on the model, by name."""
+        return _property_layers(self.model)
+
     def run(self, steps: int | None = None) -> dict[str, Any]:
         """Step to ``steps``, or until the model sets ``running`` to false."""
         self._observe()
@@ -99,6 +103,62 @@ class MesaRun:
                 return pl.DataFrame([pl.Series("t", range(first, self.t + 1), dtype=pl.Int64),
                                      *(column for column in columns if column is not None)])
         return None
+
+
+def _property_layers(model: Any) -> dict[str, np.ndarray]:
+    """Copies of the PropertyLayers on ``model`` and on its grids, by name."""
+    found: dict[str, np.ndarray] = {}
+
+    def take(layer: Any) -> None:
+        data = _layer_data(layer)
+        if data is None:
+            return
+        found.setdefault(str(layer.name), data)
+
+    for value in vars(model).values():
+        registered = getattr(value, "_mesa_property_layers", None)
+        if isinstance(registered, dict):
+            for layer in registered.values():
+                take(layer)
+        classic = getattr(value, "properties", None)
+        if isinstance(classic, dict):
+            for layer in classic.values():
+                take(layer)
+        take(value)
+    return found
+
+
+def _layer_data(layer: Any) -> np.ndarray | None:
+    """The array of a Mesa PropertyLayer, or None when ``layer`` is something else."""
+    data = getattr(layer, "data", None)
+    name = getattr(layer, "name", None)
+    if not isinstance(data, np.ndarray) or not isinstance(name, str):
+        return None
+    if not (hasattr(layer, "dimensions") or (hasattr(layer, "width") and hasattr(layer, "height"))):
+        return None
+    return np.array(data, copy=True)
+
+
+def background_cells(model: Any) -> Callable[[Any], np.ndarray] | None:
+    """A ``cells`` reader for the first 2D user PropertyLayer, or None."""
+    if _background_layer(model) is None:
+        return None
+
+    def read(_model: Any) -> np.ndarray:
+        found = _background_layer(model)
+        if found is None:
+            raise ValueError("the Mesa model's PropertyLayer is no longer on the grid")
+        return found
+
+    return read
+
+
+def _background_layer(model: Any) -> np.ndarray | None:
+    """The first 2D PropertyLayer that is not Mesa's occupancy layer ``empty``."""
+    for name, data in _property_layers(model).items():
+        if name != "empty" and data.ndim == 2:
+            return data
+    return None
 
 
 def _environment(value: Any) -> tuple[str | None, Any]:
