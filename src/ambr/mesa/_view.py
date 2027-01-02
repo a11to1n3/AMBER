@@ -26,13 +26,16 @@ class MesaRun:
         self.t = int(model.time if steps is None else steps)
         self._step_observers: list[Callable[[Any], None]] = []
         self._stop_requested = False
+        self._held_grid: Any = None
 
     def _ambr_mesa_environments(self) -> dict[str, Any]:
         """The model's grid, space and network, under the names the viewer uses."""
         found: dict[str, Any] = {}
-        grid, environment = _active_grid(self.model)
+        grid, environment = _active_grid(self.model, held=self._held_grid)
         if grid is not None:
             found["grid"] = environment
+            if _owned_grid(self.model, _grids(self.model)) is not None:
+                self._held_grid = grid
         for value in vars(self.model).values():
             kind, environment = _environment(value)
             if kind and kind != "grid":
@@ -144,9 +147,11 @@ def _layers_on(holder: Any) -> dict[str, np.ndarray]:
 def _grids(model: Any) -> list[tuple[Any, Any]]:
     """Every Mesa grid on ``model``, in attribute order, with its viewer size."""
     found: list[tuple[Any, Any]] = []
+    seen: set[int] = set()
     for value in vars(model).values():
         kind, environment = _environment(value)
-        if kind == "grid":
+        if kind == "grid" and id(value) not in seen:
+            seen.add(id(value))
             found.append((value, environment))
     return found
 
@@ -183,18 +188,28 @@ def _owned_grid(model: Any, grids: list[tuple[Any, Any]]) -> tuple[Any, Any] | N
     return next(item for item in grids if item[0] is grid)
 
 
-def _active_grid(model: Any) -> tuple[Any, Any] | tuple[None, None]:
+def _has_cell_agents(model: Any) -> bool:
+    """Whether any agent is placed on a cell."""
+    return any(getattr(agent, "cell", None) is not None for agent in getattr(model, "agents", []))
+
+
+def _active_grid(model: Any, held: Any = None) -> tuple[Any, Any] | tuple[None, None]:
     """The grid ``animate`` places agents on, and its viewer environment.
 
     When every agent with a cell sits on one grid, that grid is used even if
-    another grid was assigned first. Otherwise the first grid is kept, which
-    is the placement rule already used for Mesa models.
+    another grid was assigned first. If those agents are gone, ``held`` keeps
+    the grid already chosen for this recording. Otherwise the first grid is
+    kept, which is the placement rule already used for Mesa models.
     """
     grids = _grids(model)
     owned = _owned_grid(model, grids)
     if owned is not None:
         grid, environment = owned
         return grid, environment
+    if held is not None and not _has_cell_agents(model):
+        for grid, environment in grids:
+            if grid is held:
+                return grid, environment
     if grids:
         return grids[0]
     return None, None
@@ -216,8 +231,10 @@ def background_cells(model: Any) -> Callable[[Any], np.ndarray] | None:
     if _background_layer(model) is None:
         return None
 
-    def read(_model: Any) -> np.ndarray:
-        found = _background_layer(model)
+    def read(run: Any) -> np.ndarray:
+        mesa_model = getattr(run, "model", model)
+        held = getattr(run, "_held_grid", None)
+        found = _background_layer(mesa_model, held=held)
         if found is None:
             raise ValueError("the Mesa model's PropertyLayer is no longer on the grid")
         return found
@@ -238,9 +255,9 @@ def _registered_layer_ids(model: Any) -> set[int]:
     return found
 
 
-def _background_layer(model: Any) -> np.ndarray | None:
+def _background_layer(model: Any, held: Any = None) -> np.ndarray | None:
     """The first 2D user PropertyLayer on the active grid, matching its size."""
-    grid, environment = _active_grid(model)
+    grid, environment = _active_grid(model, held=held)
     if grid is None or environment is None:
         return None
     size = (int(environment.width), int(environment.height))

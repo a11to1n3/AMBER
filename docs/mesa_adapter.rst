@@ -198,7 +198,8 @@ A Mesa 3 model with a property layer needs no extra drawing argument:
 Mesa's occupancy layer ``empty``. A layer on another grid is left undrawn,
 including an alias of that layer stored on the model. When every agent with
 a cell sits on one grid, that grid is the one drawn, even if another grid
-was assigned first. If agents sit on more than one grid, or the agents have
+was assigned first. That recording keeps the same grid if the last of those
+agents is removed. If agents sit on more than one grid, or the agents have
 no cells, the first grid is used, as for Mesa placement in general. When
 ``cells_palette`` and ``cells_cmap`` are omitted, a numeric background uses
 the gray color map and a string or boolean background uses gray category

@@ -720,3 +720,53 @@ def test_the_occupied_grid_is_used_when_an_idle_grid_was_assigned_first():
     assert document["cells"] is None
     assert document["bounds"] == [[0.0, 7.0], [0.0, 5.0]]
     assert document["frames"][0]["n"] == 1
+
+
+@NEEDS_MESA
+def test_a_second_name_for_the_occupied_grid_is_the_same_grid():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.idle = OrthogonalMooreGrid((3, 4), torus=False, random=self.random)
+            self.idle.create_property_layer("heat", default_value=1.0)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=True, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=2.0)
+            self.second_name = self.grid
+            CellAgent(self).cell = self.grid._cells[(6, 4)]
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    assert document["grid"] == [7, 5]
+    assert document["cells"]["width"] == 7 and document["cells"]["height"] == 5
+    assert document["cells"]["color"]["vmin"] == 2.0
+
+
+@NEEDS_MESA
+def test_the_occupied_grid_is_kept_when_the_last_agent_is_removed():
+    class Field(mesa.Model):
+        def __init__(self, idle_size):
+            super().__init__(rng=1)
+            self.idle = OrthogonalMooreGrid(idle_size, torus=False, random=self.random)
+            self.idle.create_property_layer("heat", default_value=9.0)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=True, random=self.random)
+            self.grid.create_property_layer("sugar", default_value=2.0)
+            CellAgent(self).cell = self.grid._cells[(6, 4)]
+            self.tstep = 0
+
+        def step(self):
+            self.tstep += 1
+            if self.tstep == 3:
+                for agent in list(self.agents):
+                    agent.remove()
+            elif self.tstep == 4:
+                CellAgent(self).cell = self.grid._cells[(1, 1)]
+
+    for idle_size in ((3, 4), (7, 5)):
+        document = am.animate(Field(idle_size), steps=4).document
+        assert document["grid"] == [7, 5]
+        assert document["cells"]["width"] == 7 and document["cells"]["height"] == 5
+        assert document["cells"]["color"]["vmin"] == 2.0
+        assert document["cells"]["color"]["vmax"] == 3.0
+        assert [frame["n"] for frame in document["frames"]] == [1, 1, 1, 0, 1]

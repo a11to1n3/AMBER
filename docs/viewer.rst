@@ -113,7 +113,8 @@ model draws its first ``PropertyLayer`` on the agents' grid other than
 ``empty`` when ``cells`` is omitted, in gray unless ``cells_palette`` or
 ``cells_cmap`` is given. String layers stay categorical. When every agent
 with a cell sits on one grid, that grid is used even if another grid was
-assigned first:
+assigned first. That recording keeps the same grid if the last of those
+agents is removed:
 
 .. code-block:: python
 
