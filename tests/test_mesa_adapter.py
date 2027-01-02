@@ -639,9 +639,10 @@ def test_explicit_cell_colors_are_kept_for_an_automatic_mesa_layer():
     assert mapped["cells"]["color"]["kind"] == "categorical"
     assert mapped["cells"]["color"]["colors"] == ["white", "black"]
     shaded = am.animate(Field(), steps=1, cells_cmap="cividis").document
+    auto = am.animate(Field(), steps=1).document["cells"]["color"]
     assert shaded["cells"]["color"]["kind"] == "continuous"
-    assert shaded["cells"]["color"]["lut"][0] != am.animate(Field(), steps=1).document[
-        "cells"]["color"]["lut"][0]
+    assert auto["kind"] == "categorical"
+    assert "#0072B2" not in auto["colors"] and "#D55E00" not in auto["colors"]
 
 
 @NEEDS_MESA
@@ -658,3 +659,64 @@ def test_explicit_integer_cells_keep_the_default_palette():
     document = am.animate(Field(), steps=1, cells=lambda m: m.grid.mark.data).document
     assert document["cells"]["color"]["kind"] == "categorical"
     assert document["cells"]["color"]["colors"] == ["#0072B2"]
+
+
+@NEEDS_MESA
+def test_a_string_auto_layer_stays_categorical_in_gray():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((3, 2), torus=False, random=self.random)
+            self.grid.create_property_layer("terrain", default_value="A", dtype=str)
+            self.grid.terrain.data[1, 0] = "B"
+            CellAgent(self).cell = next(iter(self.grid.all_cells))
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    color = document["cells"]["color"]
+    assert color["kind"] == "categorical"
+    assert color["labels"] == ["A", "B"]
+    assert "#0072B2" not in color["colors"] and "#D55E00" not in color["colors"]
+    mapped = am.animate(Field(), steps=1, cells_palette={"A": "white", "B": "black"}).document
+    assert mapped["cells"]["color"]["colors"] == ["white", "black"]
+
+
+@NEEDS_MESA
+def test_an_alias_of_another_grids_layer_is_not_drawn():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=False, random=self.random)
+            self.other = OrthogonalMooreGrid((7, 5), torus=False, random=self.random)
+            self.other.create_property_layer("heat", default_value=1.0)
+            self.h = self.other.heat
+            CellAgent(self).cell = next(iter(self.grid.all_cells))
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    assert document["cells"] is None
+    assert document["grid"] == [7, 5]
+
+
+@NEEDS_MESA
+def test_the_occupied_grid_is_used_when_an_idle_grid_was_assigned_first():
+    class Field(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=1)
+            self.idle = OrthogonalMooreGrid((3, 4), torus=False, random=self.random)
+            self.idle.create_property_layer("heat", default_value=1.0)
+            self.grid = OrthogonalMooreGrid((7, 5), torus=True, random=self.random)
+            CellAgent(self).cell = self.grid._cells[(6, 4)]
+
+        def step(self):
+            pass
+
+    document = am.animate(Field(), steps=1).document
+    assert document["grid"] == [7, 5]
+    assert document["cells"] is None
+    assert document["bounds"] == [[0.0, 7.0], [0.0, 5.0]]
+    assert document["frames"][0]["n"] == 1

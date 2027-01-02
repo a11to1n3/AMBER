@@ -111,7 +111,9 @@ frame, and colors values as ``color`` does (``cells_palette``,
 without any of these, cell ``(i, j)`` spans ``[i, i+1] x [j, j+1]``. A Mesa
 model draws its first ``PropertyLayer`` on the agents' grid other than
 ``empty`` when ``cells`` is omitted, in gray unless ``cells_palette`` or
-``cells_cmap`` is given:
+``cells_cmap`` is given. String layers stay categorical. When every agent
+with a cell sits on one grid, that grid is used even if another grid was
+assigned first:
 
 .. code-block:: python
 
