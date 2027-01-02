@@ -27,6 +27,23 @@ from ambr.performance import (
     _run_single_simulation,  # private worker for direct testing
 )
 
+def _children_still_alive(timeout: float = 2.0):
+    """Wait until spawned workers have exited, then return any that remain.
+
+    A killed process can stay in ``active_children()`` briefly after
+    ``run()`` returns. Waiting for exit does not let a worker finish its
+    delayed side effect: the caller still checks that marker afterwards.
+    """
+    import multiprocessing as mp
+
+    deadline = time.monotonic() + timeout
+    live = [p for p in mp.active_children() if p.is_alive()]
+    while live and time.monotonic() < deadline:
+        time.sleep(0.05)
+        live = [p for p in mp.active_children() if p.is_alive()]
+    return live
+
+
 # Mock model for ParallelRunner testing (must be top-level for spawn pickling)
 class MockModel(am.Model):
     def setup(self):
@@ -703,11 +720,10 @@ class TestParallelRunner:
                 max_in_flight=2,
             )
         assert len(outcomes) == 2
-        time.sleep(0.5)
+        # The retry sleeps 3 s before writing. Waiting for the killed worker
+        # to leave the process table must finish before that write could land.
+        live = _children_still_alive(timeout=2.0)
         assert not marker.exists(), "retry worker wrote after fail_fast return"
-        import multiprocessing as mp
-
-        live = [p for p in mp.active_children() if p.is_alive()]
         assert live == [], f"live children remain: {live}"
 
     def test_fail_fast_terminates_in_flight_siblings(self, tmp_path):

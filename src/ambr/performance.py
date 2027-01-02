@@ -876,7 +876,13 @@ def _process_worker(
 
 
 def _terminate_process(proc: mp.Process, grace: float = 1.0) -> None:
-    """Hard-kill a worker process (terminate → kill)."""
+    """Hard-kill a worker process (terminate → kill) and wait until it exits.
+
+    ``join(timeout=...)`` returns while the process is still alive. A killed
+    spawn worker can also stay visible for a short time, especially on
+    Windows. Keep waiting after kill so fail_fast does not return with a
+    live child. The wait ends as soon as the process exits.
+    """
     if not proc.is_alive():
         proc.join(timeout=grace)
         return
@@ -888,6 +894,9 @@ def _terminate_process(proc: mp.Process, grace: float = 1.0) -> None:
         except AttributeError:  # pragma: no cover
             pass
         proc.join(timeout=grace)
+    deadline = time.monotonic() + grace
+    while proc.is_alive() and time.monotonic() < deadline:
+        proc.join(timeout=0.05)
 
 
 class ParallelRunner:
@@ -1166,12 +1175,16 @@ class ParallelRunner:
 
         def _kill_all_live(*, cancel_unfinished: bool) -> None:
             """Terminate every process currently in the live registry."""
-            for proc, conn, i, attempt, _started in list(active):
+            survivors: List[Tuple[mp.Process, Any, int, int, float]] = []
+            for proc, conn, i, attempt, started in list(active):
                 try:
                     conn.close()
                 except Exception:
                     pass
                 _terminate_process(proc)
+                if proc.is_alive():
+                    survivors.append((proc, conn, i, attempt, started))
+                    continue
                 if cancel_unfinished and outcomes[i] is None:
                     outcomes[i] = RunOutcome(
                         index=i,
@@ -1181,7 +1194,7 @@ class ParallelRunner:
                         error_message="Cancelled (fail_fast)",
                         attempts=attempt,
                     )
-            active.clear()
+            active[:] = survivors
 
         try:
             while len(active) < in_flight_cap and _submit_one():
